@@ -1,0 +1,123 @@
+# AgenticVerse — architecture baseline (V1)
+
+Planning decisions through 19 Dec 2026. This is a design baseline, not an assertion that any feature has shipped. Table details express responsibilities/invariants; consolidate exact DDL in each milestone. Preserve the adopted decisions and flag changes for review.
+
+## Implemented in M0
+
+The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Drizzle, Zod and Pino. The API startup and migration CLI load local configuration with dotenv. The API validates configuration once and injects its logger and database pool at startup. The [local development guide](local_development.md) describes setup and configuration.
+
+- The initial `tenants` migration establishes UUID identity, a nonempty name, active or disabled status, JSON object policy defaults and timestamps. Tenant names can repeat. Apply migrations explicitly before serving workloads that need the schema.
+- `GET /healthz` reports process liveness. `GET /readyz` checks database reachability with a bounded `SELECT 1` and returns HTTP 503 when PostgreSQL is unavailable. Concurrent readiness requests share the pending probe. The API can listen while PostgreSQL is unavailable.
+- HTTP completion logs include the generated request ID, method, status and elapsed time. Responses use fixed error messages and stable codes. The request logger omits URLs, headers and payloads, and error logs retain only safe type and code fields.
+- SIGINT and SIGTERM stop admission, drain active HTTP requests and close the database pool. The process forces exit if shutdown exceeds its deadline.
+
+Sections 1–10 describe the V1 target. The coordinator, worker roles and remaining application tables are scheduled in the [M0–M7 roadmap](plan.md).
+
+## 1. Deployment and boundaries
+
+AgenticVerse is an independently usable, multi-tenant agent runtime in Dark's wider modular architecture. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
+
+- El Capitan: generic durable workflow/task scheduling, delivery, leases/heartbeats/fencing, retries/backoff, checkpoint/suspend/resume. AgenticVerse's own workers directly consume one custom task type, agenticverse.execute. No first-party intermediary integration workers or nested workflows inside an existing El Capitan workflow.
+- AgenticVerse: registry, immutable versions/graph pinning, tenant/subject context, permission enforcement, run/session state, admission, adapters, invocation/events, retry safety and result idempotency.
+- Knowledge Park: context engineering, sources/workspaces, retrieval, long-term memory and vector/graph/search. Hybrid configured pre-run context plus on-demand MCP retrieval; explicit memory writes V1, no automatic conversation ingestion. No AgenticVerse vector DB/embeddings/graph.
+- Shared Artifact Store: independent module across all products, owns storage, metadata, authorization, retention. Store only artifact IDs/references, e.g. { "type": "artifact", "artifact_id": "..." } in structured payloads. Dedicated reference column needs only ID. Batch metadata lookup for UI; no duplicate artifact table or direct S3 dependency. Coordinate shared tenant/access and reference lifecycle.
+- Model Gateway: shared abstraction in future; use supported SDK provider APIs initially. Do not force SDKs through an unvalidated gateway.
+- Evaluation: not an independently deployed V1 dependency; revisit domain-owned evaluation and gateway integration later.
+- Runtime owns sandbox/workspace lifecycle; no centrally managed sandbox. Enforce supported policies, reject unsupported critical controls.
+
+Products communicate via public contracts, never shared tables. Preserve verified tenant/subject/service identity. One deployment per product; explicit El Capitan tenant/credential mapping must be validated in M2.
+
+## 2. Agent definitions, versions and graphs
+
+Registered and inline agents. Agents are reusable identities; agent_versions are immutable execution configs (instructions, runtime, model, selected tool IDs/permissions, handoff and delegation relationships). Initial creation publishes v1, execution changes publish a new version; metadata-only changes update agents. No drafts. Latest resolves at pinning, not each session turn.
+
+Resolve entire transitive graph at session creation or standalone run creation; store pinned graph JSONB on owner. Stable node IDs identify configured graph placements, including inline agents; registered nodes reference immutable version IDs. Resolve execution-affecting configs and typed graph edges; no copied secrets. Tool IDs are pinned but tool definitions are live (unversioned). Credential and security-policy checks stay live. No execution-snapshots table; session runs reference owning graph, standalone runs store their graph. Final controlling node ID identifies continuation, not agent ID or individual invocation.
+
+Reserved platform tenant hosts global registry. First global reference implicitly imports tenant-local identity and version/dependencies; idempotent concurrency-safe copy, provenance source_agent_id/source_agent_version_id, local version numbering independent. Existing copy used thereafter; no explicit import endpoint or automatic upgrades. Explicit upgrade makes a new local version, no impact on pinned sessions. Never copy platform secrets; bind tenant credentials/permissions. Validate graph and resource access, bound cycles as supported by runtimes.
+
+Same-runtime native SDK handoffs/tool agents; cross-runtime delegation via adapter/tool within same run, no cross-runtime handoff or separately scheduled child. Final controlling agent, not last delegated tool agent, sets continuation.
+
+## 3. Tenancy, tools and credentials
+
+Tenant-wide API keys initially; scoped keys future additive. Separate subjects table provides tenant-owned execution identities; provision/resolve under trusted tenant context. Client-supplied subject identifier alone isn't authentication. Tenant-aware guards, queries and constraints. Current per-tool permissions independent of provider credential scopes. No secret in graph, events, responses or fixtures.
+
+MCP-first external integrations, built-in tools as supported. Tools are first-class, unversioned, stable IDs. Discover at registration or explicit refresh; no periodic discovery. Upsert by MCP server and native name within tenant, update schema/description in place, missing tool marked unavailable not erased if referenced; newly discovered tool does not grant access. Agent version selects tool IDs/per-tool permissions. In-flight run retains loaded definitions, later runs (including existing sessions) load latest. Check current status, access and credentials at execution. Remote implementation/schema may drift. Schema/availability event notifications later. Agent-as-tool delegation is graph edge, not necessarily registry row. Runtime-native tool invocation may have no tool ID.
+
+Credential binding at MCP server/connection level; tenant service credentials or subject-specific credentials. Resolve live, never silently fall back from missing subject credential to tenant credential. Secure encrypted secret storage/reference, rotation/revocation. None/static bearer or API key first, pre-execution OAuth consent/refresh later, no mid-run interactive consent or own OAuth authorization server. Discover with appropriate credential scope (don't expose subject-specific access to another subject).
+
+Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Known completed effects and uncertain effects matter for safe_only replay; idempotent label alone cannot make regenerated parameters safe. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
+
+## 4. Data model — 18 application tables
+
+PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/policies/payload/usage; relational keys for ownership, identity, state and order. Logical separation of event plane, same DB initially; minimal event indexes. Partition/archive or add event storage only when measured. Explicit schema migrations. Target inventory, not all M0 DDL.
+
+| # | Table | Responsibility / fields |
+|---|---|---|
+| 1 | tenants | Tenant state, identity, limits and retention config. |
+| 2 | tenant_api_keys | Hashed/revocable tenant keys, metadata; no plaintext storage. |
+| 3 | subjects | Tenant-owned execution identities, stable references. |
+| 4 | agents | Definition metadata, state, latest version, source provenance. |
+| 5 | agent_versions | Immutable numbered execution config, version refs, tool IDs, permissions, source version provenance. |
+| 6 | credentials | Tenant/subject, provider/mechanism, encrypted secrets or secure reference, lifecycle/expiry. |
+| 7 | mcp_servers | Tenant endpoint/transport/auth binding and discovery state/time; no duplicated catalogue. |
+| 8 | instruction_policies | Tenant/platform instruction policy config; resolve execution-facing instructions, enforce current security policy. |
+| 9 | sessions | Subject, pinned graph, entry/last active node, continuation policy, committed runtime_state, pause/state, active_run_id, next_run_sequence. |
+| 10 | runs | Request/response, nullable session/sequence, entry/final node, standalone graph, input/output, status, source, workflow/task refs, submission idempotency, execution options, error/times. |
+| 11 | run_attempts | Run/attempt identity/ordinal, El Capitan identity/fence correlation, status, usage, error/times. |
+| 12 | agent_invocations | Attempt, parent invocation and delegated tool linkage, node/version nullable inline, entry/delegation/handoff, status, input/output/usage/error/times. |
+| 13 | tool_invocations | Agent invocation, nullable tool ID for native/agent tool, native call ref, kind/name/server, args/result, effective retry safety, stable operation ID, status/error/times. |
+| 14 | run_events | Canonical ordered events, run/sequence unique, tenant/attempt, type/payload/time. |
+| 15 | raw_run_events | Native events, attempt/sequence unique, tenant/runtime/type, redacted payload/time, independent retention. |
+| 16 | dispatch_outbox | API-originated eligibility/dispatch, run/tenant, status/attempts/due time, reservation expiry/identity, last error/times. |
+| 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/timestamps. |
+| 18 | model_invocations | Attempt, optional agent invocation, provider/model/request/call ref, nullable redacted input/output, usage/cost estimate, status/error/times. |
+
+Enforce tenant-aware FKs, uniqueness for session sequence, external task identity, request idempotency, version, tool identity, import provenance. Entry node can be unset before queued run admission, fixed before first execution and across retries. Use actual runtime/provider correlation IDs scoped appropriately. Usage includes failed attempts; don't double-count inclusive parent totals and children. Individual model calls only when observable; else aggregate attempt usage. Cost estimates not billing.
+
+No messages table; UI gets sessions + ordered run input/output, canonical event timeline/SSE, invocations for drilldown, authorized raw events for debugging. No snapshots or AgenticVerse artifacts table.
+
+## 5. Run lifecycle and durability
+
+One asynchronous path. POST /sessions pins graph, no workflow or model execution. POST /runs executes standalone or session-bound. Client-side sync/wait/stream convenience, GET /runs/:id/events SSE with sequence replay; no webhooks V1. Disconnect doesn't cancel.
+
+AgenticVerse-originated: create run and dispatch outbox atomically when eligible. Coordinator owns session admission, dispatch, reconciliation/cleanup; submit single-task El Capitan workflow with stable run ID idempotency key. Existing El Capitan workflow: directly consume agenticverse.execute, upsert run by verified tenant + task identity; no nested workflow. Discriminated task payload: internal {run_id}, external standalone {agent: {id, version?}, input} (also inline), or {session_id, input}. Success {run_id, output}; failures via EC protocol. External task with busy session queues and durably suspends using existing checkpoint/wait, releases worker; coordinator resumes on eligibility and reconciles missed/racing notifications idempotently. Validate actual SDK contract.
+
+Run statuses: QUEUED, RUNNING, RETRYING, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED. Attempts: RUNNING, SUCCEEDED, FAILED, ABANDONED, INTERRUPTED, CANCELLED. Session active_run_id/next_run_sequence; short DB transactions enforce FIFO; no runtime-long lock. Retries retain slot. Interrupted unsafe outcome pauses session until explicitly resolved/resumed. Known normal terminal outcome releases slot; continue with last committed state. Entry node resolved at admission via entry_agent default or last_active continuation; fixed across retries and initial committed state. Human-in-loop deferred; future resume returns to exact requesting invocation regardless of continuation policy.
+
+El Capitan owns retry scheduling, backoff, lease authority. AgenticVerse owns attempt/fence-aware domain writes, safe retry decision and committed results. Persist run/attempt/session pointer/final node/terminal event consistently before reporting success. Duplicate task delivery returns prior output, never re-executes succeeded run. Reconcile exhausted, permanently failed or cancelled tasks into run state. Reassigned worker inspects previous invocations; unsafe replay interrupts rather than continuing blindly. No duplicate retry scheduler or exactly-once claim. Hierarchical run/agent/tenant budgets and concurrency; previous attempts count; acknowledge runtime enforcement/observability limitations.
+
+## 6. Adapter, state and event contract
+
+Minimal adapter interface: execute(request, context): Promise<RuntimeResult>. Request has typed graph/entry/input/committed state/limits/context. Shared services for recording, managed tool execution, cancellation and cross-runtime delegation. Result output, final controlling node, new runtime state, usage. SDK owns reasoning loop, native delegation/handoff, serialization and sandbox. Reject unsupported critical configuration; record actual events only.
+
+Managed tool execution awaits authorization/credential/budget checks and intent persistence, executes external effect, persists outcome, returns to SDK. Observation hooks are not execution gates. Correlate nested agent runs and originating tool/model calls; unknown side effect after crash may interrupt. Do not infer safety from failure code alone.
+
+Redacted raw native events separately in raw_run_events, attempt-scoped, batches; canonical normalization may be many-to-one. Canonical lifecycle events persisted immediately, batch text deltas (~100–200 ms configurable), flush before subsequent lifecycle, persist before streaming. PostgreSQL LISTEN/NOTIFY wake hint and sequence query/poll/replay; not durable notifications alone. Per-run ordering/fence checks and no silent cursor gaps. No Redis/Kafka requirement in V1.
+
+Runtime-specific continuation state in sessions.runtime_state (JSONB/ref), committed only alongside successful run; preserve previous state on failure. Isolate staged state per attempt, not in-place mutation of a committed remote thread. Shared artifacts for large state/files. SDK history distinct from UI conversation and raw diagnostic trail; do not reconstruct state from logs. Prove Codex thread/workspace restoration on another worker. Delegated calls invocation-scoped unless explicit continuation semantics; manage context transfer.
+
+## 7. APIs (versioned contract direction)
+
+- Sessions: POST/list/get, ordered runs, resume after operational interruption.
+- Runs: POST/get/events SSE/cancel/attempts, authorized inspection. Client SDK create-and-wait/stream convenience. Earlier examples used both agent_id and agent selector; standardize one typed shape in implementation rather than synonyms.
+- Agents: POST/list/get/PATCH descriptive metadata, POST/GET versions, GET specific version. Global GET list/details, implicit import, POST tenant agent upgrade.
+- MCP servers: POST/list/get/PATCH, list tools, explicit refresh. First-class ID in tool listing; management/permissions as needed. Credential endpoints do not return secret values. Tenant key authentication and trusted tenant/subject context. Bounded cursor pagination, consistent errors, idempotent relevant mutations; no endpoints purely for symmetry.
+- REST/JSON and SSE, supported public service APIs/SDK for integration; no speculative new transport.
+
+## 8. Retention and observability
+
+Raw diagnostic trail default 7 days tenant-configurable (initial assumption, not benchmark). Canonical events and invocations retained with run/session. Agent versions stay while referenced; completed outbox short retention, state while needed for continuation. Coordinator bounded periodic cleanup; Artifact Store owns artifact retention with coordinated references. Configurable model input/output retention and redaction; authorized inspection. Pino/metrics/traces, no high-cardinality run ID metric labels. Measure throughput/latency/disk/WAL before partitioning or secondary analytical DB. No Kafka/ClickHouse upfront.
+
+## 9. Explicitly deferred
+
+Webhooks, centrally managed sandbox, cross-runtime handoffs, separately scheduled child agent tasks, mid-run human input/OAuth consent, independent evaluation product, scoped API keys, tool versioning and periodic discovery, tool change notification bus, automated memory consolidation, full usage analytics/warehouse. No UI or speculative SDK/code generation in M0.
+
+## 10. Reference repositories and evidence
+
+Reviewed GitHub default branches on 19 Dec 2026 (source inspection, not runtime test or vendored source):
+- [Cortex AGENTS.md](https://github.com/vsinghania/cortex/blob/main/AGENTS.md), [patterns](https://github.com/vsinghania/cortex/blob/main/docs/patterns.md)
+- [Cortex agent service](https://github.com/vsinghania/cortex/blob/main/src/agent_svc/agent_svc.ts), [controller](https://github.com/vsinghania/cortex/blob/main/src/web-server/agent/agent.controller.ts), [validation middleware](https://github.com/vsinghania/cortex/blob/main/src/common/middlewares/validate.ts), [logger](https://github.com/vsinghania/cortex/blob/main/src/common/logger.ts)
+- [El Capitan root AGENTS.md](https://github.com/vsinghania/el-capitan/blob/main/AGENTS.md), [TypeScript SDK AGENTS.md](https://github.com/vsinghania/el-capitan/blob/main/sdk/typescript/AGENTS.md)
+- [SDK README](https://github.com/vsinghania/el-capitan/blob/main/sdk/typescript/README.md), [package](https://github.com/vsinghania/el-capitan/blob/main/sdk/typescript/package.json), [tsconfig](https://github.com/vsinghania/el-capitan/blob/main/sdk/typescript/tsconfig.json), [public exports](https://github.com/vsinghania/el-capitan/blob/main/sdk/typescript/src/index.ts)
+
+Apply lessons, not copied complexity. Cortex patterns identifies duplicate validators discarding parsed transforms, mixed lifecycle and lazy singleton registries; use one validation path and explicit injection. El Capitan SDK emphasizes narrow operations, strict types, short callbacks, exact wire contracts and ownership. Currently documents worker instance single tenant, success/suspend outcomes, PermanentTaskError, checkpoint revisions and exact suspension ID resume. Validate integration against pinned released package or reproducible tarball, not main-branch assumptions.
