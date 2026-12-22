@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { credential_binding_key, credential_mechanism } from '../credential/types/credential.types.js';
+import { credential_binding_key, credential_mechanism } from '../credential/credential.types.js';
 
 export const mcp_auth_binding = z.discriminatedUnion('scope', [
   z.strictObject({ scope: z.literal('none') }),

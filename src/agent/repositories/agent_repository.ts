@@ -1,22 +1,33 @@
 import { and, eq, gt, max, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { InstructionPolicyRepository } from '../../instruction_policy/repositories/instruction_policy_repository.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 import { ToolRepository } from '../../tool/repositories/tool_repository.js';
-import type { AgentPatch, VersionPage } from '../types/agent.types.js';
+import type { AgentPatch, VersionPage } from '../agent.types.js';
 import { agents, agent_versions } from './agent.schema.js';
+
+export interface LockedAgentRepositories {
+  agents: AgentRepository;
+  tools: ToolRepository;
+  policies: InstructionPolicyRepository;
+}
 
 export class AgentRepository {
   constructor(private readonly db: NodePgDatabase) {}
 
-  transaction<Result>(tenant_id: string, operation: (repository: AgentRepository) => Promise<Result>) {
+  withTenantLock<Result>(tenant_id: string, operation: (repositories: LockedAgentRepositories) => Promise<Result>) {
     return this.db.transaction(async (transaction) => {
       // Import and publication can allocate versions on several agents. A tenant row lock gives all
       // same-tenant operations a common order, including the first import before any copy exists.
       await transaction.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenant_id)).for('no key update');
-      return operation(new AgentRepository(transaction));
+      return operation({
+        agents: new AgentRepository(transaction),
+        tools: new ToolRepository(transaction),
+        policies: new InstructionPolicyRepository(transaction),
+      });
     });
   }
 
@@ -99,13 +110,12 @@ export class AgentRepository {
   }
 
   async highestImportedSourceOrdinal(tenant_id: string, agent_id: string, platform_id: string) {
-    const source = this.db.$with('source_versions').as(
-      this.db.select().from(agent_versions).where(eq(agent_versions.tenant_id, platform_id)),
-    );
-    const [result] = await this.db.with(source).select({ ordinal: max(source.version) }).from(agent_versions)
+    const source = alias(agent_versions, 'source_versions');
+    const [result] = await this.db.select({ ordinal: max(source.version) }).from(agent_versions)
       .innerJoin(source, eq(agent_versions.source_agent_version_id, source.id)).where(and(
         eq(agent_versions.tenant_id, tenant_id),
         eq(agent_versions.agent_id, agent_id),
+        eq(source.tenant_id, platform_id),
       ));
     return result?.ordinal ?? 0;
   }
@@ -130,13 +140,5 @@ export class AgentRepository {
       throw new Error('Agent version creation returned no row');
     }
     return version;
-  }
-
-  findToolIds(tenant_id: string, ids: string[]) {
-    return ToolRepository.findToolIds(this.db, tenant_id, ids);
-  }
-
-  findPolicyText(tenant_id: string, ids: string[]) {
-    return InstructionPolicyRepository.findEnabledText(this.db, tenant_id, ids);
   }
 }

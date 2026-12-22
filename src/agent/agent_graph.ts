@@ -1,8 +1,8 @@
-import { ServiceError } from '../lib/service_error.js';
-import type { AgentRepository } from './repositories/agent_repository.js';
+import { ValidationError } from '../lib/app_error.js';
+import type { LockedAgentRepositories } from './repositories/agent_repository.js';
 import type { AgentVersion } from './repositories/agent.schema.js';
-import { MAX_GRAPH_DEPTH, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_PINNED_BYTES } from './types/agent.types.js';
-import type { AgentConfig, AgentSelector, EdgeKind, PinnedGraph, PinnedNode, RegisteredSelector } from './types/agent.types.js';
+import { MAX_GRAPH_DEPTH, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_PINNED_BYTES } from './agent.types.js';
+import type { AgentConfig, AgentSelector, EdgeKind, PinnedGraph, PinnedNode, RegisteredSelector } from './agent.types.js';
 
 interface ActiveNode {
   node_id: string;
@@ -11,6 +11,7 @@ interface ActiveNode {
   arrived_by: EdgeKind | undefined;
 }
 
+// A graph traversal owns its path, pin budget and policy reads for one resolution.
 export class AgentGraph {
   private readonly graph: PinnedGraph = { entry_node_id: 'root', nodes: [], edges: [] };
   private readonly active_path: ActiveNode[] = [];
@@ -18,7 +19,7 @@ export class AgentGraph {
   private snapshot_bytes = 0;
 
   constructor(
-    private readonly repository: AgentRepository,
+    private readonly references: Pick<LockedAgentRepositories, 'tools' | 'policies'>,
     private readonly tenant_id: string,
     private readonly platform_id: string | undefined,
     private readonly selectRegistered: (selector: RegisteredSelector, tenant_id: string) => Promise<AgentVersion>,
@@ -27,7 +28,7 @@ export class AgentGraph {
   async resolve(selector: AgentSelector): Promise<PinnedGraph> {
     await this.visitNode(selector, this.graph.entry_node_id, this.tenant_id);
     if (Buffer.byteLength(JSON.stringify(this.graph)) > MAX_PINNED_BYTES) {
-      throw new ServiceError('invalid_input', 'Pinned agent graph exceeds the byte limit');
+      throw new ValidationError('Pinned agent graph exceeds the byte limit');
     }
     return this.graph;
   }
@@ -50,7 +51,7 @@ export class AgentGraph {
       return cycle_node;
     }
     if (this.active_path.length >= MAX_GRAPH_DEPTH || this.graph.nodes.length >= MAX_GRAPH_NODES) {
-      throw new ServiceError('invalid_input', 'Agent graph exceeds the depth or node limit');
+      throw new ValidationError('Agent graph exceeds the depth or node limit');
     }
 
     const node = await this.pinNode(tenant_id, node_id, config, version);
@@ -63,7 +64,7 @@ export class AgentGraph {
     });
     for (const edge of config.edges) {
       if (this.graph.edges.length >= MAX_GRAPH_EDGES) {
-        throw new ServiceError('invalid_input', 'Agent graph exceeds the edge limit');
+        throw new ValidationError('Agent graph exceeds the edge limit');
       }
       const reference = {
         from_node_id: node_id,
@@ -81,7 +82,7 @@ export class AgentGraph {
   private validateHandoff(runtime: AgentConfig['runtime']['kind'], edge_kind: EdgeKind | undefined): void {
     const parent = this.active_path.at(-1);
     if (edge_kind === 'handoff' && parent && parent.runtime !== runtime) {
-      throw new ServiceError('invalid_input', 'Cross-runtime handoff is unsupported');
+      throw new ValidationError('Cross-runtime handoff is unsupported');
     }
   }
 
@@ -94,7 +95,7 @@ export class AgentGraph {
     const segment = this.active_path.slice(ancestor_index + 1);
     if (edge_kind !== 'handoff' || segment.some((node) => node.arrived_by !== 'handoff' || !node.version_id) ||
         ancestor.runtime !== 'openai_agents') {
-      throw new ServiceError('invalid_input', 'Unsupported cyclic agent collaboration');
+      throw new ValidationError('Unsupported cyclic agent collaboration');
     }
     return ancestor.node_id;
   }
@@ -106,7 +107,7 @@ export class AgentGraph {
     version: AgentVersion | null,
   ): Promise<PinnedNode> {
     if (tenant_id === this.platform_id && (config.tools.length > 0 || config.instruction_policy_ids.length > 0)) {
-      throw new ServiceError('invalid_input', 'Global definitions must use portable tool and instruction configuration');
+      throw new ValidationError('Global definitions must use portable tool and instruction configuration');
     }
 
     await this.validateTools(tenant_id, config);
@@ -124,7 +125,7 @@ export class AgentGraph {
     };
     this.snapshot_bytes += Buffer.byteLength(JSON.stringify(node));
     if (this.snapshot_bytes > MAX_PINNED_BYTES) {
-      throw new ServiceError('invalid_input', 'Pinned agent graph exceeds the byte limit');
+      throw new ValidationError('Pinned agent graph exceeds the byte limit');
     }
     return node;
   }
@@ -133,9 +134,9 @@ export class AgentGraph {
     if (config.tools.length === 0) {
       return;
     }
-    const tools = await this.repository.findToolIds(tenant_id, config.tools.map((tool) => tool.tool_id));
+    const tools = await this.references.tools.findToolIds(tenant_id, config.tools.map((tool) => tool.tool_id));
     if (tools.length !== config.tools.length) {
-      throw new ServiceError('invalid_input', 'An agent tool is outside this tenant or does not exist');
+      throw new ValidationError('An agent tool is outside this tenant or does not exist');
     }
   }
 
@@ -145,7 +146,7 @@ export class AgentGraph {
     }
     const unresolved = ids.filter((id) => !this.policy_cache.has(`${tenant_id}/${id}`));
     if (unresolved.length > 0) {
-      const rows = await this.repository.findPolicyText(tenant_id, unresolved);
+      const rows = await this.references.policies.findEnabledText(tenant_id, unresolved);
       for (const row of rows) {
         this.policy_cache.set(`${tenant_id}/${row.id}`, row);
       }
@@ -154,7 +155,7 @@ export class AgentGraph {
     for (const id of ids) {
       const policy = this.policy_cache.get(`${tenant_id}/${id}`);
       if (!policy) {
-        throw new ServiceError('invalid_input', 'An instruction policy is missing or unavailable');
+        throw new ValidationError('An instruction policy is missing or unavailable');
       }
       policies.push(policy);
     }

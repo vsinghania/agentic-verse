@@ -5,8 +5,8 @@ import { Database } from '../src/platform/database/database.js';
 import { Logging } from '../src/platform/logging/logger.js';
 import { TenantRepository } from '../src/tenant/repositories/tenant_repository.js';
 import { TenantService } from '../src/tenant/tenant_service.js';
-import { tenant_kind } from '../src/tenant/types/tenant.types.js';
-import { ServiceError } from '../src/lib/service_error.js';
+import { tenant_kind } from '../src/tenant/tenant.types.js';
+import { AppError } from '../src/lib/app_error.js';
 
 async function main(): Promise<void> {
   dotenv.config({ quiet: true });
@@ -19,7 +19,8 @@ async function main(): Promise<void> {
   }
 
   const config = Config.parse(process.env);
-  const database = Database.create(config.database, Logging.createLogger('silent'));
+  Logging.configure('silent');
+  const database = Database.create(config.database);
   try {
     const tenants = new TenantService(new TenantRepository(database.db));
     const result = await tenants.provisionTenant(name, parsed.data);
@@ -30,6 +31,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(error instanceof ServiceError ? `${error.message}\n` : 'Tenant provisioning failed\n');
+  process.stderr.write(error instanceof AppError ? `${error.message}\n` : 'Tenant provisioning failed\n');
   process.exitCode = 1;
 });

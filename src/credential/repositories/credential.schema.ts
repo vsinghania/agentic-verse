@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 
 import { subjects } from '../../subject/repositories/subject.schema.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
@@ -25,11 +25,8 @@ export const credentials = pgTable('credentials', {
     foreignColumns: [subjects.tenant_id, subjects.id],
   }),
   unique('credentials_tenant_identity').on(table.tenant_id, table.id),
-  uniqueIndex('credentials_tenant_binding').on(table.tenant_id, table.binding_key)
-    .where(sql`${table.subject_id} IS NULL`),
-  uniqueIndex('credentials_subject_binding').on(table.tenant_id, table.subject_id, table.binding_key)
-    .where(sql`${table.subject_id} IS NOT NULL`),
-  index('credentials_list').on(table.tenant_id, table.id),
+  unique('credentials_scope_binding_unique').on(table.tenant_id, table.subject_id, table.binding_key)
+    .nullsNotDistinct(),
   check('credentials_mechanism_valid', sql`(
     (${table.mechanism} = 'bearer' AND ${table.header_name} IS NULL) OR
     (${table.mechanism} = 'api_key' AND ${table.header_name} IS NOT NULL

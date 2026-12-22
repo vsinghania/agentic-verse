@@ -26,7 +26,7 @@ export class McpServerRepository {
       if (!server) {
         throw new Error('MCP server creation returned no row');
       }
-      await ToolRepository.reconcileCatalogue(transaction, tenant_id, server.id, catalogue);
+      await new ToolRepository(transaction).reconcileCatalogue(tenant_id, server.id, catalogue);
       return this.readServer(server);
     });
   }
@@ -56,7 +56,7 @@ export class McpServerRepository {
       if (!server) {
         return undefined;
       }
-      await ToolRepository.reconcileCatalogue(transaction, tenant_id, id, catalogue);
+      await new ToolRepository(transaction).reconcileCatalogue(tenant_id, id, catalogue);
       return this.readServer(server);
     });
   }

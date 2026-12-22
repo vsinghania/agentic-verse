@@ -2,8 +2,8 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import type { Logger } from 'pino';
 
+import { logger } from '../logging/logger.js';
 import type { DatabaseConfig } from '../config/config.js';
 
 export class Database {
@@ -12,13 +12,12 @@ export class Database {
 
   private constructor(
     private readonly pool: pg.Pool,
-    private readonly logger: Logger,
   ) {
     this.db = drizzle({ client: pool });
-    pool.on('error', (error) => this.logger.warn({ err: error }, 'Idle database connection failed'));
+    pool.on('error', (error) => logger.warn({ err: error }, 'Idle database connection failed'));
   }
 
-  static create(config: DatabaseConfig, logger: Logger): Database {
+  static create(config: DatabaseConfig): Database {
     const url = new URL(config.url);
     // pg gives URI parameters precedence over connection options for these settings.
     url.searchParams.set('query_timeout', String(config.query_timeout_ms));
@@ -30,7 +29,7 @@ export class Database {
       connectionTimeoutMillis: config.connect_timeout_ms,
     });
 
-    return new Database(pool, logger);
+    return new Database(pool);
   }
 
   checkReadiness(): Promise<boolean> {
@@ -49,7 +48,7 @@ export class Database {
       await this.db.execute(sql`SELECT 1`);
       return true;
     } catch (error) {
-      this.logger.debug({ err: error }, 'Database readiness query failed');
+      logger.debug({ err: error }, 'Database readiness query failed');
       return false;
     }
   }

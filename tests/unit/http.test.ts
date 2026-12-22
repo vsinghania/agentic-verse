@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { test } from 'node:test';
 
-import { Logging } from '../../src/platform/logging/logger.js';
+import { logger, Logging } from '../../src/platform/logging/logger.js';
 import { App } from '../../src/web-server/app.js';
+import { listenOnLoopback } from '../support/http_listener.js';
 
 test('reports liveness, readiness and safe HTTP errors with one log per request', { timeout: 5_000 }, async (context) => {
   const lines: string[] = [];
-  const logger = Logging.createLogger('info', { write: (line) => lines.push(line) });
+  Logging.configure('info', { write: (line) => lines.push(line) });
   let checks = 0;
   const database = {
     async checkReadiness() {
@@ -20,16 +19,7 @@ test('reports liveness, readiness and safe HTTP errors with one log per request'
       return checks === 1;
     },
   };
-  const server = createServer(App.create(database, logger));
-  context.after(() => {
-    server.closeAllConnections();
-    return new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const base_url = `http://127.0.0.1:${address.port}`;
+  const base_url = await listenOnLoopback(context, App.create(database));
   const expected_logs: { status_code: number; request_id: string }[] = [];
 
   async function check(path: string, status_code: number, body: unknown): Promise<void> {
@@ -72,7 +62,7 @@ test('reports liveness, readiness and safe HTTP errors with one log per request'
 
 test('redacts credential fields and strips error messages and stacks from logs', () => {
   const lines: string[] = [];
-  const logger = Logging.createLogger('info', { write: (line) => lines.push(line) });
+  Logging.configure('info', { write: (line) => lines.push(line) });
   logger.error(
     {
       headers: { authorization: 'secret-authorization', cookie: 'secret-cookie' },

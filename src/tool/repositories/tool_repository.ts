@@ -5,11 +5,14 @@ import { mcp_servers } from '../../mcp_server/repositories/mcp_server.schema.js'
 import type { DiscoveredTool, ToolListQuery, ToolPatch } from '../tool.types.js';
 import { tools } from './tool.schema.js';
 
+export type ToolRecord = typeof tools.$inferSelect & {
+  server_status: typeof mcp_servers.$inferSelect.status | null;
+};
+
 export class ToolRepository {
   constructor(private readonly db: NodePgDatabase) {}
 
-  static async reconcileCatalogue(
-    transaction: Pick<NodePgDatabase, 'insert' | 'update'>,
+  async reconcileCatalogue(
     tenant_id: string,
     server_id: string,
     catalogue: DiscoveredTool[],
@@ -21,7 +24,7 @@ export class ToolRepository {
         mcp_server_id: server_id,
         type: 'mcp' as const,
       }));
-      await transaction.insert(tools).values(records).onConflictDoUpdate({
+      await this.db.insert(tools).values(records).onConflictDoUpdate({
         target: [tools.tenant_id, tools.mcp_server_id, tools.native_name],
         set: {
           description: sql`excluded.description`,
@@ -33,7 +36,7 @@ export class ToolRepository {
       });
     }
     const names = catalogue.map((tool) => tool.native_name);
-    await transaction.update(tools).set({ available: false, updated_at: sql`now()` }).where(and(
+    await this.db.update(tools).set({ available: false, updated_at: sql`now()` }).where(and(
       eq(tools.tenant_id, tenant_id),
       eq(tools.mcp_server_id, server_id),
       eq(tools.available, true),
@@ -41,8 +44,8 @@ export class ToolRepository {
     ));
   }
 
-  static findToolIds(database: Pick<NodePgDatabase, 'select'>, tenant_id: string, ids: string[]) {
-    return database.select({ id: tools.id }).from(tools)
+  findToolIds(tenant_id: string, ids: string[]) {
+    return this.db.select({ id: tools.id }).from(tools)
       .where(and(eq(tools.tenant_id, tenant_id), inArray(tools.id, ids)));
   }
 
@@ -65,6 +68,7 @@ export class ToolRepository {
       .where(and(eq(tools.tenant_id, tenant_id), eq(tools.id, id))).returning({ id: tools.id });
     return tool && this.findTool(tenant_id, tool.id);
   }
+
   private selectWithServer() {
     return this.db.select({ ...getTableColumns(tools), server_status: mcp_servers.status }).from(tools)
       .leftJoin(mcp_servers, and(eq(mcp_servers.tenant_id, tools.tenant_id), eq(mcp_servers.id, tools.mcp_server_id)));

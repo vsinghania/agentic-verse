@@ -1,24 +1,24 @@
-import { randomUUID } from 'node:crypto';
-
+import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
-import { ServiceError } from '../lib/service_error.js';
-import type { TenantContext } from '../tenant/types/tenant.types.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../lib/app_error.js';
+import type { TenantContext } from '../tenant/tenant.types.js';
 import { AgentGraph } from './agent_graph.js';
 import { AgentVersionSelection } from './agent_version_selection.js';
 import { GlobalAgentImport } from './global_agent_import.js';
-import type { AgentRepository } from './repositories/agent_repository.js';
-import { agent_selector } from './types/agent.types.js';
-import type { AgentConfig, AgentCreate, AgentPatch, AgentSelector, VersionPage } from './types/agent.types.js';
+import type { AgentRepository, LockedAgentRepositories } from './repositories/agent_repository.js';
+import { agent_selector } from './agent.types.js';
+import type { AgentConfig, AgentCreate, AgentPatch, AgentSelector, VersionPage } from './agent.types.js';
 
 export class AgentService {
   constructor(private readonly repository: AgentRepository) {}
 
   async createAgent(context: TenantContext, input: AgentCreate) {
-    return this.repository.transaction(context.tenant_id, async (repository) => {
-      const version_id = randomUUID();
+    return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
+      const { agents: repository } = repositories;
+      const version_id = Id.generate();
       const agent = await repository.createAgent({
-        id: randomUUID(),
+        id: Id.generate(),
         tenant_id: context.tenant_id,
         name: input.name,
         description: input.description,
@@ -31,24 +31,25 @@ export class AgentService {
         version: 1,
         config: input.config,
       });
-      await this.validatePublication(repository, context, agent.id);
+      await this.resolveGraph(repositories, context, { kind: 'registered', scope: 'local', id: agent.id }, 'preview');
       return { ...agent, default_version: version };
     });
   }
 
   async publishVersion(context: TenantContext, agent_id: string, config: AgentConfig) {
-    return this.repository.transaction(context.tenant_id, async (repository) => {
+    return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
+      const { agents: repository } = repositories;
       const selection = new AgentVersionSelection(repository);
       await selection.requireActiveAgent(context.tenant_id, agent_id);
       const version = await repository.createVersion({
-        id: randomUUID(),
+        id: Id.generate(),
         tenant_id: context.tenant_id,
         agent_id,
         version: await repository.nextVersionOrdinal(context.tenant_id, agent_id),
         config,
       });
       await repository.setDefaultVersion(context.tenant_id, agent_id, version.id);
-      await this.validatePublication(repository, context, agent_id);
+      await this.resolveGraph(repositories, context, { kind: 'registered', scope: 'local', id: agent_id }, 'preview');
       return version;
     });
   }
@@ -56,7 +57,7 @@ export class AgentService {
   async getAgent(context: TenantContext, id: string) {
     const agent = await this.repository.findAgent(context.tenant_id, id);
     if (!agent) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     const default_version = await this.repository.findVersionById(context.tenant_id, id, agent.default_version_id);
     return { ...agent, default_version };
@@ -67,10 +68,11 @@ export class AgentService {
   }
 
   async updateAgent(context: TenantContext, id: string, patch: AgentPatch | { status: 'disabled' }) {
-    return this.repository.transaction(context.tenant_id, async (repository) => {
+    return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
+      const { agents: repository } = repositories;
       const updated = await repository.updateAgent(context.tenant_id, id, patch);
       if (!updated) {
-        throw new ServiceError('not_found');
+        throw new NotFoundError();
       }
       return updated;
     });
@@ -78,7 +80,7 @@ export class AgentService {
 
   async listVersions(context: TenantContext, id: string, page: VersionPage) {
     if (!await this.repository.findAgent(context.tenant_id, id)) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     const rows = await this.repository.listVersions(context.tenant_id, id, page);
     const items = rows.slice(0, page.limit);
@@ -88,7 +90,7 @@ export class AgentService {
   async getVersion(context: TenantContext, id: string, ordinal: number) {
     const version = await this.repository.findVersion(context.tenant_id, id, ordinal);
     if (!version) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return version;
   }
@@ -109,14 +111,17 @@ export class AgentService {
 
   async upgradeAgent(context: TenantContext, id: string, source_version: number) {
     if (context.kind !== 'customer') {
-      throw new ServiceError('forbidden');
+      throw new ForbiddenError();
     }
-    return this.repository.transaction(context.tenant_id, async (repository) => {
+    return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
+      const { agents: repository } = repositories;
       const selection = new AgentVersionSelection(repository);
       const agent = await selection.requireActiveAgent(context.tenant_id, id);
       const imports = new GlobalAgentImport(repository, selection, context.tenant_id);
       const local = await imports.upgradeAgent(agent, source_version);
-      await this.buildPinnedGraph(repository, context, { kind: 'registered', scope: 'local', id, version: local.version });
+      await this.resolveGraph(
+        repositories, context, { kind: 'registered', scope: 'local', id, version: local.version }, 'pin',
+      );
       return local;
     });
   }
@@ -124,33 +129,26 @@ export class AgentService {
   resolveAgentGraph(context: TenantContext, selector: AgentSelector) {
     const parsed = agent_selector.safeParse(selector);
     if (!parsed.success) {
-      throw new ServiceError('invalid_input');
+      throw new ValidationError();
     }
-    return this.repository.transaction(context.tenant_id, (repository) =>
-      this.buildPinnedGraph(repository, context, parsed.data),
+    return this.repository.withTenantLock(context.tenant_id, (repositories) =>
+      this.resolveGraph(repositories, context, parsed.data, 'pin'),
     );
   }
 
-  private async validatePublication(repository: AgentRepository, context: TenantContext, id: string): Promise<void> {
-    const selection = new AgentVersionSelection(repository);
+  private async resolveGraph(
+    repositories: LockedAgentRepositories,
+    context: TenantContext,
+    selector: AgentSelector,
+    mode: 'preview' | 'pin',
+  ) {
+    const selection = new AgentVersionSelection(repositories.agents);
     const platform_id = context.kind === 'platform' ? context.tenant_id : await selection.findPlatformTenant();
-    const imports = new GlobalAgentImport(repository, selection, context.tenant_id);
-    const graph = new AgentGraph(repository, context.tenant_id, platform_id, (selector, owner_id) => {
-      if (selector.scope === 'global' && owner_id !== platform_id) {
-        return imports.previewGlobal(selector);
-      }
-      return selection.selectVersion(owner_id, selector.id, selector.version);
-    });
-    await graph.resolve({ kind: 'registered', scope: 'local', id });
-  }
-
-  private async buildPinnedGraph(repository: AgentRepository, context: TenantContext, selector: AgentSelector) {
-    const selection = new AgentVersionSelection(repository);
-    const platform_id = context.kind === 'platform' ? context.tenant_id : await selection.findPlatformTenant();
-    const imports = new GlobalAgentImport(repository, selection, context.tenant_id);
-    const graph = new AgentGraph(repository, context.tenant_id, platform_id, (selected, owner_id) => {
-      if (selected.scope === 'global' && context.kind === 'customer') {
-        return imports.resolveGlobal(selected);
+    const imports = new GlobalAgentImport(repositories.agents, selection, context.tenant_id);
+    const select_global = mode === 'preview' ? imports.previewGlobal.bind(imports) : imports.resolveGlobal.bind(imports);
+    const graph = new AgentGraph(repositories, context.tenant_id, platform_id, (selected, owner_id) => {
+      if (selected.scope === 'global' && owner_id !== platform_id) {
+        return select_global(selected);
       }
       return selection.selectVersion(owner_id, selected.id, selected.version);
     });

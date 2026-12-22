@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import type { PgTableExtraConfigValue } from 'drizzle-orm/pg-core';
 
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
-import type { AgentConfig } from '../types/agent.types.js';
+import type { AgentConfig } from '../agent.types.js';
 
 export const agents = pgTable('agents', {
   id: uuid('id').primaryKey(),
@@ -18,7 +18,6 @@ export const agents = pgTable('agents', {
 }, (table): PgTableExtraConfigValue[] => [
   unique('agents_tenant_identity').on(table.tenant_id, table.id),
   unique('agents_source_identity').on(table.tenant_id, table.source_agent_id),
-  index('agents_list').on(table.tenant_id, table.id),
   foreignKey({
     name: 'agents_source_fk',
     columns: [table.source_agent_id],

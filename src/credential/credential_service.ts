@@ -1,13 +1,12 @@
-import { randomUUID } from 'node:crypto';
-
+import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
-import { ServiceError } from '../lib/service_error.js';
-import type { CredentialCipher } from '../platform/security/credential_cipher.js';
+import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../lib/app_error.js';
+import type { CredentialCipher } from './credential_cipher.js';
 import type { SubjectService } from '../subject/subject_service.js';
-import type { TenantContext } from '../tenant/types/tenant.types.js';
+import type { TenantContext } from '../tenant/tenant.types.js';
 import type { CredentialRepository } from './repositories/credential_repository.js';
-import type { CredentialBinding, CredentialInput, CredentialRotation } from './types/credential.types.js';
+import type { CredentialBinding, CredentialInput, CredentialRotation } from './credential.types.js';
 
 interface CredentialIdentity {
   id: string;
@@ -33,7 +32,7 @@ export class CredentialService {
       ? undefined
       : await this.subjects.resolveSubject(context, input.subject_external_ref);
     const identity = {
-      id: randomUUID(),
+      id: Id.generate(),
       tenant_id: context.tenant_id,
       subject_id: subject?.id ?? null,
       binding_key: input.binding_key,
@@ -47,7 +46,7 @@ export class CredentialService {
       expires_at: input.expires_at,
     });
     if (!created) {
-      throw new ServiceError('conflict', 'Credential binding already exists');
+      throw new ConflictError('Credential binding already exists');
     }
     return created;
   }
@@ -59,7 +58,7 @@ export class CredentialService {
   async getCredential(context: TenantContext, id: string) {
     const credential = await this.repository.findMetadata(context.tenant_id, id);
     if (!credential) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return credential;
   }
@@ -73,7 +72,7 @@ export class CredentialService {
       expires_at: input.expires_at,
     });
     if (!rotated) {
-      throw new ServiceError('conflict', 'Credential has been revoked');
+      throw new ConflictError('Credential has been revoked');
     }
     return rotated;
   }
@@ -81,7 +80,7 @@ export class CredentialService {
   async revokeCredential(context: TenantContext, id: string) {
     const revoked = await this.repository.revokeCredential(context.tenant_id, id);
     if (!revoked) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return revoked;
   }
@@ -92,7 +91,7 @@ export class CredentialService {
     }
     const credential = await this.repository.findActiveBinding(context.tenant_id, binding, origin);
     if (!credential) {
-      throw new ServiceError('invalid_input', 'No active credential matches this connection binding');
+      throw new ValidationError('No active credential matches this connection binding');
     }
     const secret = this.requireCipher().decrypt(
       credential.encrypted_secret,
@@ -110,14 +109,14 @@ export class CredentialService {
 
   private requireCipher(): CredentialCipher {
     if (!this.cipher) {
-      throw new ServiceError('upstream_unavailable', 'Credential encryption is not configured');
+      throw new ServiceUnavailableError('Credential encryption is not configured');
     }
     return this.cipher;
   }
 
   private validateExpiration(expires_at: Date | null | undefined): void {
     if (expires_at && expires_at.getTime() <= Date.now()) {
-      throw new ServiceError('invalid_input', 'Credential expiration must be in the future');
+      throw new ValidationError('Credential expiration must be in the future');
     }
   }
 

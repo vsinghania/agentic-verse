@@ -5,7 +5,7 @@ import { mcp_servers } from '../../mcp_server/repositories/mcp_server.schema.js'
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 
 export const tools = pgTable('tools', {
-  id: uuid('id').defaultRandom().primaryKey(),
+  id: uuid('id').default(sql`uuidv7()`).primaryKey(),
   tenant_id: uuid('tenant_id').notNull().references(() => tenants.id),
   type: text('type', { enum: ['mcp', 'built_in'] }).notNull(),
   mcp_server_id: uuid('mcp_server_id'),

@@ -4,7 +4,7 @@ import { check, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-cor
 import { tenants } from './tenant.schema.js';
 
 export const tenant_api_keys = pgTable('tenant_api_keys', {
-  id: uuid('id').primaryKey().defaultRandom(),
+  id: uuid('id').primaryKey().default(sql`uuidv7()`),
   tenant_id: uuid('tenant_id').notNull().references(() => tenants.id),
   label: text('label').notNull(),
   key_digest: text('key_digest').notNull().unique(),

@@ -1,23 +1,26 @@
-import { ServiceError } from '../lib/service_error.js';
+import { NotFoundError } from '../lib/app_error.js';
 import type { AgentRecord, AgentVersion } from './repositories/agent.schema.js';
 import type { AgentRepository } from './repositories/agent_repository.js';
-import { agent_config } from './types/agent.types.js';
+import { agent_config } from './agent.types.js';
 
+// Request-scoped selection keeps repeated references on the same immutable version.
 export class AgentVersionSelection {
-  private readonly current_versions = new Map<string, Promise<AgentVersion>>();
-  private platform_id: Promise<string | undefined> | undefined;
+  private readonly current_versions = new Map<string, AgentVersion>();
+  private platform_id: string | null | undefined;
 
   constructor(private readonly repository: AgentRepository) {}
 
   async findPlatformTenant(): Promise<string | undefined> {
-    this.platform_id ??= this.repository.findPlatformTenant();
-    return this.platform_id;
+    if (this.platform_id === undefined) {
+      this.platform_id = await this.repository.findPlatformTenant() ?? null;
+    }
+    return this.platform_id ?? undefined;
   }
 
   async requirePlatformTenant(): Promise<string> {
     const tenant_id = await this.findPlatformTenant();
     if (!tenant_id) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return tenant_id;
   }
@@ -25,7 +28,7 @@ export class AgentVersionSelection {
   async requireActiveAgent(tenant_id: string, agent_id: string): Promise<AgentRecord> {
     const agent = await this.repository.findAgent(tenant_id, agent_id);
     if (!agent || agent.status !== 'active') {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return agent;
   }
@@ -37,7 +40,7 @@ export class AgentVersionSelection {
       return cached;
     }
 
-    const selected = this.readVersion(tenant_id, agent_id, ordinal);
+    const selected = await this.readVersion(tenant_id, agent_id, ordinal);
     this.current_versions.set(key, selected);
     return selected;
   }
@@ -48,7 +51,7 @@ export class AgentVersionSelection {
       ? await this.repository.findVersionById(tenant_id, agent_id, agent.default_version_id)
       : await this.repository.findVersion(tenant_id, agent_id, ordinal);
     if (!version) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
 
     const parsed = agent_config.safeParse(version.config);

@@ -1,59 +1,54 @@
 import { Router } from 'express';
-import type { Response } from 'express';
-import { z } from 'zod';
+import type { Request } from 'express';
+import type { z } from 'zod';
 
 import type { CredentialService } from '../../credential/credential_service.js';
-import { credential_input, credential_rotation } from '../../credential/types/credential.types.js';
-import type { CredentialInput, CredentialRotation } from '../../credential/types/credential.types.js';
-import { RequestDto, validateRequest } from '../../lib/decorators/validation_decorators.js';
+import { credential_input, credential_rotation } from '../../credential/credential.types.js';
+import { validateRequest } from '../../lib/decorators/validation_decorators.js';
 import { page_query } from '../../lib/pagination.js';
-import type { PageQuery } from '../../lib/pagination.js';
-import type { TenantAuth } from '../middlewares/tenant_auth.js';
+import { id_params } from '../response.types.js';
+import type { TenantResponse } from '../response.types.js';
 
-const id_params = z.object({ id: z.uuid() });
-const rotation_request = z.object({ params: id_params, body: credential_rotation });
 
 export class CredentialController {
-  constructor(private readonly credentials: CredentialService, private readonly auth: TenantAuth) {}
+  constructor(private readonly credentials: CredentialService) {}
 
-  createRouter(): Router {
+  registerRoutes(): Router {
     const router = Router();
-    router.post('/', (request, response) => this.createCredential(new RequestDto(request.body), response));
-    router.get('/', (request, response) => this.listCredentials(new RequestDto(request.query), response));
-    router.get('/:id', (request, response) => this.getCredential(new RequestDto(request.params), response));
-    router.patch('/:id', (request, response) => {
-      return this.rotateCredential(new RequestDto({ params: request.params, body: request.body }), response);
-    });
-    router.post('/:id/revoke', (request, response) => this.revokeCredential(new RequestDto(request.params), response));
+    router.post('/', this.createCredential.bind(this));
+    router.get('/', this.listCredentials.bind(this));
+    router.get('/:id', this.getCredential.bind(this));
+    router.patch('/:id', this.rotateCredential.bind(this));
+    router.post('/:id/revoke', this.revokeCredential.bind(this));
     return router;
   }
 
-  @validateRequest(credential_input)
-  private async createCredential(dto: RequestDto<CredentialInput>, response: Response): Promise<void> {
-    response.status(201).json(await this.credentials.createCredential(this.auth.requireContext(response), dto.value));
+  @validateRequest({ body: credential_input })
+  private async createCredential(_request: Request, response: TenantResponse<{ body: z.output<typeof credential_input> }>): Promise<void> {
+    response.status(201).json(await this.credentials.createCredential(response.locals.tenant_context, response.locals.validated.body));
   }
 
-  @validateRequest(page_query)
-  private async listCredentials(dto: RequestDto<PageQuery>, response: Response): Promise<void> {
-    response.json(await this.credentials.listCredentials(this.auth.requireContext(response), dto.value));
+  @validateRequest({ query: page_query })
+  private async listCredentials(_request: Request, response: TenantResponse<{ query: z.output<typeof page_query> }>): Promise<void> {
+    response.json(await this.credentials.listCredentials(response.locals.tenant_context, response.locals.validated.query));
   }
 
-  @validateRequest(id_params)
-  private async getCredential(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.credentials.getCredential(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params })
+  private async getCredential(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.credentials.getCredential(response.locals.tenant_context, response.locals.validated.params.id));
   }
 
-  @validateRequest(rotation_request)
+  @validateRequest({ params: id_params, body: credential_rotation })
   private async rotateCredential(
-    dto: RequestDto<{ params: { id: string }; body: CredentialRotation }>,
-    response: Response,
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; body: z.output<typeof credential_rotation> }>,
   ): Promise<void> {
-    const { params, body } = dto.value;
-    response.json(await this.credentials.rotateCredential(this.auth.requireContext(response), params.id, body));
+    const { params, body } = response.locals.validated;
+    response.json(await this.credentials.rotateCredential(response.locals.tenant_context, params.id, body));
   }
 
-  @validateRequest(id_params)
-  private async revokeCredential(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.credentials.revokeCredential(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params })
+  private async revokeCredential(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.credentials.revokeCredential(response.locals.tenant_context, response.locals.validated.params.id));
   }
 }

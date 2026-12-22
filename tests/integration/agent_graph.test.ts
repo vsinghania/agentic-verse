@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { and, eq } from 'drizzle-orm';
+import { version as uuidVersion } from 'uuid';
 
 import { AgentService } from '../../src/agent/agent_service.js';
 import { agents, agent_versions } from '../../src/agent/repositories/agent.schema.js';
 import { AgentRepository } from '../../src/agent/repositories/agent_repository.js';
-import { agent_config } from '../../src/agent/types/agent.types.js';
-import type { AgentConfig, AgentSelector, RegisteredSelector } from '../../src/agent/types/agent.types.js';
+import { agent_config } from '../../src/agent/agent.types.js';
+import type { AgentConfig, AgentSelector, RegisteredSelector } from '../../src/agent/agent.types.js';
 import { PostgresError } from '../../src/platform/database/postgres_error.js';
 import { setupControlPlane } from '../support/control_plane.js';
 
@@ -162,12 +162,23 @@ test('imports portable global graphs once per tenant and upgrades without moving
   assert.deepEqual((await request('/v1/agents', 200, auth)).items, []);
 
   const global_ref = registered(root.id, undefined, 'global');
+  const preview = await service.createAgent(beta.context, {
+    name: 'Preview', description: null, config: config('Preview only', {
+      edges: [{ placement: 'global', kind: 'delegation', agent: global_ref }],
+    }),
+  });
+  const before_pin = await db.select({ id: agents.id }).from(agents).where(eq(agents.tenant_id, beta.tenant_id));
+  assert.deepEqual(before_pin, [{ id: preview.id }]);
   const first = await Promise.all(Array.from({ length: 6 }, () => service.resolveAgentGraph(alpha.context, global_ref)));
   const initial = first[0];
   assert.ok(initial);
   assert.ok(first.every((graph) => graph.nodes[0]?.agent_version_id === initial.nodes[0]?.agent_version_id));
   const [alpha_root, alpha_leaf] = initial.nodes;
   assert.ok(alpha_root?.agent_id && alpha_leaf?.agent_id);
+  assert.deepEqual([root.id, root.default_version_id, alpha_root.agent_id, alpha_root.agent_version_id].map((id) => {
+    assert.ok(id);
+    return uuidVersion(id);
+  }), [7, 7, 7, 7]);
   assert.notEqual(alpha_root.agent_id, root.id);
   assert.notEqual(alpha_leaf.agent_id, leaf.id);
   const alpha_copies = await db.select().from(agents).where(eq(agents.tenant_id, alpha.tenant_id));

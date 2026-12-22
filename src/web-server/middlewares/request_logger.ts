@@ -2,21 +2,23 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 import type { NextFunction, Request, Response } from 'express';
-import type { Logger } from 'pino';
+import { context } from '@opentelemetry/api';
+
+import { logger } from '../../platform/logging/logger.js';
 
 export class RequestLogger {
-  constructor(private readonly logger: Logger) {}
-
-  handle(request: Request, response: Response, next: NextFunction): void {
+  static handle(request: Request, response: Response, next: NextFunction): void {
     const request_id = randomUUID();
     const started_ms = performance.now();
 
     response.setHeader('X-Request-Id', request_id);
-    response.once('close', () => this.logResponse(request, response, request_id, started_ms));
+    response.once('close', context.bind(context.active(), () =>
+      RequestLogger.logResponse(request, response, request_id, started_ms),
+    ));
     next();
   }
 
-  private logResponse(
+  private static logResponse(
     request: Request,
     response: Response,
     request_id: string,
@@ -25,6 +27,7 @@ export class RequestLogger {
     const fields = {
       request_id,
       method: request.method,
+      route: typeof request.route?.path === 'string' ? request.route.path : undefined,
       status_code: response.headersSent ? response.statusCode : undefined,
       response_time_ms: Math.round(performance.now() - started_ms),
     };
@@ -32,15 +35,15 @@ export class RequestLogger {
 
     if (error !== undefined || response.statusCode >= 500) {
       const level = response.statusCode === 503 ? 'warn' : 'error';
-      this.logger[level]({ ...fields, err: error }, 'HTTP request failed');
+      logger[level]({ ...fields, err: error }, 'HTTP request failed');
       return;
     }
 
     if (!response.writableFinished) {
-      this.logger.info(fields, 'HTTP request interrupted');
+      logger.info(fields, 'HTTP request interrupted');
       return;
     }
 
-    this.logger.info(fields, 'HTTP request completed');
+    logger.info(fields, 'HTTP request completed');
   }
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { page_query } from '../../lib/pagination.js';
+import { page_query } from '../lib/pagination.js';
 
 export const MAX_GRAPH_NODES = 64;
 export const MAX_GRAPH_EDGES = 192;
@@ -53,8 +53,8 @@ export interface AgentConfig {
   limits: z.output<typeof agent_limits>;
 }
 
-class ManifestBound {
-  static check(value: unknown): boolean {
+class ManifestValidation {
+  static isWithinBounds(value: unknown): boolean {
     const pending: { value: unknown; depth: number }[] = [{ value, depth: 0 }];
     let entries = 0;
     while (pending.length > 0) {
@@ -70,6 +70,15 @@ class ManifestBound {
       }
     }
     return true;
+  }
+
+  static hasUniqueReferences(config: AgentConfig): boolean {
+    const placements = new Set(config.edges.map((edge) => edge.placement));
+    const tools = new Set(config.tools.map((tool) => tool.tool_id));
+    const policies = new Set(config.instruction_policy_ids);
+    return placements.size === config.edges.length &&
+      tools.size === config.tools.length &&
+      policies.size === config.instruction_policy_ids.length;
   }
 }
 
@@ -89,12 +98,9 @@ const agent_config_shape: z.ZodType<AgentConfig> = z.strictObject({
     kind: z.enum(['handoff', 'delegation']),
     agent: agent_selector_shape,
   })).max(16).default([]),
-}).refine((config) => new Set(config.edges.map((edge) => edge.placement)).size === config.edges.length &&
-  new Set(config.tools.map((tool) => tool.tool_id)).size === config.tools.length &&
-  new Set(config.instruction_policy_ids).size === config.instruction_policy_ids.length,
-);
+}).refine(ManifestValidation.hasUniqueReferences);
 
-const bounded_manifest = z.unknown().refine(ManifestBound.check);
+const bounded_manifest = z.unknown().refine(ManifestValidation.isWithinBounds);
 export const agent_config = bounded_manifest.pipe(agent_config_shape);
 export const agent_selector = bounded_manifest.pipe(agent_selector_shape);
 

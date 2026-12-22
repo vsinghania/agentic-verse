@@ -1,36 +1,25 @@
-import type { z } from 'zod';
+import type { Request, Response } from 'express';
+import { z } from 'zod';
 
-import { ServiceError } from '../service_error.js';
+import { ValidationError } from '../app_error.js';
 
-export class RequestDto<Input> {
-  private parsed: { value: Input } | undefined;
+type RequestSchemas = Partial<Record<'body' | 'params' | 'query' | 'headers', z.ZodType>>;
 
-  constructor(private readonly raw: unknown) {}
+export function validateRequest<Schemas extends RequestSchemas>(schemas: Schemas) {
+  const schema = z.object(schemas);
+  type Validated = z.output<typeof schema>;
 
-  validate(schema: z.ZodType<Input>): void {
-    const parsed = schema.safeParse(this.raw);
-    if (!parsed.success) {
-      throw new ServiceError('invalid_input', undefined, { cause: parsed.error });
-    }
-    this.parsed = { value: parsed.data };
-  }
-
-  get value(): Input {
-    if (!this.parsed) {
-      throw new Error('Request DTO must be validated before use');
-    }
-    return this.parsed.value;
-  }
-}
-
-export function validateRequest<Input>(schema: z.ZodType<Input>) {
-  return function <Receiver, Args extends unknown[], Result>(
-    method: (this: Receiver, dto: RequestDto<Input>, ...args: Args) => Result,
-    _context: ClassMethodDecoratorContext<Receiver, (dto: RequestDto<Input>, ...args: Args) => Result>,
+  return function <Receiver, HttpResponse extends Response<unknown, { validated: Validated }>, Result>(
+    method: (this: Receiver, request: Request, response: HttpResponse) => Result,
+    _context: ClassMethodDecoratorContext<Receiver, (request: Request, response: HttpResponse) => Result>,
   ) {
-    return function (this: Receiver, dto: RequestDto<Input>, ...args: Args): Result {
-      dto.validate(schema);
-      return method.call(this, dto, ...args);
+    return function (this: Receiver, request: Request, response: HttpResponse): Result {
+      const parsed = schema.safeParse(request);
+      if (!parsed.success) {
+        throw new ValidationError(undefined, { cause: parsed.error });
+      }
+      response.locals.validated = parsed.data;
+      return method.call(this, request, response);
     };
   };
 }

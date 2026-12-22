@@ -1,69 +1,64 @@
 import { Router } from 'express';
-import type { Response } from 'express';
-import { z } from 'zod';
+import type { Request } from 'express';
+import type { z } from 'zod';
 
-import { RequestDto, validateRequest } from '../../lib/decorators/validation_decorators.js';
+import { validateRequest } from '../../lib/decorators/validation_decorators.js';
 import { page_query } from '../../lib/pagination.js';
-import type { PageQuery } from '../../lib/pagination.js';
 import { mcp_server_input, mcp_server_patch } from '../../mcp_server/mcp_server.types.js';
-import type { McpServerInput } from '../../mcp_server/mcp_server.types.js';
 import type { McpServerService } from '../../mcp_server/mcp_server_service.js';
-import type { TenantAuth } from '../middlewares/tenant_auth.js';
+import { id_params } from '../response.types.js';
+import type { TenantResponse } from '../response.types.js';
 
-const id_params = z.object({ id: z.uuid() });
-const server_tools_request = z.object({ params: id_params, query: page_query });
-const patch_request = z.object({ params: id_params, body: mcp_server_patch });
 
 export class McpServerController {
-  constructor(private readonly servers: McpServerService, private readonly auth: TenantAuth) {}
+  constructor(private readonly servers: McpServerService) {}
 
-  createRouter(): Router {
+  registerRoutes(): Router {
     const router = Router();
-    router.post('/', (request, response) => this.registerServer(new RequestDto(request.body), response));
-    router.get('/', (request, response) => this.listServers(new RequestDto(request.query), response));
-    router.get('/:id', (request, response) => this.getServer(new RequestDto(request.params), response));
-    router.patch('/:id', (request, response) => {
-      return this.updateServer(new RequestDto({ params: request.params, body: request.body }), response);
-    });
-    router.get('/:id/tools', (request, response) => {
-      return this.listServerTools(new RequestDto({ params: request.params, query: request.query }), response);
-    });
-    router.post('/:id/refresh', (request, response) => this.refreshServer(new RequestDto(request.params), response));
+    router.post('/', this.registerServer.bind(this));
+    router.get('/', this.listServers.bind(this));
+    router.get('/:id', this.getServer.bind(this));
+    router.patch('/:id', this.updateServer.bind(this));
+    router.get('/:id/tools', this.listServerTools.bind(this));
+    router.post('/:id/refresh', this.refreshServer.bind(this));
     return router;
   }
 
-  @validateRequest(mcp_server_input)
-  private async registerServer(dto: RequestDto<McpServerInput>, response: Response): Promise<void> {
-    response.status(201).json(await this.servers.registerServer(this.auth.requireContext(response), dto.value));
+  @validateRequest({ body: mcp_server_input })
+  private async registerServer(_request: Request, response: TenantResponse<{ body: z.output<typeof mcp_server_input> }>): Promise<void> {
+    response.status(201).json(await this.servers.registerServer(response.locals.tenant_context, response.locals.validated.body));
   }
 
-  @validateRequest(page_query)
-  private async listServers(dto: RequestDto<PageQuery>, response: Response): Promise<void> {
-    response.json(await this.servers.listServers(this.auth.requireContext(response), dto.value));
+  @validateRequest({ query: page_query })
+  private async listServers(_request: Request, response: TenantResponse<{ query: z.output<typeof page_query> }>): Promise<void> {
+    response.json(await this.servers.listServers(response.locals.tenant_context, response.locals.validated.query));
   }
 
-  @validateRequest(id_params)
-  private async getServer(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.servers.getServer(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params })
+  private async getServer(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.servers.getServer(response.locals.tenant_context, response.locals.validated.params.id));
   }
 
-  @validateRequest(patch_request)
-  private async updateServer(dto: RequestDto<z.output<typeof patch_request>>, response: Response): Promise<void> {
-    const { params, body } = dto.value;
-    response.json(await this.servers.updateServer(this.auth.requireContext(response), params.id, body));
-  }
-
-  @validateRequest(server_tools_request)
-  private async listServerTools(
-    dto: RequestDto<z.output<typeof server_tools_request>>,
-    response: Response,
+  @validateRequest({ params: id_params, body: mcp_server_patch })
+  private async updateServer(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; body: z.output<typeof mcp_server_patch> }>,
   ): Promise<void> {
-    const { params, query } = dto.value;
-    response.json(await this.servers.listServerTools(this.auth.requireContext(response), params.id, query));
+    const { params, body } = response.locals.validated;
+    response.json(await this.servers.updateServer(response.locals.tenant_context, params.id, body));
   }
 
-  @validateRequest(id_params)
-  private async refreshServer(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.servers.refreshServer(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params, query: page_query })
+  private async listServerTools(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; query: z.output<typeof page_query> }>,
+  ): Promise<void> {
+    const { params, query } = response.locals.validated;
+    response.json(await this.servers.listServerTools(response.locals.tenant_context, params.id, query));
+  }
+
+  @validateRequest({ params: id_params })
+  private async refreshServer(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.servers.refreshServer(response.locals.tenant_context, response.locals.validated.params.id));
   }
 }

@@ -1,39 +1,38 @@
 import { Router } from 'express';
-import type { Response } from 'express';
-import { z } from 'zod';
+import type { Request } from 'express';
+import type { z } from 'zod';
 
-import { RequestDto, validateRequest } from '../../lib/decorators/validation_decorators.js';
+import { validateRequest } from '../../lib/decorators/validation_decorators.js';
 import { page_query } from '../../lib/pagination.js';
-import type { PageQuery } from '../../lib/pagination.js';
 import type { TenantService } from '../../tenant/tenant_service.js';
-import { key_input } from '../../tenant/types/tenant.types.js';
-import type { TenantAuth } from '../middlewares/tenant_auth.js';
+import { key_input } from '../../tenant/tenant.types.js';
+import { id_params } from '../response.types.js';
+import type { TenantResponse } from '../response.types.js';
 
-const key_params = z.object({ id: z.uuid() });
 
 export class TenantController {
-  constructor(private readonly tenants: TenantService, private readonly auth: TenantAuth) {}
+  constructor(private readonly tenants: TenantService) {}
 
-  createRouter(): Router {
+  registerRoutes(): Router {
     const router = Router();
-    router.get('/', (request, response) => this.listKeys(new RequestDto(request.query), response));
-    router.post('/', (request, response) => this.issueKey(new RequestDto(request.body), response));
-    router.post('/:id/revoke', (request, response) => this.revokeKey(new RequestDto(request.params), response));
+    router.get('/', this.listKeys.bind(this));
+    router.post('/', this.issueKey.bind(this));
+    router.post('/:id/revoke', this.revokeKey.bind(this));
     return router;
   }
 
-  @validateRequest(page_query)
-  private async listKeys(dto: RequestDto<PageQuery>, response: Response): Promise<void> {
-    response.json(await this.tenants.listKeys(this.auth.requireContext(response), dto.value));
+  @validateRequest({ query: page_query })
+  private async listKeys(_request: Request, response: TenantResponse<{ query: z.output<typeof page_query> }>): Promise<void> {
+    response.json(await this.tenants.listKeys(response.locals.tenant_context, response.locals.validated.query));
   }
 
-  @validateRequest(key_input)
-  private async issueKey(dto: RequestDto<z.output<typeof key_input>>, response: Response): Promise<void> {
-    response.status(201).json(await this.tenants.issueKey(this.auth.requireContext(response), dto.value));
+  @validateRequest({ body: key_input })
+  private async issueKey(_request: Request, response: TenantResponse<{ body: z.output<typeof key_input> }>): Promise<void> {
+    response.status(201).json(await this.tenants.issueKey(response.locals.tenant_context, response.locals.validated.body));
   }
 
-  @validateRequest(key_params)
-  private async revokeKey(dto: RequestDto<z.output<typeof key_params>>, response: Response): Promise<void> {
-    response.json(await this.tenants.revokeKey(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params })
+  private async revokeKey(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.tenants.revokeKey(response.locals.tenant_context, response.locals.validated.params.id));
   }
 }

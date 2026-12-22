@@ -4,7 +4,7 @@ import { check, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-co
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 
 export const subjects = pgTable('subjects', {
-  id: uuid('id').defaultRandom().primaryKey(),
+  id: uuid('id').default(sql`uuidv7()`).primaryKey(),
   tenant_id: uuid('tenant_id').notNull().references(() => tenants.id),
   external_ref: text('external_ref').notNull(),
   status: text('status', { enum: ['active', 'disabled'] }).notNull().default('active'),

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { get } from 'node:http';
 import { test } from 'node:test';
 
 import { eq, sql } from 'drizzle-orm';
+import { version as uuidVersion } from 'uuid';
 
 import { CredentialService } from '../../src/credential/credential_service.js';
 import { CredentialRepository } from '../../src/credential/repositories/credential_repository.js';
 import { credentials } from '../../src/credential/repositories/credential.schema.js';
 import { PostgresError } from '../../src/platform/database/postgres_error.js';
-import { CredentialCipher } from '../../src/platform/security/credential_cipher.js';
+import { CredentialCipher } from '../../src/credential/credential_cipher.js';
 import { SubjectRepository } from '../../src/subject/repositories/subject_repository.js';
 import { SubjectService } from '../../src/subject/subject_service.js';
 import { tenant_api_keys } from '../../src/tenant/repositories/tenant_api_key.schema.js';
@@ -16,8 +18,8 @@ import { tenants } from '../../src/tenant/repositories/tenant.schema.js';
 import { setupControlPlane } from '../support/control_plane.js';
 
 test('provisions tenant keys explicitly and applies tenant scope and live revocation', { timeout: 30_000 }, async (context) => {
-  const fixture = await setupControlPlane(context, { TEST_BUILT_API: 'true' });
-  const { request, provision, provisionFromCli, api } = fixture;
+  const fixture = await setupControlPlane(context);
+  const { request, provision, provisionFromCli, output, base_url } = fixture;
   const db = fixture.database.db;
   const alpha = await provisionFromCli('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
@@ -47,8 +49,27 @@ test('provisions tenant keys explicitly and applies tenant scope and live revoca
   await request('/v1/api-keys', 400, { ...auth, body: { label: 'no', kind: 'platform' } });
   await request(`/v1/api-keys/${platform.key_id}/revoke`, 404, { ...auth, method: 'POST' });
 
+  await request('/v1/api-keys?after=bad-id', 400, auth);
+  await request('/v1/global-agents', 401);
+  const duplicate_status = await new Promise<number | undefined>((resolve, reject) => {
+    const attempt = get(base_url + '/v1/api-keys', {
+      headers: [
+        'Host', new URL(base_url).host,
+        'Authorization', `Bearer ${alpha.api_key}`,
+        'Authorization', `Bearer ${beta.api_key}`,
+      ],
+      signal: AbortSignal.timeout(4000),
+    }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    attempt.on('error', reject);
+  });
+  assert.equal(duplicate_status, 401);
+
   const second = await request('/v1/api-keys', 201, { ...auth, body: { label: '  Replacement  ' } });
   assert.equal(second.label, 'Replacement');
+  assert.deepEqual([alpha.tenant_id, alpha.key_id, second.id].map(uuidVersion), [7, 7, 7]);
   const first_page = await request('/v1/api-keys?limit=1', 200, auth);
   assert.equal(first_page.next_cursor, first_page.items[0].id);
   const last_page = await request(`/v1/api-keys?limit=1&after=${first_page.next_cursor}`, 200, auth);
@@ -63,13 +84,13 @@ test('provisions tenant keys explicitly and applies tenant scope and live revoca
   await db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, beta.tenant_id));
   assert.deepEqual(await request('/v1/api-keys', 401, { api_key: beta.api_key }), denied);
   for (const key of [alpha.api_key, beta.api_key, second.api_key, platform.api_key]) {
-    assert.ok(!api.output().includes(key));
+    assert.ok(!output().includes(key));
   }
 });
 
 test('scopes subjects, encrypted credentials and instruction policy mutations', { timeout: 30_000 }, async (context) => {
   const fixture = await setupControlPlane(context);
-  const { request, provision, env, api } = fixture;
+  const { request, provision, env, output } = fixture;
   const { db } = fixture.database;
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
@@ -99,6 +120,11 @@ test('scopes subjects, encrypted credentials and instruction policy mutations', 
     ...auth, body: { ...body, secret: subject_secret, subject_external_ref: 'owner' },
   });
   assert.equal(subject_credential.subject_id, owner.id);
+  assert.deepEqual([tenant_credential.id, owner.id, subject_credential.id].map(uuidVersion), [7, 7, 7]);
+  await request('/v1/credentials', 409, { ...auth, body: { ...body, subject_external_ref: ' owner ' } });
+  await request('/v1/credentials', 201, { ...auth, body: { ...body, subject_external_ref: 'other subject' } });
+  await request('/v1/credentials', 400, { ...auth, body: { ...body, subject_external_ref: 'x'.repeat(257) } });
+  await request('/v1/credentials', 201, { ...auth, body: { ...body, subject_external_ref: 'x'.repeat(256) } });
   const tenant_binding = { scope: 'tenant', credential_id: tenant_credential.id, mechanism: 'bearer' } as const;
   const subject_binding = {
     scope: 'subject', subject_id: owner.id, binding_key: 'tools', mechanism: 'bearer',
@@ -134,11 +160,13 @@ test('scopes subjects, encrypted credentials and instruction policy mutations', 
   await assert.rejects(service.resolveCredential(alpha.context, tenant_binding, origin), { code: 'invalid_input' });
   await request(`${path}/revoke`, 200, { ...auth, method: 'POST' });
   await request(path, 409, { ...auth, method: 'PATCH', body: { secret: rotated_secret } });
+  await request('/v1/credentials', 409, { ...auth, body });
   await assert.rejects(service.resolveCredential(alpha.context, tenant_binding, origin), { code: 'invalid_input' });
 
   const policy = await request('/v1/instruction-policies', 201, {
     ...auth, body: { name: '  Policy  ', instructions: ' Apply internal style. ' },
   });
+  assert.equal(uuidVersion(policy.id), 7);
   assert.equal(policy.name, 'Policy');
   assert.equal(policy.enabled, true);
   const policy_path = `/v1/instruction-policies/${policy.id}`;
@@ -153,6 +181,6 @@ test('scopes subjects, encrypted credentials and instruction policy mutations', 
   assert.doesNotMatch(metadata, /encrypted_secret|encryption_key_id/);
   for (const secret of [original_secret, subject_secret, rotated_secret, stored.encrypted_secret]) {
     assert.ok(!metadata.includes(secret));
-    assert.ok(!api.output().includes(secret));
+    assert.ok(!output().includes(secret));
   }
 });

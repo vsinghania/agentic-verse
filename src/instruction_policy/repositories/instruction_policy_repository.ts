@@ -8,8 +8,8 @@ import { instruction_policies } from './instruction_policy.schema.js';
 export class InstructionPolicyRepository {
   constructor(private readonly db: NodePgDatabase) {}
 
-  static findEnabledText(database: Pick<NodePgDatabase, 'select'>, tenant_id: string, ids: string[]) {
-    return database.select({ id: instruction_policies.id, instructions: instruction_policies.instructions })
+  findEnabledText(tenant_id: string, ids: string[]) {
+    return this.db.select({ id: instruction_policies.id, instructions: instruction_policies.instructions })
       .from(instruction_policies).where(and(
         eq(instruction_policies.tenant_id, tenant_id),
         eq(instruction_policies.enabled, true),

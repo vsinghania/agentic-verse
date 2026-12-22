@@ -1,10 +1,8 @@
 import { Pagination } from '../lib/pagination.js';
-import { ServiceError } from '../lib/service_error.js';
-import type { TenantContext } from '../tenant/types/tenant.types.js';
-import type { ToolRepository } from './repositories/tool_repository.js';
+import { NotFoundError } from '../lib/app_error.js';
+import type { TenantContext } from '../tenant/tenant.types.js';
+import type { ToolRecord, ToolRepository } from './repositories/tool_repository.js';
 import type { ToolListQuery, ToolPatch } from './tool.types.js';
-
-type ToolRecord = NonNullable<Awaited<ReturnType<ToolRepository['findTool']>>>;
 
 export class ToolService {
   constructor(private readonly repository: ToolRepository) {}
@@ -17,7 +15,7 @@ export class ToolService {
   async getTool(context: TenantContext, id: string) {
     const tool = await this.repository.findTool(context.tenant_id, id);
     if (!tool) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return this.describeTool(tool);
   }
@@ -25,7 +23,7 @@ export class ToolService {
   async updateTool(context: TenantContext, id: string, patch: ToolPatch) {
     const tool = await this.repository.updateTool(context.tenant_id, id, patch);
     if (!tool) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return this.describeTool(tool);
   }

@@ -9,7 +9,8 @@ import { Database } from '../../src/platform/database/database.js';
 import { Logging } from '../../src/platform/logging/logger.js';
 import { TenantRepository } from '../../src/tenant/repositories/tenant_repository.js';
 import { TenantService } from '../../src/tenant/tenant_service.js';
-import { launchApi } from './api_process.js';
+import { ApiBootstrap } from '../../src/web-server/api_bootstrap.js';
+import { listenOnLoopback } from './http_listener.js';
 import { createTestDatabase, migrate } from './postgres.js';
 
 const execFileAsync = promisify(execFile);
@@ -18,15 +19,18 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
   const database_url = await createTestDatabase(context);
   await migrate(database_url);
   const env = {
+    NODE_ENV: 'test',
     DATABASE_URL: database_url,
     CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64url'),
     ...config,
   };
-  const database = Database.create(Config.parse(env).database, Logging.createLogger('silent'));
+  const lines: string[] = [];
+  Logging.configure('info', { write: (line) => lines.push(line) });
+  const settings = Config.parse(env);
+  const database = Database.create(settings.database);
   context.after(() => database.close());
   const tenants = new TenantService(new TenantRepository(database.db));
-  const api = launchApi(context, env);
-  const port = await api.waitForListening();
+  const base_url = await listenOnLoopback(context, new ApiBootstrap(database, settings).createApp());
 
   async function provision(kind: 'customer' | 'platform', name: string) {
     const tenant = await tenants.provisionTenant(name, kind);
@@ -64,11 +68,11 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
       headers.set('Content-Type', 'application/json');
       init.body = JSON.stringify(options.body);
     }
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
+    const response = await fetch(base_url + path, init);
     const body = await response.json();
     assert.equal(response.status, status, `${init.method} ${path} (${body.error?.code ?? 'resource'})`);
     return body;
   }
 
-  return { database, env, api, provision, provisionFromCli, request };
+  return { database, env, base_url, output: () => lines.join(''), provision, provisionFromCli, request };
 }

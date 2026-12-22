@@ -4,7 +4,7 @@ import { boolean, check, index, pgTable, text, timestamp, uuid } from 'drizzle-o
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 
 export const instruction_policies = pgTable('instruction_policies', {
-  id: uuid('id').defaultRandom().primaryKey(),
+  id: uuid('id').default(sql`uuidv7()`).primaryKey(),
   tenant_id: uuid('tenant_id').notNull().references(() => tenants.id),
   name: text('name').notNull(),
   instructions: text('instructions').notNull(),

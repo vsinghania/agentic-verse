@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
 
+import { version as uuidVersion } from 'uuid';
+
 import { AgentService } from '../../src/agent/agent_service.js';
 import { AgentRepository } from '../../src/agent/repositories/agent_repository.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -30,6 +32,7 @@ test('discovers and reconciles a paginated MCP catalogue without granting new to
   assert.equal(first.items.length, 2);
   const one = first.items.find((tool: { native_name: string }) => tool.native_name === 'one');
   const two = first.items.find((tool: { native_name: string }) => tool.native_name === 'two');
+  assert.deepEqual([server.id, one.id, two.id].map(uuidVersion), [7, 7, 7]);
   assert.equal(one.retry_safety, 'unknown');
   assert.equal(one.status, 'available');
   await request(`${server_path}/tools`, 404, { api_key: beta.api_key });
@@ -114,7 +117,7 @@ test('discovers and reconciles a paginated MCP catalogue without granting new to
 test('keeps discovery atomic across invalid snapshots, timeouts and credential egress failures', { timeout: 35_000 }, async (context) => {
   const remote = await startMockMcp(context);
   const other = await startMockMcp(context);
-  const { request, provision, api } = await setupControlPlane(context, {
+  const { request, provision, output } = await setupControlPlane(context, {
     MCP_ALLOWED_ORIGINS: [remote.origin, other.origin].join(','),
     MCP_ALLOW_LOOPBACK: 'true',
     MCP_DISCOVERY_TIMEOUT_MS: '650',
@@ -176,5 +179,5 @@ test('keeps discovery atomic across invalid snapshots, timeouts and credential e
   const requests_before_revoked_call = remote.requests;
   await request(`${path}/refresh`, 400, { ...auth, method: 'POST' });
   assert.equal(remote.requests, requests_before_revoked_call);
-  assert.ok(!api.output().includes(secret));
+  assert.ok(!output().includes(secret));
 });

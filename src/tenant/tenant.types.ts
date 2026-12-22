@@ -7,6 +7,8 @@ export const key_input = z.strictObject({
   expires_at: z.iso.datetime().transform((value) => new Date(value)).optional(),
 });
 
+export type TenantKeyInput = z.output<typeof key_input>;
+
 export interface TenantContext {
   tenant_id: string;
   key_id: string;

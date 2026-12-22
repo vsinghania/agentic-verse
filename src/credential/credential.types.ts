@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { subject_external_ref } from '../subject/subject.types.js';
+
 export const credential_binding_key = z.string().trim().regex(/^[A-Za-z0-9_.-]{1,100}$/);
 export const credential_mechanism = z.enum(['bearer', 'api_key']);
 export const credential_header = z.enum(['x-api-key', 'api-key']);
@@ -19,7 +21,7 @@ const credential_fields = {
   ...rotation_fields,
   binding_key: credential_binding_key,
   allowed_origin: origin,
-  subject_external_ref: z.string().max(512).optional(),
+  subject_external_ref: subject_external_ref.optional(),
 };
 
 export const credential_input = z.discriminatedUnion('mechanism', [

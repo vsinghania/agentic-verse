@@ -25,7 +25,7 @@ Key issuance returns the new key once. Rotate by creating a replacement, switchi
 
 Set `CREDENTIAL_ENCRYPTION_KEY` to a random 32-byte base64url value from your secret manager and choose a `CREDENTIAL_ENCRYPTION_KEY_ID` for it. To generate key material for a local secret store, use `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))"`. Maintain the key separately from database backups. Existing encrypted credentials require the same key and identifier. Static credential rotation changes the secret in its current row. Migrating the deployment encryption key requires re-provisioning or an explicit re-encryption procedure. Missing encryption configuration disables credential creation and secret resolution.
 
-Credential creation accepts `binding_key`, `mechanism`, `allowed_origin`, `secret`, optional `expires_at`, and optional `subject_external_ref`. Mechanisms are `bearer` and `api_key`. The API key mechanism supports `header_name` values `x-api-key` (default) and `api-key`. Rotation accepts `secret` and optionally `expires_at`. A null expiry clears it. Revocation and expiry block subsequent connection resolution. Metadata responses omit encryption and secret material.
+Credential creation accepts `binding_key`, `mechanism`, `allowed_origin`, `secret`, optional `expires_at`, and optional `subject_external_ref`. Mechanisms are `bearer` and `api_key`. The API key mechanism supports `header_name` values `x-api-key` (default) and `api-key`. Rotation accepts `secret` and optionally `expires_at`. A null expiry clears it. Revocation and expiry block subsequent connection resolution. Metadata responses omit encryption and secret material. Scope uniqueness includes revoked rows. Revoking a record reserves its existing logical binding, so recreating or rotating it returns 409. Whether to permit re-provisioning after revocation, and how existing server bindings would follow a replacement, remains a design decision.
 
 Set `MCP_ALLOWED_ORIGINS` to exact comma-separated origins of trusted MCP operators. HTTPS endpoints use certificate validation and DNS answers checked at socket connection. Redirects, non-public IP destinations, endpoint query strings, fragments and embedded user information are rejected. Restrict network egress additionally in deployments that route nominally public addresses to internal services. A development or test process can explicitly opt into literal loopback origins using `MCP_ALLOW_LOOPBACK=true` and an exact origin in the allowlist. The default allowlist is empty. The discovery deadline defaults to 5,000 ms.
 
@@ -69,7 +69,7 @@ The M1 graph resolver is an internal service operation. The integration tests ca
 
 ## HTTP routes
 
-All paths below use the `/v1` base. Collection responses return `items` and a nullable `next_cursor`. Use the cursor as `after` on the next request. The default `limit` is 25 and the maximum is 100. Version lists use an ordinal cursor. The JSON body limit is 256 KiB.
+All paths below use the `/v1` base. Collection responses return `items` and a nullable `next_cursor`. Use the cursor as `after` on the next request. The default `limit` is 25 and the maximum is 100. Treat returned cursors as opaque continuation values. Entity lists order by UUID and new IDs are UUIDv7. This gives approximate time order for new IDs. Version lists use ordinal cursors and historical UUIDv4 values remain valid. The JSON body limit is 256 KiB.
 
 | Resource | Routes |
 |---|---|

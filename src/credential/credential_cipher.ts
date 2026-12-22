@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-import { ServiceError } from '../../lib/service_error.js';
+import { ServiceUnavailableError } from '../lib/app_error.js';
 
 export class CredentialCipher {
   private readonly key: Buffer;
@@ -34,7 +34,7 @@ export class CredentialCipher {
       decipher.setAuthTag(data.subarray(12, 28));
       return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString('utf8');
     } catch (cause) {
-      throw new ServiceError('upstream_unavailable', 'Credential is unavailable', { cause });
+      throw new ServiceUnavailableError('Credential is unavailable', { cause });
     }
   }
 }

@@ -1,11 +1,12 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
+import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
-import { ServiceError } from '../lib/service_error.js';
+import { ConflictError, NotFoundError, UnauthenticatedError, ValidationError } from '../lib/app_error.js';
 import type { TenantRepository } from './repositories/tenant_repository.js';
-import { tenant_name } from './types/tenant.types.js';
-import type { TenantContext } from './types/tenant.types.js';
+import { tenant_name } from './tenant.types.js';
+import type { TenantContext, TenantKeyInput } from './tenant.types.js';
 
 export class TenantService {
   constructor(private readonly repository: TenantRepository) {}
@@ -13,16 +14,16 @@ export class TenantService {
   async provisionTenant(name: string, kind: TenantContext['kind']) {
     const validated = tenant_name.safeParse(name);
     if (!validated.success) {
-      throw new ServiceError('invalid_input');
+      throw new ValidationError();
     }
-    const tenant_id = randomUUID();
+    const tenant_id = Id.generate();
     const api_key = this.generateKey();
     const key = await this.repository.provisionTenant(
       { id: tenant_id, name: validated.data, kind },
       { label: 'Initial key', key_digest: this.digestKey(api_key) },
     );
     if (!key) {
-      throw new ServiceError('conflict', 'A platform tenant already exists');
+      throw new ConflictError('A platform tenant already exists');
     }
     return { tenant_id, key_id: key.id, api_key };
   }
@@ -30,18 +31,18 @@ export class TenantService {
   async authenticate(authorization: string | undefined): Promise<TenantContext> {
     const secret = authorization?.match(/^Bearer (avk_[A-Za-z0-9_-]{43})$/i)?.[1];
     if (!secret) {
-      throw new ServiceError('unauthenticated');
+      throw new UnauthenticatedError();
     }
     const context = await this.repository.findActiveKey(this.digestKey(secret));
     if (!context) {
-      throw new ServiceError('unauthenticated');
+      throw new UnauthenticatedError();
     }
     return context;
   }
 
-  async issueKey(context: TenantContext, input: { label: string; expires_at?: Date | undefined }) {
+  async issueKey(context: TenantContext, input: TenantKeyInput) {
     if (input.expires_at && input.expires_at.getTime() <= Date.now()) {
-      throw new ServiceError('invalid_input', 'Key expiration must be in the future');
+      throw new ValidationError('Key expiration must be in the future');
     }
     const api_key = this.generateKey();
     const key = await this.repository.issueKey(context.tenant_id, {
@@ -59,7 +60,7 @@ export class TenantService {
   async revokeKey(context: TenantContext, key_id: string) {
     const revoked = await this.repository.revokeKey(context.tenant_id, key_id);
     if (!revoked) {
-      throw new ServiceError('not_found');
+      throw new NotFoundError();
     }
     return revoked;
   }

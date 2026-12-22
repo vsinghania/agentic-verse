@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 
 import { credentials } from '../../credential/repositories/credential.schema.js';
 import { subjects } from '../../subject/repositories/subject.schema.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 
 export const mcp_servers = pgTable('mcp_servers', {
-  id: uuid('id').primaryKey().defaultRandom(),
+  id: uuid('id').primaryKey().default(sql`uuidv7()`),
   tenant_id: uuid('tenant_id').notNull().references(() => tenants.id),
   name: text('name').notNull(),
   endpoint_url: text('endpoint_url').notNull(),
@@ -23,7 +23,6 @@ export const mcp_servers = pgTable('mcp_servers', {
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   unique('mcp_servers_tenant_identity').on(table.tenant_id, table.id),
-  index('mcp_servers_list').on(table.tenant_id, table.id),
   foreignKey({
     name: 'mcp_servers_credential_tenant_fk',
     columns: [table.tenant_id, table.credential_id],

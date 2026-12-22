@@ -4,7 +4,7 @@ Planning decisions through 19 Dec 2026. This is a design baseline, not an assert
 
 ## Implemented in M0
 
-The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Drizzle, Zod and Pino. The API startup and migration CLI load local configuration with dotenv. The API validates configuration once and injects its logger and database pool at startup. The [local development guide](local_development.md) describes setup and configuration.
+The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Drizzle, Zod and Pino. The API startup and migration CLI load local configuration with dotenv. The API validates configuration at startup and creates an instance-owned database pool. The [local development guide](local_development.md) describes setup and configuration.
 
 - The initial `tenants` migration establishes UUID identity, a nonempty name, active or disabled status, JSON object policy defaults and timestamps. Tenant names can repeat. Apply migrations explicitly before serving workloads that need the schema.
 - `GET /healthz` reports process liveness. `GET /readyz` checks database reachability with a bounded `SELECT 1` and returns HTTP 503 when PostgreSQL is unavailable. Concurrent readiness requests share the pending probe. The API can listen while PostgreSQL is unavailable.
@@ -13,12 +13,15 @@ The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Driz
 
 ## Implemented in M1
 
-The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static credentials, instruction policies, MCP servers, tools, agents and immutable agent versions. Five forward migrations extend the M0 tenant schema. The generic database handle remains schema-independent. Capability schemas compose through the Drizzle migration entry point.
+The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static credentials, instruction policies, MCP servers, tools, agents and immutable agent versions. Forward migrations extend the M0 tenant schema and preserve existing entity IDs. The generic database handle remains schema-independent. Capability schemas compose through the Drizzle migration entry point.
 
+- Bootstrap assembles capability dependencies, App composes HTTP routes, and Server owns listener and shutdown. The protected router authenticates once. Typed Express locals carry tenant identity and parsed validation output. Transport-independent named errors map to the stable HTTP envelope at one boundary.
+- One process Pino logger adds active OpenTelemetry trace and span IDs to request logs. The HTTP boundary emits a small set of safe span attributes and extracts W3C Trace Context. Export is optional and bounded by shutdown. MCP connections carry only their configured connection credentials.
+- New entity IDs are UUIDv7, using PostgreSQL 18 defaults or the shared generator for preallocated IDs. Existing UUIDs and agent version ordinals remain valid. Lists use bounded, tenant-scoped keyset queries.
 - Operator-only provisioning creates the initial key atomically. The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
 - A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses a deployment allowlist, connection-time address checks, bounded requests and redirect rejection.
 - Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state.
-- Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Global imports and version publication serialize allocation within the tenant. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
+- Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Graph pinning, version publication and global imports share a tenant row lock. The lock covers ownership and allocation, including the first import before any local agent exists. Revisit lock granularity if measured session admission throughput warrants it. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
 
 The [M1 control-plane guide](m1_control_plane.md) describes the API, deployment configuration and exact supported selection semantics.
 

@@ -1,119 +1,117 @@
 import { Router } from 'express';
-import type { Response } from 'express';
+import type { Request } from 'express';
 import { z } from 'zod';
 
 import type { AgentService } from '../../agent/agent_service.js';
-import { agent_config, agent_create, agent_patch, version_number, version_page } from '../../agent/types/agent.types.js';
-import type { AgentCreate } from '../../agent/types/agent.types.js';
-import { RequestDto, validateRequest } from '../../lib/decorators/validation_decorators.js';
+import { agent_config, agent_create, agent_patch, version_number, version_page } from '../../agent/agent.types.js';
+import { validateRequest } from '../../lib/decorators/validation_decorators.js';
 import { page_query } from '../../lib/pagination.js';
-import type { PageQuery } from '../../lib/pagination.js';
-import type { TenantAuth } from '../middlewares/tenant_auth.js';
+import { id_params } from '../response.types.js';
+import type { TenantResponse } from '../response.types.js';
 
-const id_params = z.object({ id: z.uuid() });
 const version_params = id_params.extend({
   version: z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(version_number),
 });
-const patch_request = z.object({ params: id_params, body: agent_patch });
-const version_request = z.object({ params: id_params, body: z.strictObject({ config: agent_config }) });
-const version_list_request = z.object({ params: id_params, query: version_page });
-const upgrade_request = z.object({ params: id_params, body: z.strictObject({ source_version: version_number }) });
+
+const version_body = z.strictObject({ config: agent_config });
+
+const upgrade_body = z.strictObject({ source_version: version_number });
 
 export class AgentController {
-  constructor(private readonly agents: AgentService, private readonly auth: TenantAuth) {}
+  constructor(private readonly agents: AgentService) {}
 
-  createRouter(): Router {
+  registerRoutes(): Router {
     const router = Router();
-    router.get('/', (request, response) => this.listAgents(new RequestDto(request.query), response));
-    router.post('/', (request, response) => this.createAgent(new RequestDto(request.body), response));
-    router.get('/:id', (request, response) => this.getAgent(new RequestDto(request.params), response));
-    router.patch('/:id', (request, response) => {
-      return this.updateAgent(new RequestDto({ params: request.params, body: request.body }), response);
-    });
-    router.post('/:id/disable', (request, response) => this.disableAgent(new RequestDto(request.params), response));
-    router.post('/:id/versions', (request, response) => {
-      return this.publishVersion(new RequestDto({ params: request.params, body: request.body }), response);
-    });
-    router.get('/:id/versions', (request, response) => {
-      return this.listVersions(new RequestDto({ params: request.params, query: request.query }), response);
-    });
-    router.get('/:id/versions/:version', (request, response) => {
-      return this.getVersion(new RequestDto(request.params), response);
-    });
-    router.post('/:id/upgrade', (request, response) => {
-      return this.upgradeAgent(new RequestDto({ params: request.params, body: request.body }), response);
-    });
+    router.get('/', this.listAgents.bind(this));
+    router.post('/', this.createAgent.bind(this));
+    router.get('/:id', this.getAgent.bind(this));
+    router.patch('/:id', this.updateAgent.bind(this));
+    router.post('/:id/disable', this.disableAgent.bind(this));
+    router.post('/:id/versions', this.publishVersion.bind(this));
+    router.get('/:id/versions', this.listVersions.bind(this));
+    router.get('/:id/versions/:version', this.getVersion.bind(this));
+    router.post('/:id/upgrade', this.upgradeAgent.bind(this));
     return router;
   }
 
-  createGlobalRouter(): Router {
+  registerGlobalRoutes(): Router {
     const router = Router();
-    router.get('/', (request, response) => this.listGlobalAgents(new RequestDto(request.query), response));
-    router.get('/:id', (request, response) => this.getGlobalAgent(new RequestDto(request.params), response));
+    router.get('/', this.listGlobalAgents.bind(this));
+    router.get('/:id', this.getGlobalAgent.bind(this));
     return router;
   }
 
-  @validateRequest(page_query)
-  private async listAgents(dto: RequestDto<PageQuery>, response: Response): Promise<void> {
-    response.json(await this.agents.listAgents(this.auth.requireContext(response), dto.value));
+  @validateRequest({ query: page_query })
+  private async listAgents(_request: Request, response: TenantResponse<{ query: z.output<typeof page_query> }>): Promise<void> {
+    response.json(await this.agents.listAgents(response.locals.tenant_context, response.locals.validated.query));
   }
 
-  @validateRequest(agent_create)
-  private async createAgent(dto: RequestDto<AgentCreate>, response: Response): Promise<void> {
-    response.status(201).json(await this.agents.createAgent(this.auth.requireContext(response), dto.value));
+  @validateRequest({ body: agent_create })
+  private async createAgent(_request: Request, response: TenantResponse<{ body: z.output<typeof agent_create> }>): Promise<void> {
+    response.status(201).json(await this.agents.createAgent(response.locals.tenant_context, response.locals.validated.body));
   }
 
-  @validateRequest(id_params)
-  private async getAgent(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.agents.getAgent(this.auth.requireContext(response), dto.value.id));
+  @validateRequest({ params: id_params })
+  private async getAgent(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.agents.getAgent(response.locals.tenant_context, response.locals.validated.params.id));
   }
 
-  @validateRequest(patch_request)
-  private async updateAgent(dto: RequestDto<z.output<typeof patch_request>>, response: Response): Promise<void> {
-    const { params, body } = dto.value;
-    response.json(await this.agents.updateAgent(this.auth.requireContext(response), params.id, body));
+  @validateRequest({ params: id_params, body: agent_patch })
+  private async updateAgent(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; body: z.output<typeof agent_patch> }>,
+  ): Promise<void> {
+    const { params, body } = response.locals.validated;
+    response.json(await this.agents.updateAgent(response.locals.tenant_context, params.id, body));
   }
 
-  @validateRequest(id_params)
-  private async disableAgent(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    response.json(await this.agents.updateAgent(this.auth.requireContext(response), dto.value.id, { status: 'disabled' }));
+  @validateRequest({ params: id_params })
+  private async disableAgent(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.agents.updateAgent(response.locals.tenant_context, response.locals.validated.params.id, { status: 'disabled' }));
   }
 
-  @validateRequest(version_request)
-  private async publishVersion(dto: RequestDto<z.output<typeof version_request>>, response: Response): Promise<void> {
-    const { params, body } = dto.value;
-    const version = await this.agents.publishVersion(this.auth.requireContext(response), params.id, body.config);
+  @validateRequest({ params: id_params, body: version_body })
+  private async publishVersion(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; body: z.output<typeof version_body> }>,
+  ): Promise<void> {
+    const { params, body } = response.locals.validated;
+    const version = await this.agents.publishVersion(response.locals.tenant_context, params.id, body.config);
     response.status(201).json(version);
   }
 
-  @validateRequest(version_list_request)
-  private async listVersions(dto: RequestDto<z.output<typeof version_list_request>>, response: Response): Promise<void> {
-    const { params, query } = dto.value;
-    response.json(await this.agents.listVersions(this.auth.requireContext(response), params.id, query));
+  @validateRequest({ params: id_params, query: version_page })
+  private async listVersions(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; query: z.output<typeof version_page> }>,
+  ): Promise<void> {
+    const { params, query } = response.locals.validated;
+    response.json(await this.agents.listVersions(response.locals.tenant_context, params.id, query));
   }
 
-  @validateRequest(version_params)
-  private async getVersion(dto: RequestDto<z.output<typeof version_params>>, response: Response): Promise<void> {
-    const { id, version } = dto.value;
-    response.json(await this.agents.getVersion(this.auth.requireContext(response), id, version));
+  @validateRequest({ params: version_params })
+  private async getVersion(_request: Request, response: TenantResponse<{ params: z.output<typeof version_params> }>): Promise<void> {
+    const { id, version } = response.locals.validated.params;
+    response.json(await this.agents.getVersion(response.locals.tenant_context, id, version));
   }
 
-  @validateRequest(upgrade_request)
-  private async upgradeAgent(dto: RequestDto<z.output<typeof upgrade_request>>, response: Response): Promise<void> {
-    const { params, body } = dto.value;
-    const version = await this.agents.upgradeAgent(this.auth.requireContext(response), params.id, body.source_version);
+  @validateRequest({ params: id_params, body: upgrade_body })
+  private async upgradeAgent(
+    _request: Request,
+    response: TenantResponse<{ params: z.output<typeof id_params>; body: z.output<typeof upgrade_body> }>,
+  ): Promise<void> {
+    const { params, body } = response.locals.validated;
+    const version = await this.agents.upgradeAgent(response.locals.tenant_context, params.id, body.source_version);
     response.json(version);
   }
 
-  @validateRequest(page_query)
-  private async listGlobalAgents(dto: RequestDto<PageQuery>, response: Response): Promise<void> {
-    this.auth.requireContext(response);
-    response.json(await this.agents.listGlobalAgents(dto.value));
+  @validateRequest({ query: page_query })
+  private async listGlobalAgents(_request: Request, response: TenantResponse<{ query: z.output<typeof page_query> }>): Promise<void> {
+    response.json(await this.agents.listGlobalAgents(response.locals.validated.query));
   }
 
-  @validateRequest(id_params)
-  private async getGlobalAgent(dto: RequestDto<{ id: string }>, response: Response): Promise<void> {
-    this.auth.requireContext(response);
-    response.json(await this.agents.getGlobalAgent(dto.value.id));
+  @validateRequest({ params: id_params })
+  private async getGlobalAgent(_request: Request, response: TenantResponse<{ params: z.output<typeof id_params> }>): Promise<void> {
+    response.json(await this.agents.getGlobalAgent(response.locals.validated.params.id));
   }
 }

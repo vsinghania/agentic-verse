@@ -5,7 +5,7 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { Agent } from 'undici';
 
-import { ServiceError } from '../../lib/service_error.js';
+import { ValidationError } from '../../lib/app_error.js';
 
 export class McpEgressPolicy {
   private readonly origins: ReadonlySet<string>;
@@ -19,7 +19,7 @@ export class McpEgressPolicy {
     if (!url || url.href.length > 2048 || url.username || url.password ||
         url.href.includes('?') || url.href.includes('#') ||
         !this.origins.has(url.origin) || !this.isAllowedDestination(url)) {
-      throw new ServiceError('invalid_input', 'MCP endpoint is outside the configured egress policy');
+      throw new ValidationError('MCP endpoint is outside the configured egress policy');
     }
     return url;
   }

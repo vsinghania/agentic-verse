@@ -8,11 +8,12 @@ const DATABASE_URL = 'postgresql://agenticverse:local-only@127.0.0.1:55439/agent
 test('parses startup defaults and explicit overrides', () => {
   const defaults = Config.parse({ DATABASE_URL });
 
+  assert.deepEqual(defaults.tracing, { endpoint: undefined, service_name: 'agenticverse' });
   assert.equal(defaults.environment, 'development');
-  assert.equal(defaults.host, '127.0.0.1');
-  assert.equal(defaults.port, 3000);
-  assert.equal(defaults.log_level, 'info');
-  assert.equal(defaults.shutdown_timeout_ms, 10_000);
+  assert.equal(defaults.http.host, '127.0.0.1');
+  assert.equal(defaults.http.port, 3000);
+  assert.equal(defaults.logging.level, 'info');
+  assert.equal(defaults.http.shutdown_timeout_ms, 10_000);
   assert.deepEqual(defaults.database, {
     url: DATABASE_URL,
     pool_max: 5,
@@ -33,10 +34,10 @@ test('parses startup defaults and explicit overrides', () => {
   });
 
   assert.equal(overrides.environment, 'production');
-  assert.equal(overrides.host, '0.0.0.0');
-  assert.equal(overrides.port, 4012);
-  assert.equal(overrides.log_level, 'warn');
-  assert.equal(overrides.shutdown_timeout_ms, 2_000);
+  assert.equal(overrides.http.host, '0.0.0.0');
+  assert.equal(overrides.http.port, 4012);
+  assert.equal(overrides.logging.level, 'warn');
+  assert.equal(overrides.http.shutdown_timeout_ms, 2_000);
   assert.equal(overrides.database.pool_max, 2);
   assert.equal(overrides.database.connect_timeout_ms, 500);
   assert.equal(overrides.database.query_timeout_ms, 250);
@@ -55,6 +56,7 @@ test('reports invalid field names without exposing their values', () => {
     DB_CONNECT_TIMEOUT_MS: '',
     DB_QUERY_TIMEOUT_MS: '0',
     SHUTDOWN_TIMEOUT_MS: '60001',
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://test-secret@localhost/v1/traces',
   })) {
     assert.throws(
       () => Config.parse({ DATABASE_URL, [key]: value }),

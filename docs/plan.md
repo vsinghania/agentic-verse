@@ -25,7 +25,7 @@ On Node 22.24.0 and PostgreSQL 18.7, GitHub Actions passed a clean install, Type
 
 M1 implements the nine-table control plane and the internal graph resolver. The [control-plane guide](m1_control_plane.md) documents tenant provisioning, credentials, discovery, graph selection and the HTTP contract.
 
-Local verification on Node 22.24.0 and PostgreSQL 18.7 passed clean install, typecheck, build, 10 unit tests and 9 integration tests. The integration tests cover clean installation, upgrade and reapplication from M0, health and shutdown, compiled API startup, tenant isolation and revocation, paginated SDK discovery and stale refresh conflicts, immutable concurrent publication, and concurrent global import with explicit upgrade. The mock MCP server runs locally over Streamable HTTP.
+The M1 verification suite covers clean installation, upgrades from M0 and initial M1, migration reapplication, tenant isolation, paginated SDK discovery, stale refresh races, concurrent publication and import, compiled startup and graceful shutdown, and trace isolation and exporter redaction. See the [M1 pull request](https://github.com/vsinghania/agentic-verse/pull/2) for exact-head CI and local test results.
 
 ## Early integration risk checks
 

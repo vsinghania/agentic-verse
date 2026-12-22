@@ -3,7 +3,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type { PageQuery } from '../../lib/pagination.js';
 import { PostgresError } from '../../platform/database/postgres_error.js';
-import type { CredentialBinding } from '../types/credential.types.js';
+import type { CredentialBinding } from '../credential.types.js';
 import { credentials } from './credential.schema.js';
 
 const metadata = {
@@ -32,8 +32,7 @@ export class CredentialRepository {
       }
       return created;
     } catch (error) {
-      if (PostgresError.isConstraint(error, '23505', 'credentials_tenant_binding') ||
-          PostgresError.isConstraint(error, '23505', 'credentials_subject_binding')) {
+      if (PostgresError.isConstraint(error, '23505', 'credentials_scope_binding_unique')) {
         return null;
       }
       throw error;
