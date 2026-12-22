@@ -17,6 +17,18 @@ const environment_schema = z.object({
       url.pathname.length > 1
     );
   }),
+  CREDENTIAL_ENCRYPTION_KEY: z.string().regex(/^[A-Za-z0-9_-]{43}$/).refine((value) =>
+    Buffer.from(value, 'base64url').toString('base64url') === value
+  ).optional(),
+  CREDENTIAL_ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).default('local-v1'),
+  MCP_ALLOWED_ORIGINS: z.string().default('').transform((value) =>
+    value.split(',').map((origin) => origin.trim()).filter(Boolean)
+  ).pipe(z.array(z.string().max(512).refine((origin) => {
+    const url = URL.parse(origin);
+    return url !== null && url.origin === origin && (url.protocol === 'https:' || url.protocol === 'http:');
+  })).max(32)),
+  MCP_ALLOW_LOOPBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  MCP_DISCOVERY_TIMEOUT_MS: integerSetting(100, 10_000).prefault('5000'),
   DB_POOL_MAX: integerSetting(1, 50).prefault('5'),
   DB_CONNECT_TIMEOUT_MS: integerSetting(1, 10_000).prefault('1000'),
   DB_QUERY_TIMEOUT_MS: integerSetting(1, 10_000).prefault('1000'),
@@ -45,6 +57,8 @@ export class Config {
     readonly log_level: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent',
     readonly shutdown_timeout_ms: number,
     readonly database: DatabaseConfig,
+    readonly mcp: { allowed_origins: string[]; allow_loopback: boolean; timeout_ms: number },
+    readonly credential_encryption: { key: string; key_id: string } | undefined,
   ) {}
 
   static parse(env: NodeJS.ProcessEnv): Config {
@@ -66,6 +80,15 @@ export class Config {
         pool_max: values.DB_POOL_MAX,
         connect_timeout_ms: values.DB_CONNECT_TIMEOUT_MS,
         query_timeout_ms: values.DB_QUERY_TIMEOUT_MS,
+      },
+      {
+        allowed_origins: values.MCP_ALLOWED_ORIGINS,
+        allow_loopback: values.NODE_ENV !== 'production' && values.MCP_ALLOW_LOOPBACK,
+        timeout_ms: values.MCP_DISCOVERY_TIMEOUT_MS,
+      },
+      values.CREDENTIAL_ENCRYPTION_KEY === undefined ? undefined : {
+        key: values.CREDENTIAL_ENCRYPTION_KEY,
+        key_id: values.CREDENTIAL_ENCRYPTION_KEY_ID,
       },
     );
   }

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -7,45 +6,17 @@ import type { Socket } from 'node:net';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { performance } from 'node:perf_hooks';
-import { promisify } from 'node:util';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import 'dotenv/config';
 import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate as applyMigrations } from 'drizzle-orm/node-postgres/migrator';
 
 import { launchApi } from '../support/api_process.js';
 
-const execFileAsync = promisify(execFile);
-
-async function createTestDatabase(context: TestContext) {
-  const admin_url = process.env.TEST_DATABASE_URL;
-  assert.ok(admin_url, 'Set TEST_DATABASE_URL to a PostgreSQL role that can create test databases');
-
-  const database_name = `agenticverse_test_${randomUUID().replaceAll('-', '')}`;
-  const database_url = new URL(admin_url);
-  database_url.pathname = `/${database_name}`;
-  const admin = new pg.Client({
-    connectionString: admin_url,
-    connectionTimeoutMillis: 3_000,
-    query_timeout: 5_000,
-  });
-
-  let created = false;
-  context.after(async () => {
-    try {
-      if (created) {
-        await admin.query(`DROP DATABASE "${database_name}" WITH (FORCE)`);
-      }
-    } finally {
-      await admin.end();
-    }
-  });
-
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database_name}"`);
-  created = true;
-
-  return database_url.href;
-}
+import { createTestDatabase, migrate } from '../support/postgres.js';
 
 async function startApi(context: TestContext, database_url: string, env: NodeJS.ProcessEnv = {}) {
   const api = launchApi(context, { DATABASE_URL: database_url, ...env });
@@ -74,13 +45,6 @@ async function checkHealth(api: Awaited<ReturnType<typeof startApi>>): Promise<v
   assert.deepEqual(await ready.json(), { status: 'ready' });
 }
 
-async function migrate(database_url: string): Promise<void> {
-  await execFileAsync('npm', ['run', 'db:migrate'], {
-    env: { ...process.env, DATABASE_URL: database_url },
-    timeout: 15_000,
-  });
-}
-
 test('applies and reapplies the tenant migration and preserves data across API restart', { timeout: 45_000 }, async (context) => {
   const database_url = await createTestDatabase(context);
   const client = new pg.Client({
@@ -100,7 +64,16 @@ test('applies and reapplies the tenant migration and preserves data across API r
     assert.deepEqual(unmigrated.rows, [{ tenants: null, migrations: null }]);
     await stopApi(before_migration);
 
-    await migrate(database_url);
+    const m0_migrations = await mkdtemp(join(tmpdir(), 'agenticverse-m0-'));
+    context.after(() => rm(m0_migrations, { recursive: true, force: true }));
+    await mkdir(join(m0_migrations, 'meta'));
+    const journal = JSON.parse(await readFile('drizzle/meta/_journal.json', 'utf8'));
+    await writeFile(join(m0_migrations, 'meta', '_journal.json'), JSON.stringify({
+      ...journal, entries: journal.entries.slice(0, 1),
+    }));
+    await cp('drizzle/0000_tenants.sql', join(m0_migrations, '0000_tenants.sql'));
+    await applyMigrations(drizzle(client), { migrationsFolder: m0_migrations });
+
     const columns = await client.query(
       `SELECT column_name, data_type, is_nullable
        FROM information_schema.columns
@@ -162,12 +135,20 @@ test('applies and reapplies the tenant migration and preserves data across API r
     await stopApi(api);
     await migrate(database_url);
 
+    await migrate(database_url);
     const restarted = await startApi(context, database_url);
     await checkHealth(restarted);
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
-    assert.deepEqual(stored.rows, [tenant]);
+    assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 1 }]);
+    assert.deepEqual(history.rows, [{ count: 6 }]);
+    const tables = await client.query(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+    );
+    assert.deepEqual(tables.rows.map((row) => row.tablename), [
+      'agent_versions', 'agents', 'credentials', 'instruction_policies', 'mcp_servers', 'subjects',
+      'tenant_api_keys', 'tenants', 'tools',
+    ]);
     await stopApi(restarted);
   } finally {
     await client.end();

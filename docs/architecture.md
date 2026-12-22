@@ -11,6 +11,17 @@ The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Driz
 - HTTP completion logs include the generated request ID, method, status and elapsed time. Responses use fixed error messages and stable codes. The request logger omits URLs, headers and payloads, and error logs retain only safe type and code fields.
 - SIGINT and SIGTERM stop admission, drain active HTTP requests and close the database pool. The process forces exit if shutdown exceeds its deadline.
 
+## Implemented in M1
+
+The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static credentials, instruction policies, MCP servers, tools, agents and immutable agent versions. Five forward migrations extend the M0 tenant schema. The generic database handle remains schema-independent. Capability schemas compose through the Drizzle migration entry point.
+
+- Operator-only provisioning creates the initial key atomically. The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
+- A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses a deployment allowlist, connection-time address checks, bounded requests and redirect rejection.
+- Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state.
+- Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Global imports and version publication serialize allocation within the tenant. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
+
+The [M1 control-plane guide](m1_control_plane.md) describes the API, deployment configuration and exact supported selection semantics.
+
 Sections 1–10 describe the V1 target. The coordinator, worker roles and remaining application tables are scheduled in the [M0–M7 roadmap](plan.md).
 
 ## 1. Deployment and boundaries

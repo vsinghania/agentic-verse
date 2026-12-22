@@ -8,6 +8,7 @@ import { Config, InvalidConfigurationError } from '../platform/config/config.js'
 import { Database } from '../platform/database/database.js';
 import { Logging } from '../platform/logging/logger.js';
 import { App } from './app.js';
+import { ControlPlane } from './control_plane.js';
 
 class ApiProcess {
   private readonly server: Server;
@@ -18,7 +19,7 @@ class ApiProcess {
     private readonly database: Database,
     private readonly logger: Logger,
   ) {
-    this.server = createServer(App.create(database, logger));
+    this.server = createServer(App.create(database, logger, ControlPlane.createRouter(database, config)));
   }
 
   start(): void {

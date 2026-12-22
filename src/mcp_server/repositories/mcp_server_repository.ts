@@ -1,0 +1,124 @@
+import { and, eq, gt, sql } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+
+import type { PageQuery } from '../../lib/pagination.js';
+import { ToolRepository } from '../../tool/repositories/tool_repository.js';
+import type { DiscoveredTool } from '../../tool/tool.types.js';
+import type { McpAuthBinding, McpServerInput } from '../mcp_server.types.js';
+import { mcp_servers } from './mcp_server.schema.js';
+
+type McpServerRow = typeof mcp_servers.$inferSelect;
+type AuthColumns = Pick<McpServerRow,
+  'auth_scope' | 'auth_mechanism' | 'credential_id' | 'discovery_subject_id' | 'binding_key'
+>;
+
+export class McpServerRepository {
+  constructor(private readonly db: NodePgDatabase) {}
+
+  async createServer(tenant_id: string, input: McpServerInput, catalogue: DiscoveredTool[]) {
+    return this.db.transaction(async (transaction) => {
+      const [server] = await transaction.insert(mcp_servers).values({
+        tenant_id,
+        name: input.name,
+        endpoint_url: input.endpoint_url,
+        ...this.authColumns(input.auth),
+      }).returning();
+      if (!server) {
+        throw new Error('MCP server creation returned no row');
+      }
+      await ToolRepository.reconcileCatalogue(transaction, tenant_id, server.id, catalogue);
+      return this.readServer(server);
+    });
+  }
+
+  async replaceCatalogue(
+    tenant_id: string,
+    id: string,
+    revision: number,
+    input: McpServerInput,
+    catalogue: DiscoveredTool[],
+  ) {
+    return this.db.transaction(async (transaction) => {
+      const [server] = await transaction.update(mcp_servers).set({
+        name: input.name,
+        endpoint_url: input.endpoint_url,
+        ...this.authColumns(input.auth),
+        status: 'active',
+        revision: sql`${mcp_servers.revision} + 1`,
+        discovered_at: sql`now()`,
+        updated_at: sql`now()`,
+      }).where(and(
+        eq(mcp_servers.tenant_id, tenant_id),
+        eq(mcp_servers.id, id),
+        eq(mcp_servers.revision, revision),
+      )).returning();
+
+      if (!server) {
+        return undefined;
+      }
+      await ToolRepository.reconcileCatalogue(transaction, tenant_id, id, catalogue);
+      return this.readServer(server);
+    });
+  }
+
+  async updateMetadata(
+    tenant_id: string,
+    id: string,
+    revision: number,
+    name: string | undefined,
+    status: 'disabled' | undefined,
+  ) {
+    const [server] = await this.db.update(mcp_servers).set({
+      name,
+      status,
+      revision: sql`${mcp_servers.revision} + 1`,
+      updated_at: sql`now()`,
+    }).where(and(
+      eq(mcp_servers.tenant_id, tenant_id),
+      eq(mcp_servers.id, id),
+      eq(mcp_servers.revision, revision),
+    )).returning();
+    return server && this.readServer(server);
+  }
+
+  async listServers(tenant_id: string, page: PageQuery) {
+    const rows = await this.db.select().from(mcp_servers).where(and(
+      eq(mcp_servers.tenant_id, tenant_id),
+      page.after ? gt(mcp_servers.id, page.after) : undefined,
+    )).orderBy(mcp_servers.id).limit(page.limit + 1);
+    return rows.map((row) => this.readServer(row));
+  }
+
+  async findServer(tenant_id: string, id: string) {
+    const [row] = await this.db.select().from(mcp_servers).where(and(
+      eq(mcp_servers.tenant_id, tenant_id), eq(mcp_servers.id, id),
+    ));
+    return row && this.readServer(row);
+  }
+
+  private readServer(row: McpServerRow) {
+    const { auth_scope, auth_mechanism, credential_id, discovery_subject_id, binding_key, ...server } = row;
+    if (auth_scope === 'none') {
+      return { ...server, auth: { scope: 'none' } satisfies McpAuthBinding };
+    }
+    if (auth_scope === 'tenant' && auth_mechanism && credential_id) {
+      return { ...server, auth: { scope: 'tenant', mechanism: auth_mechanism, credential_id } satisfies McpAuthBinding };
+    }
+    if (auth_scope === 'subject' && auth_mechanism && discovery_subject_id && binding_key) {
+      return { ...server, auth: {
+        scope: 'subject', mechanism: auth_mechanism, discovery_subject_id, binding_key,
+      } satisfies McpAuthBinding };
+    }
+    throw new Error('Invalid stored MCP authentication binding');
+  }
+
+  private authColumns(auth: McpAuthBinding): AuthColumns {
+    return {
+      auth_scope: auth.scope,
+      auth_mechanism: auth.scope === 'none' ? null : auth.mechanism,
+      credential_id: auth.scope === 'tenant' ? auth.credential_id : null,
+      discovery_subject_id: auth.scope === 'subject' ? auth.discovery_subject_id : null,
+      binding_key: auth.scope === 'subject' ? auth.binding_key : null,
+    };
+  }
+}

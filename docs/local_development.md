@@ -43,6 +43,10 @@ SIGINT and SIGTERM stop accepting HTTP work, drain active requests, then close t
 
 Use `docker compose stop` to stop the local database while retaining data and `docker compose up -d --wait` to resume it.
 
+## Control plane
+
+The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption and MCP egress settings. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
+
 ## Migrations and tests
 
 Generate a migration after changing the Drizzle schema, review the SQL and include the migration metadata in the change.
@@ -62,4 +66,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates and cleans up its own randomly named database, runs the same migration command twice, verifies schema and persisted data, and starts fresh API processes. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises clean installation and M0-to-M1 migration reapplication, verifies persisted data, and starts fresh API processes. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.

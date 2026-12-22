@@ -4,7 +4,10 @@ import { createInterface } from 'node:readline';
 import type { TestContext } from 'node:test';
 
 export function launchApi(context: TestContext, env: NodeJS.ProcessEnv = {}) {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/web-server/server.ts'], {
+  const args = env.TEST_BUILT_API === 'true'
+    ? ['dist/web-server/server.js']
+    : ['--import', 'tsx', 'src/web-server/server.ts'];
+  const child = spawn(process.execPath, args, {
     env: {
       PATH: process.env.PATH,
       DOTENV_PATH: devNull,

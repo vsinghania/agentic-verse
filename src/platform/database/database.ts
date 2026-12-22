@@ -5,17 +5,16 @@ import pg from 'pg';
 import type { Logger } from 'pino';
 
 import type { DatabaseConfig } from '../config/config.js';
-import * as schema from './schema.js';
 
 export class Database {
-  private readonly db: NodePgDatabase<typeof schema>;
+  readonly db: NodePgDatabase;
   private readiness_check: Promise<boolean> | undefined;
 
   private constructor(
     private readonly pool: pg.Pool,
     private readonly logger: Logger,
   ) {
-    this.db = drizzle({ client: pool, schema });
+    this.db = drizzle({ client: pool });
     pool.on('error', (error) => this.logger.warn({ err: error }, 'Idle database connection failed'));
   }
 

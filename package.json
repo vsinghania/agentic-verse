@@ -15,14 +15,18 @@
     "test": "node --import tsx --test \"tests/unit/*.test.ts\"",
     "test:integration": "node --import tsx --test \"tests/integration/*.test.ts\"",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "tenant:provision": "node --import tsx scripts/provision_tenant.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.2.1",
+    "ipaddr.js": "2.5.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
+    "undici": "7.30.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
