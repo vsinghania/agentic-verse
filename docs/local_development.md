@@ -1,0 +1,65 @@
+# Local development
+
+Use Node 22.24.0 from `.nvmrc` with npm 10 or newer. AgenticVerse supports Node 22.12 through the end of the Node 22 release line. Docker Compose runs PostgreSQL 18.7 on loopback with a named data volume. The API starts with only its database configuration and local npm dependencies.
+
+## Start the API
+
+```sh
+cp .env.example .env
+docker compose up -d --wait
+npm ci
+npm run db:migrate
+npm run dev
+```
+
+Compose waits for the PostgreSQL health check. Change `POSTGRES_PORT` and the port in `DATABASE_URL` together if the default port is in use. Use an existing `.env` if one is already configured. The example values are for local development.
+
+```sh
+curl -fsS http://127.0.0.1:3000/healthz
+curl -fsS http://127.0.0.1:3000/readyz
+```
+
+The liveness response is `{"status":"ok"}`. Readiness returns `{"status":"ready"}` after PostgreSQL answers `SELECT 1`, or HTTP 503 with `database_unavailable`. Apply migrations before starting an environment that needs the schema. Readiness measures database reachability.
+
+Run `npm run build` followed by `npm start` for the compiled entrypoint. The API, migration CLI and integration tests load `.env` through `dotenv` at startup. By default, exported environment values take precedence.
+
+## Configuration
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Required | PostgreSQL URL with a host and database name. Percent-encode special characters in credentials. |
+| `HOST` | `127.0.0.1` | Address to bind. |
+| `PORT` | `3000` | HTTP port from 0 to 65535. Set 0 to have the OS select a port. |
+| `NODE_ENV` | `development` | `development`, `test`, or `production`. |
+| `LOG_LEVEL` | `info` | Pino level, including `silent`. |
+| `DB_POOL_MAX` | `5` | Pool connection limit from 1 to 50. |
+| `DB_CONNECT_TIMEOUT_MS` | `1000` | Pool wait and connection establishment limit from 1 to 10000 ms. |
+| `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
+| `SHUTDOWN_TIMEOUT_MS` | `10000` | Total shutdown deadline from 1 to 60000 ms. |
+
+Compose requires `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to initialize a new volume. The initial port mapping defaults to `55439`. A retained volume keeps its existing roles and databases across restarts.
+
+SIGINT and SIGTERM stop accepting HTTP work, drain active requests, then close the database pool. Clean shutdown exits with status 0. Configuration errors, HTTP startup failures, cleanup failures and exceeded shutdown deadlines exit with status 1. The readiness client timeout limits how long the application waits. PostgreSQL applies its own statement timeout.
+
+Use `docker compose stop` to stop the local database while retaining data and `docker compose up -d --wait` to resume it.
+
+## Migrations and tests
+
+Generate a migration after changing the Drizzle schema, review the SQL and include the migration metadata in the change.
+
+```sh
+npm run db:generate -- --name=describe_change
+npm run db:migrate
+```
+
+The migration command reads `DATABASE_URL` and records applied migrations. Invoke it explicitly in development, CI and deployment.
+
+```sh
+npm run typecheck
+npm run build
+npm test
+
+TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
+```
+
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates and cleans up its own randomly named database, runs the same migration command twice, verifies schema and persisted data, and starts fresh API processes. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.
