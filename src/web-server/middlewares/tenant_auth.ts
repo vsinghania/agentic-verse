@@ -1,10 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 
-import type { TenantService } from '../../tenant/tenant_service.js';
+import type { TenantAuthentication } from '../../tenant/tenant_service_interface.js';
 import type { TenantContext } from '../../tenant/tenant.types.js';
 
 export class TenantAuth {
-  constructor(private readonly tenants: TenantService) {}
+  constructor(private readonly tenants: TenantAuthentication) {}
 
   async authenticate(
     request: Request,

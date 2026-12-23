@@ -4,11 +4,12 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PageQuery } from '../../lib/pagination.js';
 import type { InstructionPolicyInput, InstructionPolicyPatch } from '../instruction_policy.types.js';
 import { instruction_policies } from './instruction_policy.schema.js';
+import type { InstructionPolicyRepositoryInterface } from './instruction_policy_repository_interface.js';
 
-export class InstructionPolicyRepository {
+export class InstructionPolicyRepository implements InstructionPolicyRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
-  findEnabledText(tenant_id: string, ids: string[]) {
+  async findEnabledText(tenant_id: string, ids: string[]) {
     return this.db.select({ id: instruction_policies.id, instructions: instruction_policies.instructions })
       .from(instruction_policies).where(and(
         eq(instruction_policies.tenant_id, tenant_id),
@@ -25,7 +26,7 @@ export class InstructionPolicyRepository {
     return policy;
   }
 
-  listPolicies(tenant_id: string, page: PageQuery) {
+  async listPolicies(tenant_id: string, page: PageQuery) {
     return this.db.select().from(instruction_policies).where(and(
       eq(instruction_policies.tenant_id, tenant_id),
       page.after ? gt(instruction_policies.id, page.after) : undefined,

@@ -5,8 +5,7 @@ import type { PageQuery } from '../../lib/pagination.js';
 import { PostgresError } from '../../platform/database/postgres_error.js';
 import { tenant_api_keys } from './tenant_api_key.schema.js';
 import { tenants } from './tenant.schema.js';
-
-type NewKey = Pick<typeof tenant_api_keys.$inferInsert, 'label' | 'key_digest' | 'expires_at'>;
+import type { TenantRepositoryInterface, NewKey, NewTenant } from './tenant_repository_interface.js';
 
 const key_metadata = {
   id: tenant_api_keys.id,
@@ -16,10 +15,10 @@ const key_metadata = {
   created_at: tenant_api_keys.created_at,
 };
 
-export class TenantRepository {
+export class TenantRepository implements TenantRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
-  async provisionTenant(tenant: typeof tenants.$inferInsert, key: NewKey) {
+  async provisionTenant(tenant: NewTenant, key: NewKey) {
     try {
       return await this.db.transaction(async (transaction) => {
         await transaction.insert(tenants).values(tenant);
@@ -53,7 +52,7 @@ export class TenantRepository {
     return context;
   }
 
-  listKeys(tenant_id: string, page: PageQuery) {
+  async listKeys(tenant_id: string, page: PageQuery) {
     return this.db.select(key_metadata).from(tenant_api_keys)
       .where(and(eq(tenant_api_keys.tenant_id, tenant_id), page.after ? gt(tenant_api_keys.id, page.after) : undefined))
       .orderBy(tenant_api_keys.id).limit(page.limit + 1);

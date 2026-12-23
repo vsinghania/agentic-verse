@@ -4,12 +4,9 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { mcp_servers } from '../../mcp_server/repositories/mcp_server.schema.js';
 import type { DiscoveredTool, ToolListQuery, ToolPatch } from '../tool.types.js';
 import { tools } from './tool.schema.js';
+import type { ToolRepositoryInterface } from './tool_repository_interface.js';
 
-export type ToolRecord = typeof tools.$inferSelect & {
-  server_status: typeof mcp_servers.$inferSelect.status | null;
-};
-
-export class ToolRepository {
+export class ToolRepository implements ToolRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
   async reconcileCatalogue(
@@ -44,12 +41,12 @@ export class ToolRepository {
     ));
   }
 
-  findToolIds(tenant_id: string, ids: string[]) {
+  async findToolIds(tenant_id: string, ids: string[]) {
     return this.db.select({ id: tools.id }).from(tools)
       .where(and(eq(tools.tenant_id, tenant_id), inArray(tools.id, ids)));
   }
 
-  listTools(tenant_id: string, page: ToolListQuery) {
+  async listTools(tenant_id: string, page: ToolListQuery) {
     return this.selectWithServer().where(and(
       eq(tools.tenant_id, tenant_id),
       page.mcp_server_id ? eq(tools.mcp_server_id, page.mcp_server_id) : undefined,

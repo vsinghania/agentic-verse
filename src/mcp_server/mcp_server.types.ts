@@ -1,40 +1,32 @@
-import { z } from 'zod';
+import type { CredentialMechanism } from '../credential/credential.types.js';
 
-import { credential_binding_key, credential_mechanism } from '../credential/credential.types.js';
+export type McpAuthBinding =
+  | { scope: 'none' }
+  | { scope: 'tenant'; credential_id: string; mechanism: CredentialMechanism }
+  | { scope: 'subject'; discovery_subject_id: string; binding_key: string; mechanism: CredentialMechanism };
 
-export const mcp_auth_binding = z.discriminatedUnion('scope', [
-  z.strictObject({ scope: z.literal('none') }),
-  z.strictObject({
-    scope: z.literal('tenant'),
-    credential_id: z.uuid(),
-    mechanism: credential_mechanism,
-  }),
-  z.strictObject({
-    scope: z.literal('subject'),
-    discovery_subject_id: z.uuid(),
-    binding_key: credential_binding_key,
-    mechanism: credential_mechanism,
-  }),
-]);
+export interface McpServerInput {
+  name: string;
+  endpoint_url: string;
+  auth: McpAuthBinding;
+}
 
-const endpoint_url = z.string().trim().min(1).max(2048);
-const name = z.string().trim().min(1).max(120);
+export type McpServerStatus = 'active' | 'disabled';
 
-export const mcp_server_input = z.strictObject({
-  name,
-  endpoint_url,
-  auth: mcp_auth_binding.default({ scope: 'none' }),
-});
+export interface McpServerPatch {
+  name?: string | undefined;
+  endpoint_url?: string | undefined;
+  auth?: McpAuthBinding | undefined;
+  status?: McpServerStatus | undefined;
+}
 
-export const mcp_server_patch = z.strictObject({
-  name: name.optional(),
-  endpoint_url: endpoint_url.optional(),
-  auth: mcp_auth_binding.optional(),
-  status: z.enum(['active', 'disabled']).optional(),
-}).refine((value) =>
-  value.name !== undefined || value.endpoint_url !== undefined || value.auth !== undefined || value.status !== undefined,
-);
-
-export type McpAuthBinding = z.output<typeof mcp_auth_binding>;
-export type McpServerInput = z.output<typeof mcp_server_input>;
-export type McpServerPatch = z.output<typeof mcp_server_patch>;
+export interface McpServerRecord extends McpServerInput {
+  id: string;
+  tenant_id: string;
+  status: McpServerStatus;
+  transport: 'streamable_http';
+  revision: number;
+  discovered_at: Date;
+  created_at: Date;
+  updated_at: Date;
+}

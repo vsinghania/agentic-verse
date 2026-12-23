@@ -1,16 +1,25 @@
 import { Router } from 'express';
 import type { Request } from 'express';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 import { validateRequest } from '../../lib/decorators/validation_decorators.js';
-import { tool_list_query, tool_patch } from '../../tool/tool.types.js';
-import type { ToolService } from '../../tool/tool_service.js';
-import { id_params } from '../response.types.js';
+import type { RetrySafety, ToolListQuery, ToolPatch } from '../../tool/tool.types.js';
+import { page_query } from '../page.schemas.js';
+import type { ToolServiceInterface } from '../../tool/tool_service_interface.js';
+import { id_params } from '../path.schemas.js';
 import type { TenantResponse } from '../response.types.js';
 
 
+const retry_safety = z.enum(['read_only', 'idempotent', 'non_idempotent', 'unknown']) satisfies z.ZodType<RetrySafety>;
+const tool_patch = z.strictObject({
+  retry_safety: retry_safety.optional(),
+  enabled: z.boolean().optional(),
+}).refine((value) => value.retry_safety !== undefined || value.enabled !== undefined) satisfies z.ZodType<ToolPatch>;
+
+const tool_list_query = page_query.extend({ mcp_server_id: z.uuid().optional() }) satisfies z.ZodType<ToolListQuery>;
+
 export class ToolController {
-  constructor(private readonly tools: ToolService) {}
+  constructor(private readonly tools: ToolServiceInterface) {}
 
   registerRoutes(): Router {
     const router = Router();

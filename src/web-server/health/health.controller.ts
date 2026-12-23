@@ -2,10 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 
 import { DatabaseUnavailableError } from '../../lib/app_error.js';
-
-export interface DatabaseReadiness {
-  checkReadiness(): Promise<boolean>;
-}
+import type { DatabaseReadiness } from '../../platform/database/database_readiness_interface.js';
 
 export class HealthController {
   constructor(private readonly database: DatabaseReadiness) {}

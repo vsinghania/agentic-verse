@@ -14,7 +14,9 @@ const MAX_PAGES = 16;
 
 type DiscoveryPage = Awaited<ReturnType<Client['listTools']>>;
 
-export class McpDiscovery {
+import type { McpDiscoveryInterface } from '../mcp_discovery_interface.js';
+
+export class McpDiscovery implements McpDiscoveryInterface {
   private active_discoveries = 0;
 
   constructor(private readonly egress: McpEgressPolicy, private readonly timeout_ms: number) {}

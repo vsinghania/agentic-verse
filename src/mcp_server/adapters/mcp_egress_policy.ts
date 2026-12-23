@@ -7,7 +7,9 @@ import { Agent } from 'undici';
 
 import { ValidationError } from '../../lib/app_error.js';
 
-export class McpEgressPolicy {
+import type { McpEndpointPolicy } from '../mcp_discovery_interface.js';
+
+export class McpEgressPolicy implements McpEndpointPolicy {
   private readonly origins: ReadonlySet<string>;
 
   constructor(origins: readonly string[], private readonly allow_loopback: boolean) {

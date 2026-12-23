@@ -1,44 +1,35 @@
-import { z } from 'zod';
+export type CredentialMechanism = 'bearer' | 'api_key';
+export type CredentialHeader = 'x-api-key' | 'api-key';
 
-import { subject_external_ref } from '../subject/subject.types.js';
+export interface CredentialRotation {
+  secret: string;
+  expires_at?: Date | null | undefined;
+}
 
-export const credential_binding_key = z.string().trim().regex(/^[A-Za-z0-9_.-]{1,100}$/);
-export const credential_mechanism = z.enum(['bearer', 'api_key']);
-export const credential_header = z.enum(['x-api-key', 'api-key']);
+interface CredentialFields extends CredentialRotation {
+  binding_key: string;
+  allowed_origin: string;
+  subject_external_ref?: string | undefined;
+}
 
-const origin = z.string().max(512).refine((value) => {
-  const url = URL.parse(value);
-  return url && (url.protocol === 'https:' || url.protocol === 'http:') &&
-    !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
-}).transform((value) => new URL(value).origin);
-
-const rotation_fields = {
-  secret: z.string().regex(/^[!-~]{1,4096}$/),
-  expires_at: z.iso.datetime().transform((value) => new Date(value)).nullable().optional(),
-};
-
-const credential_fields = {
-  ...rotation_fields,
-  binding_key: credential_binding_key,
-  allowed_origin: origin,
-  subject_external_ref: subject_external_ref.optional(),
-};
-
-export const credential_input = z.discriminatedUnion('mechanism', [
-  z.strictObject({ ...credential_fields, mechanism: z.literal('bearer') }),
-  z.strictObject({
-    ...credential_fields,
-    mechanism: z.literal('api_key'),
-    header_name: credential_header.default('x-api-key'),
-  }),
-]);
-
-export const credential_rotation = z.strictObject(rotation_fields);
-
-export type CredentialInput = z.output<typeof credential_input>;
-export type CredentialRotation = z.output<typeof credential_rotation>;
-export type CredentialMechanism = z.output<typeof credential_mechanism>;
+export type CredentialInput = CredentialFields & (
+  | { mechanism: 'bearer' }
+  | { mechanism: 'api_key'; header_name: CredentialHeader }
+);
 
 export type CredentialBinding =
   | { scope: 'tenant'; credential_id: string; mechanism: CredentialMechanism }
   | { scope: 'subject'; subject_id: string; binding_key: string; mechanism: CredentialMechanism };
+
+export interface CredentialMetadata {
+  id: string;
+  subject_id: string | null;
+  binding_key: string;
+  mechanism: CredentialMechanism;
+  header_name: CredentialHeader | null;
+  allowed_origin: string;
+  expires_at: Date | null;
+  revoked_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}

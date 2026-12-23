@@ -1,14 +1,13 @@
 import { NotFoundError } from '../lib/app_error.js';
-import type { AgentRecord, AgentVersion } from './repositories/agent.schema.js';
-import type { AgentRepository } from './repositories/agent_repository.js';
-import { agent_config } from './agent.types.js';
+import type { AgentRecord, AgentVersion } from './agent.types.js';
+import type { AgentRepositoryInterface } from './repositories/agent_repository_interface.js';
 
 // Request-scoped selection keeps repeated references on the same immutable version.
 export class AgentVersionSelection {
   private readonly current_versions = new Map<string, AgentVersion>();
   private platform_id: string | null | undefined;
 
-  constructor(private readonly repository: AgentRepository) {}
+  constructor(private readonly repository: AgentRepositoryInterface) {}
 
   async findPlatformTenant(): Promise<string | undefined> {
     if (this.platform_id === undefined) {
@@ -54,10 +53,6 @@ export class AgentVersionSelection {
       throw new NotFoundError();
     }
 
-    const parsed = agent_config.safeParse(version.config);
-    if (!parsed.success) {
-      throw new Error('Invalid stored agent configuration', { cause: parsed.error });
-    }
-    return { ...version, config: parsed.data };
+    return version;
   }
 }

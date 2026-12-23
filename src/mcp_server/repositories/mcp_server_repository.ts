@@ -4,15 +4,16 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PageQuery } from '../../lib/pagination.js';
 import { ToolRepository } from '../../tool/repositories/tool_repository.js';
 import type { DiscoveredTool } from '../../tool/tool.types.js';
-import type { McpAuthBinding, McpServerInput } from '../mcp_server.types.js';
+import type { McpAuthBinding, McpServerInput, McpServerRecord } from '../mcp_server.types.js';
 import { mcp_servers } from './mcp_server.schema.js';
+import type { McpServerRepositoryInterface } from './mcp_server_repository_interface.js';
 
 type McpServerRow = typeof mcp_servers.$inferSelect;
 type AuthColumns = Pick<McpServerRow,
   'auth_scope' | 'auth_mechanism' | 'credential_id' | 'discovery_subject_id' | 'binding_key'
 >;
 
-export class McpServerRepository {
+export class McpServerRepository implements McpServerRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
   async createServer(tenant_id: string, input: McpServerInput, catalogue: DiscoveredTool[]) {
@@ -96,7 +97,7 @@ export class McpServerRepository {
     return row && this.readServer(row);
   }
 
-  private readServer(row: McpServerRow) {
+  private readServer(row: McpServerRow): McpServerRecord {
     const { auth_scope, auth_mechanism, credential_id, discovery_subject_id, binding_key, ...server } = row;
     if (auth_scope === 'none') {
       return { ...server, auth: { scope: 'none' } satisfies McpAuthBinding };

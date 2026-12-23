@@ -1,12 +1,15 @@
 import dotenv from 'dotenv';
+import { z } from 'zod';
 
 import { Config } from '../src/platform/config/config.js';
 import { Database } from '../src/platform/database/database.js';
 import { Logging } from '../src/platform/logging/logger.js';
 import { TenantRepository } from '../src/tenant/repositories/tenant_repository.js';
 import { TenantService } from '../src/tenant/tenant_service.js';
-import { tenant_kind } from '../src/tenant/tenant.types.js';
+import type { TenantKind } from '../src/tenant/tenant.types.js';
 import { AppError } from '../src/lib/app_error.js';
+
+const tenant_kind = z.enum(['customer', 'platform']) satisfies z.ZodType<TenantKind>;
 
 async function main(): Promise<void> {
   dotenv.config({ quiet: true });

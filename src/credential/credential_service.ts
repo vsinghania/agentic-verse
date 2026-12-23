@@ -3,10 +3,11 @@ import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../lib/app_error.js';
 import type { CredentialCipher } from './credential_cipher.js';
-import type { SubjectService } from '../subject/subject_service.js';
+import type { SubjectServiceInterface } from '../subject/subject_service_interface.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
-import type { CredentialRepository } from './repositories/credential_repository.js';
+import type { CredentialRepositoryInterface } from './repositories/credential_repository_interface.js';
 import type { CredentialBinding, CredentialInput, CredentialRotation } from './credential.types.js';
+import type { CredentialResolver, CredentialServiceInterface } from './credential_service_interface.js';
 
 interface CredentialIdentity {
   id: string;
@@ -18,10 +19,10 @@ interface CredentialIdentity {
   header_name: string | null;
 }
 
-export class CredentialService {
+export class CredentialService implements CredentialServiceInterface, CredentialResolver {
   constructor(
-    private readonly repository: CredentialRepository,
-    private readonly subjects: SubjectService,
+    private readonly repository: CredentialRepositoryInterface,
+    private readonly subjects: SubjectServiceInterface,
     private readonly cipher: CredentialCipher | undefined,
   ) {}
 

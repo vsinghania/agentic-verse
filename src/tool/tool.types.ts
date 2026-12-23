@@ -1,21 +1,40 @@
-import { z } from 'zod';
+import type { PageQuery } from '../lib/pagination.js';
+import type { McpServerStatus } from '../mcp_server/mcp_server.types.js';
 
-import { page_query } from '../lib/pagination.js';
+export type RetrySafety = 'read_only' | 'idempotent' | 'non_idempotent' | 'unknown';
 
-export const retry_safety = z.enum(['read_only', 'idempotent', 'non_idempotent', 'unknown']);
-export const tool_patch = z.strictObject({
-  retry_safety: retry_safety.optional(),
-  enabled: z.boolean().optional(),
-}).refine((value) => value.retry_safety !== undefined || value.enabled !== undefined);
+export interface ToolPatch {
+  retry_safety?: RetrySafety | undefined;
+  enabled?: boolean | undefined;
+}
 
-export const tool_list_query = page_query.extend({ mcp_server_id: z.uuid().optional() });
-
-export type ToolPatch = z.output<typeof tool_patch>;
-export type ToolListQuery = z.output<typeof tool_list_query>;
+export interface ToolListQuery extends PageQuery {
+  mcp_server_id?: string | undefined;
+}
 
 export interface DiscoveredTool {
   native_name: string;
   description: string | null;
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown> | null;
+}
+
+export interface ToolRecord extends DiscoveredTool {
+  id: string;
+  tenant_id: string;
+  type: 'mcp' | 'built_in';
+  mcp_server_id: string | null;
+  retry_safety: RetrySafety;
+  available: boolean;
+  enabled: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ToolWithServerStatus extends ToolRecord {
+  server_status: McpServerStatus | null;
+}
+
+export interface ToolDetail extends ToolRecord {
+  status: 'disabled' | 'available' | 'unavailable';
 }

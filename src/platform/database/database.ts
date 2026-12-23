@@ -5,8 +5,9 @@ import pg from 'pg';
 
 import { logger } from '../logging/logger.js';
 import type { DatabaseConfig } from '../config/config.js';
+import type { DatabaseReadiness } from './database_readiness_interface.js';
 
-export class Database {
+export class Database implements DatabaseReadiness {
   readonly db: NodePgDatabase;
   private readiness_check: Promise<boolean> | undefined;
 

@@ -4,22 +4,22 @@ import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, UnauthenticatedError, ValidationError } from '../lib/app_error.js';
-import type { TenantRepository } from './repositories/tenant_repository.js';
-import { tenant_name } from './tenant.types.js';
+import type { TenantRepositoryInterface } from './repositories/tenant_repository_interface.js';
 import type { TenantContext, TenantKeyInput } from './tenant.types.js';
+import type { TenantServiceInterface } from './tenant_service_interface.js';
 
-export class TenantService {
-  constructor(private readonly repository: TenantRepository) {}
+export class TenantService implements TenantServiceInterface {
+  constructor(private readonly repository: TenantRepositoryInterface) {}
 
   async provisionTenant(name: string, kind: TenantContext['kind']) {
-    const validated = tenant_name.safeParse(name);
-    if (!validated.success) {
+    const canonical_name = name.trim();
+    if (canonical_name.length === 0 || canonical_name.length > 120) {
       throw new ValidationError();
     }
     const tenant_id = Id.generate();
     const api_key = this.generateKey();
     const key = await this.repository.provisionTenant(
-      { id: tenant_id, name: validated.data, kind },
+      { id: tenant_id, name: canonical_name, kind },
       { label: 'Initial key', key_digest: this.digestKey(api_key) },
     );
     if (!key) {

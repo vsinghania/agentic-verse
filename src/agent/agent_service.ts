@@ -1,17 +1,18 @@
 import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../lib/app_error.js';
+import { ForbiddenError, NotFoundError } from '../lib/app_error.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
 import { AgentGraph } from './agent_graph.js';
 import { AgentVersionSelection } from './agent_version_selection.js';
 import { GlobalAgentImport } from './global_agent_import.js';
-import type { AgentRepository, LockedAgentRepositories } from './repositories/agent_repository.js';
-import { agent_selector } from './agent.types.js';
-import type { AgentConfig, AgentCreate, AgentPatch, AgentSelector, VersionPage } from './agent.types.js';
+import type { AgentRepositoryInterface, LockedAgentRepositories } from './repositories/agent_repository_interface.js';
+import { AgentManifest } from './agent.schemas.js';
+import type { AgentServiceInterface } from './agent_service_interface.js';
+import type { AgentConfig, AgentCreate, AgentSelector, AgentUpdate, VersionPage } from './agent.types.js';
 
-export class AgentService {
-  constructor(private readonly repository: AgentRepository) {}
+export class AgentService implements AgentServiceInterface {
+  constructor(private readonly repository: AgentRepositoryInterface) {}
 
   async createAgent(context: TenantContext, input: AgentCreate) {
     return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
@@ -67,7 +68,7 @@ export class AgentService {
     return Pagination.fromRows(await this.repository.listAgents(context.tenant_id, page), page.limit);
   }
 
-  async updateAgent(context: TenantContext, id: string, patch: AgentPatch | { status: 'disabled' }) {
+  async updateAgent(context: TenantContext, id: string, patch: AgentUpdate) {
     return this.repository.withTenantLock(context.tenant_id, async (repositories) => {
       const { agents: repository } = repositories;
       const updated = await repository.updateAgent(context.tenant_id, id, patch);
@@ -82,9 +83,7 @@ export class AgentService {
     if (!await this.repository.findAgent(context.tenant_id, id)) {
       throw new NotFoundError();
     }
-    const rows = await this.repository.listVersions(context.tenant_id, id, page);
-    const items = rows.slice(0, page.limit);
-    return { items, next_cursor: rows.length > page.limit ? items.at(-1)?.version ?? null : null };
+    return this.repository.listVersions(context.tenant_id, id, page);
   }
 
   async getVersion(context: TenantContext, id: string, ordinal: number) {
@@ -126,13 +125,10 @@ export class AgentService {
     });
   }
 
-  resolveAgentGraph(context: TenantContext, selector: AgentSelector) {
-    const parsed = agent_selector.safeParse(selector);
-    if (!parsed.success) {
-      throw new ValidationError();
-    }
+  resolveAgentGraph(context: TenantContext, input: unknown) {
+    const selector = AgentManifest.decodeSelector(input);
     return this.repository.withTenantLock(context.tenant_id, (repositories) =>
-      this.resolveGraph(repositories, context, parsed.data, 'pin'),
+      this.resolveGraph(repositories, context, selector, 'pin'),
     );
   }
 

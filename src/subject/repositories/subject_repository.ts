@@ -2,8 +2,9 @@ import { and, eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { subjects } from './subject.schema.js';
+import type { SubjectRepositoryInterface } from './subject_repository_interface.js';
 
-export class SubjectRepository {
+export class SubjectRepository implements SubjectRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
   async resolveSubject(tenant_id: string, external_ref: string) {

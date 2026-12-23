@@ -2,18 +2,20 @@
 
 Read [the architecture](docs/architecture.md), [implementation plan](docs/plan.md), and current milestone handoff before changing behavior. Keep roadmap and one-off task instructions out of this file. Record consequential choices in the architecture or an ADR; surface conflicts instead of silently changing adopted decisions.
 
-## Architecture and ownership
+## Architecture and ownership (mandatory)
 
 - AgenticVerse owns agents, sessions, execution state, tool authorization and invocation records. El Capitan owns durable scheduling, leases, retries and backoff. Knowledge Park owns retrieval and long-term memory. The shared Artifact Store owns artifact bytes and metadata. Do not recreate those systems or access their databases directly.
 - Organize business code by capability (src/agent/, src/run/, src/session/, src/tool/). Keep models, contracts, services and invariants in the owning capability. Use types/, repositories/ and adapters/ only when they have a concrete responsibility.
 - Use lightweight Clean/Hexagonal layering: controller → service → repository or external adapter. Controllers own HTTP/DTO mapping, services own use cases and invariants, repositories own queries, transactions and persistence mapping, adapters own vendor SDK behavior. Infrastructure depends inward. Keep ORM rows, HTTP DTOs, SDK objects and domain values distinct when their semantics differ, without needless duplicate shapes.
 - Place controllers under src/web-server/<feature>/, with common router composition and error middleware. Separate capability-grouped dependency assembly, app routing and middleware, and process lifecycle. API, coordinator and worker are separate process roles in one repo; add each role when its milestone requires it.
-- Use interfaces for real dependency or ownership boundaries, e.g. AgentRepositoryInterface, RuntimeAdapter. Do not create an interface for every class. No generic base repositories, universal services, DI framework, service locator, reflection-heavy lifecycle, speculative meta-framework or plugin registry.
+- Controllers depend on service interfaces, services and domain operations depend on repository interfaces, and callers across capabilities or external integrations depend on the owning service, capability or adapter interface. Type constructor dependencies against those contracts. Implementations declare `implements`. Use explicit plain input and output types. A type-only import of a concrete implementation or `Pick<ConcreteClass, ...>` cannot substitute for a contract.
+- Construct concrete dependencies in composition roots and operation-scoped factories. Transaction factories bind concrete repositories and expose only their interfaces. Private helpers within a capability may stay concrete. Keep contracts in the owning capability. No generic base repositories, universal services, DI framework, service locator, reflection-heavy lifecycle, speculative meta-framework or plugin registry.
+- Follow the [Agent controller](src/web-server/agent/agent.controller.ts), [service contract](src/agent/agent_service_interface.ts), [repository contract](src/agent/repositories/agent_repository_interface.ts), [plain models](src/agent/agent.types.ts) and [decoders](src/agent/agent.schemas.ts) as the reference slice.
 - Prefer instance-owned services, clients, pools and registries injected at composition time. Do not copy Cortex's lazy global singleton graph or request-time factory churn. Initialize one shared process Pino logger and import it directly. Keep services and database handles instance-owned.
 - Keep one feature types file at the capability root until a directory has a concrete purpose. Place shared technical infrastructure in narrowly named src/platform/ modules (config, database, logging, lifecycle as needed); narrow stateless utilities may live in src/lib/. Avoid catch-all common, utils, global types or ports packages. Use SDKs directly at their adapter boundary; avoid wrappers that only forward calls.
 - Build, test, document and release independently. No required sibling repos, local absolute path dependencies, synchronized deployments or consuming-product configuration. Pin dependencies with a lockfile; use public, supported integration contracts.
 
-## TypeScript coding conventions
+## TypeScript coding preferences
 
 Combine Cortex's TypeScript conventions with the El Capitan TypeScript SDK simplifications.
 
@@ -43,9 +45,10 @@ Combine Cortex's TypeScript conventions with the El Capitan TypeScript SDK simpl
 - Keep authorization, tenant isolation, resource acquisition, transactions, retry safety, durable state transitions, external effects and business decisions explicit in services/managed wrappers. A decorator must not secretly schedule, retry, authorize, acquire locks, commit state or execute a second call. Avoid stacking decorators unless necessary; document and test ordering when it matters.
 - Test decorator contracts rather than implementation details: receiver binding, one call, intact return/rejection semantics, threshold behavior with a controlled clock, numeric duration, safe redacted fields, transformed/defaulted validation values, invalid input and handler not called, central error translation. Avoid timing sleeps and ensure ordinary undecorated behavior stays straightforward.
 
-## Validation, errors and persistence
+## Validation, errors and persistence (mandatory)
 
-- Zod at untrusted boundaries (config, HTTP, task inputs, SDK responses, persisted JSON when needed). Parse once and use parsed values including transforms/defaults; no duplicate validation decorator and middleware. Typed internal values; authoritative domain invariants apply regardless of entry point.
+- Use plain TypeScript for domain models and contracts. Use Zod at untrusted decoding boundaries (config, HTTP, task inputs, SDK responses and persisted JSON when needed), with feature-owned shared schemas or HTTP-local schemas. Inferred types are appropriate for boundary-local DTOs. Check schema output against the domain contract and retain parsed values and defaults. Parse once at ingress, including persisted data reads where required. Enforce authoritative domain invariants independently of structural validation.
+- Keep ORM rows, inferred table types, SQL schemas and database or transaction handles inside persistence and database infrastructure. Repository interfaces expose plain domain values. Map at the persistence boundary when validation, projection or semantics require it.
 - Use one transport-independent error base and focused named subclasses with stable codes. Centralize status and response translation at the HTTP boundary. Preserve cause internally; no stack traces, secrets, error-string matching, or swallowed correctness failures.
 - Repository operations describe persistence guarantees and locks. Use instance repositories on the same explicit transaction handle for related writes. Keep UUIDv7 entity generators and DB defaults consistent, retain existing IDs and domain ordinals, and use bounded deterministic keyset paging. Check constraint indexes before adding indexes. Keep Drizzle and pg in repository/database adapters. Explicit versioned migrations and committed migration metadata, never automatic schema mutation at application startup. Columns/constraints for ownership, identities, status/ordering; JSONB for genuinely variable data. No generic EAV table.
 - Tenant ID from authenticated context. Every tenant-owned read/write scoped by tenant; validate cross-resource ownership and use tenant-aware foreign keys/unique constraints where appropriate. Subject ID is an identity attribute, not authentication proof. Never copy credentials into agent graphs, public responses, fixtures, or event/log payloads.
@@ -84,5 +87,7 @@ Combine Cortex's TypeScript conventions with the El Capitan TypeScript SDK simpl
 ## Change discipline
 
 - Stay within milestone. Build smallest working vertical slice, then refactor concrete duplication. No speculative generated clients, generic abstraction layers, empty modules, excessive dependencies or framework churn.
+- Before delivering a capability or boundary refactor, identify its dependency and validation boundaries, follow the Agent reference, review the full diff against the mandatory rules and run local functional and architectural checks. Bring deviations to the owner for approval before proceeding. Passing tests alone does not establish architectural compliance.
+- Verify one reference slice locally before repeating a new pattern. Put task requirements and acceptance evidence in handoffs.
 - Align tests, docs, example config and migrations. Record consequential changes and preserve execution guarantees when refactoring. Prefer straightforward diffs and explicit failure modes.
 - One-line imperative commit subject, ideally ≤72 characters, no body. Prefer type(scope): summary; types feat, fix, refactor, docs, test, chore, build, ci, perf, revert.

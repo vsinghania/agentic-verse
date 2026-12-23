@@ -1,21 +1,21 @@
-import type { CredentialService } from '../credential/credential_service.js';
+import type { CredentialResolver } from '../credential/credential_service_interface.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/app_error.js';
-import type { McpEgressPolicy } from './adapters/mcp_egress_policy.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
-import type { ToolService } from '../tool/tool_service.js';
-import type { McpDiscovery } from './adapters/mcp_discovery.js';
+import type { ToolCatalogueReader } from '../tool/tool_service_interface.js';
+import type { McpDiscoveryInterface, McpEndpointPolicy } from './mcp_discovery_interface.js';
 import type { McpAuthBinding, McpServerInput, McpServerPatch } from './mcp_server.types.js';
-import type { McpServerRepository } from './repositories/mcp_server_repository.js';
+import type { McpServerRepositoryInterface } from './repositories/mcp_server_repository_interface.js';
+import type { McpServerServiceInterface } from './mcp_server_service_interface.js';
 
-export class McpServerService {
+export class McpServerService implements McpServerServiceInterface {
   constructor(
-    private readonly repository: McpServerRepository,
-    private readonly credentials: CredentialService,
-    private readonly tools: ToolService,
-    private readonly egress: McpEgressPolicy,
-    private readonly discovery: Pick<McpDiscovery, 'discover'>,
+    private readonly repository: McpServerRepositoryInterface,
+    private readonly credentials: CredentialResolver,
+    private readonly tools: ToolCatalogueReader,
+    private readonly egress: McpEndpointPolicy,
+    private readonly discovery: McpDiscoveryInterface,
   ) {}
 
   async registerServer(context: TenantContext, input: McpServerInput) {

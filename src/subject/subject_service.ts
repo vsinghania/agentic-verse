@@ -1,10 +1,11 @@
 import { ForbiddenError, NotFoundError, ValidationError } from '../lib/app_error.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
-import type { SubjectRepository } from './repositories/subject_repository.js';
+import type { SubjectRepositoryInterface } from './repositories/subject_repository_interface.js';
 import { MAX_SUBJECT_EXTERNAL_REF_LENGTH } from './subject.types.js';
+import type { SubjectServiceInterface } from './subject_service_interface.js';
 
-export class SubjectService {
-  constructor(private readonly repository: SubjectRepository) {}
+export class SubjectService implements SubjectServiceInterface {
+  constructor(private readonly repository: SubjectRepositoryInterface) {}
 
   async resolveSubject(context: TenantContext, external_ref: string) {
     const canonical_ref = external_ref.trim();

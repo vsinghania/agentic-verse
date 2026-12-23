@@ -23,6 +23,8 @@ The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static cre
 - Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state.
 - Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Graph pinning, version publication and global imports share a tenant row lock. The lock covers ownership and allocation, including the first import before any local agent exists. Revisit lock granularity if measured session admission throughput warrants it. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
 
+The [Agent slice](../src/agent/agent_service_interface.ts) is the control-plane reference for service and repository contracts, plain models and boundary schemas. The internal graph entry point decodes raw selectors once, then uses typed traversal with tenant-scoped repositories. Agent version reads that return configuration decode persisted JSON in the repository. Invalid client input maps to validation errors, while corrupt storage fails closed as an internal error.
+
 The [M1 control-plane guide](m1_control_plane.md) describes the API, deployment configuration and exact supported selection semantics.
 
 Sections 1–10 describe the V1 target. The coordinator, worker roles and remaining application tables are scheduled in the [M0–M7 roadmap](plan.md).

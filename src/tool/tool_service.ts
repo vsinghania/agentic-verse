@@ -1,11 +1,12 @@
 import { Pagination } from '../lib/pagination.js';
 import { NotFoundError } from '../lib/app_error.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
-import type { ToolRecord, ToolRepository } from './repositories/tool_repository.js';
-import type { ToolListQuery, ToolPatch } from './tool.types.js';
+import type { ToolRepositoryInterface } from './repositories/tool_repository_interface.js';
+import type { ToolDetail, ToolListQuery, ToolPatch, ToolWithServerStatus } from './tool.types.js';
+import type { ToolServiceInterface } from './tool_service_interface.js';
 
-export class ToolService {
-  constructor(private readonly repository: ToolRepository) {}
+export class ToolService implements ToolServiceInterface {
+  constructor(private readonly repository: ToolRepositoryInterface) {}
 
   async listTools(context: TenantContext, page: ToolListQuery) {
     const rows = await this.repository.listTools(context.tenant_id, page);
@@ -28,10 +29,10 @@ export class ToolService {
     return this.describeTool(tool);
   }
 
-  private describeTool(tool: ToolRecord) {
+  private describeTool(tool: ToolWithServerStatus): ToolDetail {
     const { server_status, ...record } = tool;
     if (!record.enabled || server_status === 'disabled') {
-      return { ...record, status: 'disabled' as const };
+      return { ...record, status: 'disabled' };
     }
     const status = record.available ? 'available' : 'unavailable';
     return { ...record, status };

@@ -3,7 +3,7 @@ import type { Express, Router } from 'express';
 
 import { HttpTracing } from '../platform/tracing/http_tracing.js';
 import { HealthController } from './health/health.controller.js';
-import type { DatabaseReadiness } from './health/health.controller.js';
+import type { DatabaseReadiness } from '../platform/database/database_readiness_interface.js';
 import { ErrorHandler } from './middlewares/error_handler.js';
 import { RequestLogger } from './middlewares/request_logger.js';
 

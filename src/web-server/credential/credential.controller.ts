@@ -1,17 +1,50 @@
 import { Router } from 'express';
 import type { Request } from 'express';
-import type { z } from 'zod';
+import { z } from 'zod';
 
-import type { CredentialService } from '../../credential/credential_service.js';
-import { credential_input, credential_rotation } from '../../credential/credential.types.js';
+import type { CredentialServiceInterface } from '../../credential/credential_service_interface.js';
+import { credential_binding_key } from '../../credential/credential.schemas.js';
+import type { CredentialHeader, CredentialInput, CredentialRotation } from '../../credential/credential.types.js';
+import { subject_external_ref } from '../../subject/subject.schemas.js';
 import { validateRequest } from '../../lib/decorators/validation_decorators.js';
-import { page_query } from '../../lib/pagination.js';
-import { id_params } from '../response.types.js';
+import { page_query } from '../page.schemas.js';
+import { id_params } from '../path.schemas.js';
 import type { TenantResponse } from '../response.types.js';
 
 
+const credential_header = z.enum(['x-api-key', 'api-key']) satisfies z.ZodType<CredentialHeader>;
+
+const origin = z.string().max(512).refine((value) => {
+  const url = URL.parse(value);
+  return url && (url.protocol === 'https:' || url.protocol === 'http:') &&
+    !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+}).transform((value) => new URL(value).origin);
+
+const rotation_fields = {
+  secret: z.string().regex(/^[!-~]{1,4096}$/),
+  expires_at: z.iso.datetime().transform((value) => new Date(value)).nullable().optional(),
+};
+
+const credential_fields = {
+  ...rotation_fields,
+  binding_key: credential_binding_key,
+  allowed_origin: origin,
+  subject_external_ref: subject_external_ref.optional(),
+};
+
+const credential_input = z.discriminatedUnion('mechanism', [
+  z.strictObject({ ...credential_fields, mechanism: z.literal('bearer') }),
+  z.strictObject({
+    ...credential_fields,
+    mechanism: z.literal('api_key'),
+    header_name: credential_header.default('x-api-key'),
+  }),
+]) satisfies z.ZodType<CredentialInput>;
+
+const credential_rotation = z.strictObject(rotation_fields) satisfies z.ZodType<CredentialRotation>;
+
 export class CredentialController {
-  constructor(private readonly credentials: CredentialService) {}
+  constructor(private readonly credentials: CredentialServiceInterface) {}
 
   registerRoutes(): Router {
     const router = Router();

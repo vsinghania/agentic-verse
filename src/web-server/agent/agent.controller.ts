@@ -2,12 +2,27 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
 
-import type { AgentService } from '../../agent/agent_service.js';
-import { agent_config, agent_create, agent_patch, version_number, version_page } from '../../agent/agent.types.js';
+import { agent_config, version_number } from '../../agent/agent.schemas.js';
+import type { AgentCreate, AgentPatch, VersionPage } from '../../agent/agent.types.js';
+import type { AgentServiceInterface } from '../../agent/agent_service_interface.js';
 import { validateRequest } from '../../lib/decorators/validation_decorators.js';
-import { page_query } from '../../lib/pagination.js';
-import { id_params } from '../response.types.js';
+import { page_query } from '../page.schemas.js';
+import { id_params } from '../path.schemas.js';
 import type { TenantResponse } from '../response.types.js';
+
+const metadata = {
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).nullable().default(null),
+};
+const agent_create = z.strictObject({ ...metadata, config: agent_config }) satisfies z.ZodType<AgentCreate>;
+const agent_patch = z.strictObject({
+  name: metadata.name.optional(),
+  description: metadata.description.unwrap().optional(),
+}).refine((value) => value.name !== undefined || value.description !== undefined) satisfies z.ZodType<AgentPatch>;
+
+const version_page = page_query.omit({ after: true }).extend({
+  after: z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(version_number).optional(),
+}) satisfies z.ZodType<VersionPage>;
 
 const version_params = id_params.extend({
   version: z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(version_number),
@@ -18,7 +33,7 @@ const version_body = z.strictObject({ config: agent_config });
 const upgrade_body = z.strictObject({ source_version: version_number });
 
 export class AgentController {
-  constructor(private readonly agents: AgentService) {}
+  constructor(private readonly agents: AgentServiceInterface) {}
 
   registerRoutes(): Router {
     const router = Router();

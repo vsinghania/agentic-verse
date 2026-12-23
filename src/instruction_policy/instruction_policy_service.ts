@@ -3,10 +3,11 @@ import type { PageQuery } from '../lib/pagination.js';
 import { NotFoundError } from '../lib/app_error.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
 import type { InstructionPolicyInput, InstructionPolicyPatch } from './instruction_policy.types.js';
-import type { InstructionPolicyRepository } from './repositories/instruction_policy_repository.js';
+import type { InstructionPolicyRepositoryInterface } from './repositories/instruction_policy_repository_interface.js';
+import type { InstructionPolicyServiceInterface } from './instruction_policy_service_interface.js';
 
-export class InstructionPolicyService {
-  constructor(private readonly repository: InstructionPolicyRepository) {}
+export class InstructionPolicyService implements InstructionPolicyServiceInterface {
+  constructor(private readonly repository: InstructionPolicyRepositoryInterface) {}
 
   createPolicy(context: TenantContext, input: InstructionPolicyInput) {
     return this.repository.createPolicy(context.tenant_id, input);

@@ -1,6 +1,6 @@
 import { ValidationError } from '../lib/app_error.js';
-import type { LockedAgentRepositories } from './repositories/agent_repository.js';
-import type { AgentVersion } from './repositories/agent.schema.js';
+import type { AgentGraphReferences } from './repositories/agent_repository_interface.js';
+import type { AgentVersion } from './agent.types.js';
 import { MAX_GRAPH_DEPTH, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_PINNED_BYTES } from './agent.types.js';
 import type { AgentConfig, AgentSelector, EdgeKind, PinnedGraph, PinnedNode, RegisteredSelector } from './agent.types.js';
 
@@ -19,7 +19,7 @@ export class AgentGraph {
   private snapshot_bytes = 0;
 
   constructor(
-    private readonly references: Pick<LockedAgentRepositories, 'tools' | 'policies'>,
+    private readonly references: AgentGraphReferences,
     private readonly tenant_id: string,
     private readonly platform_id: string | undefined,
     private readonly selectRegistered: (selector: RegisteredSelector, tenant_id: string) => Promise<AgentVersion>,

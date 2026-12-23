@@ -3,7 +3,6 @@ import { check, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uu
 import type { PgTableExtraConfigValue } from 'drizzle-orm/pg-core';
 
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
-import type { AgentConfig } from '../agent.types.js';
 
 export const agents = pgTable('agents', {
   id: uuid('id').primaryKey(),
@@ -37,7 +36,7 @@ export const agent_versions = pgTable('agent_versions', {
   tenant_id: uuid('tenant_id').notNull(),
   agent_id: uuid('agent_id').notNull(),
   version: integer('version').notNull(),
-  config: jsonb('config').$type<AgentConfig>().notNull(),
+  config: jsonb('config').notNull(),
   source_agent_version_id: uuid('source_agent_version_id'),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table): PgTableExtraConfigValue[] => [
@@ -57,6 +56,3 @@ export const agent_versions = pgTable('agent_versions', {
   check('agent_versions_ordinal_valid', sql`${table.version} > 0`),
   check('agent_versions_config_object', sql`jsonb_typeof(${table.config}) = 'object'`),
 ]);
-
-export type AgentRecord = typeof agents.$inferSelect;
-export type AgentVersion = typeof agent_versions.$inferSelect;

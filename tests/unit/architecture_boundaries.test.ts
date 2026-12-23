@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import { test } from 'node:test';
+
+import ts from 'typescript';
+
+const SHARED_SOURCE_DIRECTORIES = new Set(['lib', 'platform', 'web-server']);
+
+function importViolation(source: string, specifier: string): string | undefined {
+  const target = specifier.startsWith('.')
+    ? posix.join(posix.dirname(source), specifier).replace(/\.js$/, '.ts')
+    : specifier;
+  const contract = target.endsWith('_interface.ts');
+  const repository = target.includes('/repositories/');
+  const adapter = target.includes('/adapters/');
+  const concrete_service = target.endsWith('_service.ts');
+  const zod = /^zod(\/|$)/.test(target);
+  const persistence = /^(drizzle-orm|pg)(\/|$)/.test(target) ||
+    target.endsWith('.schema.ts') || (target.startsWith('src/platform/database/') && !contract);
+  const plain = source.endsWith('.types.ts') || source.endsWith('_interface.ts') || source === 'src/lib/pagination.ts';
+  const controller = source.endsWith('.controller.ts') || source.startsWith('src/web-server/middlewares/');
+  const feature = source.split('/')[1];
+  const domain = feature !== undefined && !SHARED_SOURCE_DIRECTORIES.has(feature) &&
+    !source.includes('/repositories/') && !source.includes('/adapters/') && !source.endsWith('.schemas.ts');
+
+  const plain_dependency = target.endsWith('.types.ts') || contract || target === 'src/lib/pagination.ts';
+  if (plain && (zod || persistence || (specifier.startsWith('.') && !plain_dependency))) {
+    return 'plain models and contracts depend on types and contracts';
+  }
+  if (controller && (persistence || repository || concrete_service)) {
+    return 'HTTP handlers depend on service contracts';
+  }
+  if (domain && (persistence || ((repository || adapter) && !contract) ||
+      (concrete_service && !target.startsWith(`src/${feature}/`)) || zod)) {
+    return 'domain code depends on explicit interfaces and feature decoders';
+  }
+  return undefined;
+}
+
+function violations(source: string, contents: string): string[] {
+  const tree = ts.createSourceFile(source, contents, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  for (const statement of tree.statements) {
+    if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) {
+      const specifier = statement.moduleSpecifier;
+      if (specifier && ts.isStringLiteral(specifier)) {
+        const reason = importViolation(source, specifier.text);
+        if (reason) {
+          failures.push(`${source} imports ${specifier.text}: ${reason}`);
+        }
+      }
+    }
+  }
+  return failures;
+}
+
+test('production imports respect service, repository and plain-model boundaries', () => {
+  const failures: string[] = [];
+  for (const filename of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
+    if (filename.endsWith('.ts')) {
+      const source = `src/${filename}`;
+      failures.push(...violations(source, readFileSync(source, 'utf8')));
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+});
+
+test('architecture import checks distinguish contracts, schemas and concrete dependencies', () => {
+  const cases = [
+    ['src/agent/agent.types.ts', "import type { z } from 'zod';"],
+    ['src/agent/agent.types.ts', "import type { AgentGraph } from './agent_graph.js';"],
+    ['src/agent/repositories/agent_repository_interface.ts', "export type { AgentRepository } from './agent_repository.js';"],
+    ['src/agent/agent_service.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
+    ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
+    ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
+    ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],
+    ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
+  ];
+  for (const [source, contents] of cases) {
+    assert.ok(source && contents);
+    assert.equal(violations(source, contents).length, 1, contents);
+  }
+  assert.deepEqual(violations(
+    'src/agent/agent_service.ts',
+    "import type { AgentRepositoryInterface } from './repositories/agent_repository_interface.js';",
+  ), []);
+});

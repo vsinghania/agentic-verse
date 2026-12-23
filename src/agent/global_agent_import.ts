@@ -1,8 +1,8 @@
 import { Id } from '../lib/id.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/app_error.js';
 import type { AgentVersionSelection } from './agent_version_selection.js';
-import type { AgentRecord, AgentVersion } from './repositories/agent.schema.js';
-import type { AgentRepository } from './repositories/agent_repository.js';
+import type { AgentRecord, AgentVersion } from './agent.types.js';
+import type { AgentRepositoryInterface } from './repositories/agent_repository_interface.js';
 import { MAX_GRAPH_DEPTH, MAX_GRAPH_EDGES, MAX_GRAPH_NODES } from './agent.types.js';
 import type { AgentConfig, AgentEdge, RegisteredSelector } from './agent.types.js';
 
@@ -19,7 +19,7 @@ export class GlobalAgentImport {
   private edge_count = 0;
 
   constructor(
-    private readonly repository: AgentRepository,
+    private readonly repository: AgentRepositoryInterface,
     private readonly selection: AgentVersionSelection,
     private readonly tenant_id: string,
   ) {}

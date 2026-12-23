@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { and, eq } from 'drizzle-orm';
@@ -7,7 +8,7 @@ import { version as uuidVersion } from 'uuid';
 import { AgentService } from '../../src/agent/agent_service.js';
 import { agents, agent_versions } from '../../src/agent/repositories/agent.schema.js';
 import { AgentRepository } from '../../src/agent/repositories/agent_repository.js';
-import { agent_config } from '../../src/agent/agent.types.js';
+import { agent_config } from '../../src/agent/agent.schemas.js';
 import type { AgentConfig, AgentSelector, RegisteredSelector } from '../../src/agent/agent.types.js';
 import { PostgresError } from '../../src/platform/database/postgres_error.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -25,7 +26,7 @@ function inline(instructions: string, patch: Partial<AgentConfig> = {}): AgentSe
 }
 
 test('publishes immutable versions and pins bounded typed graphs with tenant-owned references', { timeout: 30_000 }, async (context) => {
-  const { provision, request, database } = await setupControlPlane(context);
+  const { provision, request, database, output } = await setupControlPlane(context);
   const db = database.db;
   const service = new AgentService(new AgentRepository(db));
   const alpha = await provision('customer', 'Alpha');
@@ -126,6 +127,42 @@ test('publishes immutable versions and pins bounded typed graphs with tenant-own
     });
   }
   await assert.rejects(service.resolveAgentGraph(alpha.context, wide), { code: 'invalid_input' });
+
+  await context.test('decodes raw selectors and rejects malformed persisted configuration safely', async () => {
+    const selected = await service.resolveAgentGraph(alpha.context, { kind: 'registered', id: leaf.id });
+    assert.equal(selected.nodes[0]?.agent_id, leaf.id);
+    assert.throws(() => service.resolveAgentGraph(alpha.context, { kind: 'registered', id: 'invalid' }), {
+      code: 'invalid_input',
+    });
+    await request('/v1/agents', 400, {
+      ...auth, body: { name: 'Invalid', config: { ...config('valid'), unexpected: true } },
+    });
+
+    const agent_id = randomUUID();
+    const version_id = randomUUID();
+    await db.transaction(async (transaction) => {
+      await transaction.insert(agents).values({
+        id: agent_id,
+        tenant_id: alpha.tenant_id,
+        name: 'Corrupt record',
+        default_version_id: version_id,
+      });
+      await transaction.insert(agent_versions).values({
+        id: version_id,
+        tenant_id: alpha.tenant_id,
+        agent_id,
+        version: 1,
+        config: { instructions: 'persisted-config-marker' },
+      });
+    });
+
+    await assert.rejects(service.resolveAgentGraph(alpha.context, registered(agent_id)), {
+      message: 'Invalid stored agent configuration',
+    });
+    const failure = await request(`/v1/agents/${agent_id}/versions/1`, 500, auth);
+    assert.deepEqual(failure, { error: { code: 'internal_error', message: 'Internal server error' } });
+    assert.doesNotMatch(output(), /persisted-config-marker|Invalid stored agent configuration/);
+  });
 });
 
 test('imports portable global graphs once per tenant and upgrades without moving dependency defaults', { timeout: 30_000 }, async (context) => {

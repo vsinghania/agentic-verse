@@ -5,6 +5,7 @@ import type { PageQuery } from '../../lib/pagination.js';
 import { PostgresError } from '../../platform/database/postgres_error.js';
 import type { CredentialBinding } from '../credential.types.js';
 import { credentials } from './credential.schema.js';
+import type { CredentialRepositoryInterface, EncryptedRotation, NewCredential } from './credential_repository_interface.js';
 
 const metadata = {
   id: credentials.id,
@@ -19,12 +20,10 @@ const metadata = {
   updated_at: credentials.updated_at,
 };
 
-type Rotation = Pick<typeof credentials.$inferInsert, 'encryption_key_id' | 'encrypted_secret' | 'expires_at'>;
-
-export class CredentialRepository {
+export class CredentialRepository implements CredentialRepositoryInterface {
   constructor(private readonly db: NodePgDatabase) {}
 
-  async createCredential(input: typeof credentials.$inferInsert) {
+  async createCredential(input: NewCredential) {
     try {
       const [created] = await this.db.insert(credentials).values(input).returning(metadata);
       if (!created) {
@@ -39,7 +38,7 @@ export class CredentialRepository {
     }
   }
 
-  listCredentials(tenant_id: string, page: PageQuery) {
+  async listCredentials(tenant_id: string, page: PageQuery) {
     return this.db.select(metadata).from(credentials).where(and(
       eq(credentials.tenant_id, tenant_id),
       page.after ? gt(credentials.id, page.after) : undefined,
@@ -53,7 +52,7 @@ export class CredentialRepository {
     return result;
   }
 
-  async rotateCredential(tenant_id: string, id: string, input: Rotation) {
+  async rotateCredential(tenant_id: string, id: string, input: EncryptedRotation) {
     const [result] = await this.db.update(credentials).set({ ...input, updated_at: sql`now()` })
       .where(and(eq(credentials.tenant_id, tenant_id), eq(credentials.id, id), isNull(credentials.revoked_at)))
       .returning(metadata);
