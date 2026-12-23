@@ -120,21 +120,45 @@ test('applies and reapplies the tenant migration and preserves data across API r
     ]);
 
     await stopApi(api);
-    await migrate(database_url);
+    await migrateThrough(client, '0006_m1_identity_constraints');
+    await migrateThrough(client, '0007_m2_execution');
+    const run_id = randomUUID();
+    await client.query(`
+      INSERT INTO runs (id, tenant_id, source, pinned_graph, entry_node_id, input, idempotency_key, request_hash,
+        el_capitan_task_id)
+      VALUES ($1, $2, 'api', '{}', 'root', 'null', 'prior-m2-key', 'prior-m2-fingerprint', 'prior-m2-task')
+    `, [run_id, tenant_id]);
+    await client.query(`
+      INSERT INTO dispatch_outbox (tenant_id, run_id, status, attempt_count)
+      VALUES ($1, $2, 'DISPATCHED', 2)
+    `, [tenant_id, run_id]);
 
     await migrate(database_url);
+    await migrate(database_url);
+    const run = await client.query(`
+      SELECT r.id, r.el_capitan_task_id, r.el_capitan_terminal_status, d.attempt_count
+      FROM runs r JOIN dispatch_outbox d ON d.tenant_id = r.tenant_id AND d.run_id = r.id
+      WHERE r.tenant_id = $1
+    `, [tenant_id]);
+    assert.deepEqual(run.rows, [{
+      id: run_id, el_capitan_task_id: 'prior-m2-task', el_capitan_terminal_status: null, attempt_count: 2,
+    }]);
+    const scan_index = await client.query(`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'runs_unconfirmed_bound_scan'
+    `);
+    assert.match(scan_index.rows[0]?.indexdef, /el_capitan_task_id IS NOT NULL.*el_capitan_terminal_status IS NULL/);
     const restarted = await startApi(context, database_url);
     await checkHealth(restarted);
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
     assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 7 }]);
+    assert.deepEqual(history.rows, [{ count: 9 }]);
     const tables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );
     assert.deepEqual(tables.rows.map((row) => row.tablename), [
-      'agent_versions', 'agents', 'credentials', 'instruction_policies', 'mcp_servers', 'subjects',
-      'tenant_api_keys', 'tenants', 'tools',
+      'agent_versions', 'agents', 'credentials', 'dispatch_outbox', 'instruction_policies', 'mcp_servers',
+      'raw_run_events', 'run_attempts', 'run_events', 'runs', 'subjects', 'tenant_api_keys', 'tenants', 'tools',
     ]);
     await stopApi(restarted);
   } finally {

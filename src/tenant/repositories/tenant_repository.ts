@@ -1,6 +1,12 @@
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { Transactional } from '../../lib/decorators/transaction_decorators.js';
+import { NotFoundError } from '../../lib/app_error.js';
+import type { TenantIdentityLookup } from '../tenant_identity_interface.js';
+import type { TenantLockInterface } from '../tenant_lock_interface.js';
+import type { ConnectionProviderInterface, TransactionManagerInterface } from '../../platform/transaction/transaction_interface.js';
+
 import type { PageQuery } from '../../lib/pagination.js';
 import { PostgresError } from '../../platform/database/postgres_error.js';
 import { tenant_api_keys } from './tenant_api_key.schema.js';
@@ -15,20 +21,30 @@ const key_metadata = {
   created_at: tenant_api_keys.created_at,
 };
 
-export class TenantRepository implements TenantRepositoryInterface {
-  constructor(private readonly db: NodePgDatabase) {}
+export class TenantRepository implements TenantRepositoryInterface, TenantLockInterface, TenantIdentityLookup {
+  constructor(
+    private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
+    private readonly transactions: TransactionManagerInterface,
+  ) {}
+
+  async acquire(tenant_id: string): Promise<void> {
+    // A common lock orders same-tenant graph changes, including the first import.
+    const [tenant] = await this.connections.requireTransaction().select({ id: tenants.id })
+      .from(tenants).where(eq(tenants.id, tenant_id)).for('no key update');
+    if (!tenant) {
+      throw new NotFoundError();
+    }
+  }
+
+  async findActiveTenant(tenant_id: string) {
+    const [tenant] = await this.connections.getConnection().select({ tenant_id: tenants.id, kind: tenants.kind })
+      .from(tenants).where(and(eq(tenants.id, tenant_id), eq(tenants.status, 'active')));
+    return tenant;
+  }
 
   async provisionTenant(tenant: NewTenant, key: NewKey) {
     try {
-      return await this.db.transaction(async (transaction) => {
-        await transaction.insert(tenants).values(tenant);
-        const [created] = await transaction.insert(tenant_api_keys)
-          .values({ ...key, tenant_id: tenant.id }).returning(key_metadata);
-        if (!created) {
-          throw new Error('Tenant provisioning returned no key');
-        }
-        return created;
-      });
+      return await this.insertTenantAndKey(tenant, key);
     } catch (error) {
       if (PostgresError.isConstraint(error, '23505', 'tenants_one_platform')) {
         return null;
@@ -37,8 +53,20 @@ export class TenantRepository implements TenantRepositoryInterface {
     }
   }
 
+  @Transactional((repository: TenantRepository) => repository.transactions)
+  private async insertTenantAndKey(tenant: NewTenant, key: NewKey) {
+    const transaction = this.connections.requireTransaction();
+    await transaction.insert(tenants).values(tenant);
+    const [created] = await transaction.insert(tenant_api_keys)
+      .values({ ...key, tenant_id: tenant.id }).returning(key_metadata);
+    if (!created) {
+      throw new Error('Tenant provisioning returned no key');
+    }
+    return created;
+  }
+
   async findActiveKey(key_digest: string) {
-    const [context] = await this.db.select({
+    const [context] = await this.connections.getConnection().select({
       tenant_id: tenants.id,
       key_id: tenant_api_keys.id,
       kind: tenants.kind,
@@ -53,13 +81,13 @@ export class TenantRepository implements TenantRepositoryInterface {
   }
 
   async listKeys(tenant_id: string, page: PageQuery) {
-    return this.db.select(key_metadata).from(tenant_api_keys)
+    return this.connections.getConnection().select(key_metadata).from(tenant_api_keys)
       .where(and(eq(tenant_api_keys.tenant_id, tenant_id), page.after ? gt(tenant_api_keys.id, page.after) : undefined))
       .orderBy(tenant_api_keys.id).limit(page.limit + 1);
   }
 
   async issueKey(tenant_id: string, key: NewKey) {
-    const [issued] = await this.db.insert(tenant_api_keys).values({ ...key, tenant_id }).returning(key_metadata);
+    const [issued] = await this.connections.getConnection().insert(tenant_api_keys).values({ ...key, tenant_id }).returning(key_metadata);
     if (!issued) {
       throw new Error('Key issuance returned no key');
     }
@@ -67,7 +95,7 @@ export class TenantRepository implements TenantRepositoryInterface {
   }
 
   async revokeKey(tenant_id: string, key_id: string) {
-    const [revoked] = await this.db.update(tenant_api_keys)
+    const [revoked] = await this.connections.getConnection().update(tenant_api_keys)
       .set({ revoked_at: sql`coalesce(${tenant_api_keys.revoked_at}, now())` })
       .where(and(eq(tenant_api_keys.tenant_id, tenant_id), eq(tenant_api_keys.id, key_id)))
       .returning(key_metadata);

@@ -29,6 +29,20 @@ The [M1 control-plane guide](m1_control_plane.md) describes the API, deployment 
 
 Sections 1–10 describe the V1 target. The coordinator, worker roles and remaining application tables are scheduled in the [M0–M7 roadmap](plan.md).
 
+## Implemented in M2
+
+M2 adds standalone execution admission, five execution tables, and independent coordinator and worker roles. The API pins the graph and writes the run, initial event and dispatch outbox with the optional subject and any implicit imports in a single transaction. Production workers return an explicit permanent runtime-unavailable outcome for OpenAI Agents and Codex. The real El Capitan integration suite supplies a deterministic runtime through test composition.
+
+Tenant-locked publication, run admission, tenant provisioning and MCP catalogue writes share an instance-scoped, database-independent transaction manager through injected contracts. Its Drizzle driver delegates commit and rollback to PostgreSQL. Nested scopes join with rollback-only propagation, and closed scopes reject access. Tenant locking remains an explicit operation. Discovery, scheduler communication and runtime execution occur outside transactions.
+
+Every worker uses trusted credentials for one mapped customer tenant. The coordinator and worker may both establish the first valid task association for an eligible run. They preserve the winner once bound, including when a different valid task from the same tenant arrives first. This identifies the task that owns the run. Coordinator origin is inferred from API admission and the task reference, and M2 has no service-origin attestation within a tenant.
+
+The coordinator reserves a due outbox row, durably prepares one submission, and releases database locks before contacting El Capitan. An unknown response preserves the exact run-keyed request for replay. A definitive terminal observation is recorded once under the bound run lock and retires the run from future scans. Run detail exposes the original input, pinned entry agent identity, and the terminal observation separately from local execution status.
+
+Runtime adapters share the bounded JSON contract and own their error codes. Execution translates those errors into durable run state. Dispatch, reconciliation and worker execution create local active spans through the shared OpenTelemetry provider.
+
+The [M2 execution guide](m2_execution.md) defines the routes, schema, ownership, configuration and verification commands. Later lifecycle and session designs remain roadmap scope.
+
 ## 1. Deployment and boundaries
 
 AgenticVerse is an independently usable, multi-tenant agent runtime in Dark's wider modular architecture. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
@@ -96,7 +110,7 @@ No messages table; UI gets sessions + ordered run input/output, canonical event 
 
 One asynchronous path. POST /sessions pins graph, no workflow or model execution. POST /runs executes standalone or session-bound. Client-side sync/wait/stream convenience, GET /runs/:id/events SSE with sequence replay; no webhooks V1. Disconnect doesn't cancel.
 
-AgenticVerse-originated: create run and dispatch outbox atomically when eligible. Coordinator owns session admission, dispatch, reconciliation/cleanup; submit single-task El Capitan workflow with stable run ID idempotency key. Existing El Capitan workflow: directly consume agenticverse.execute, upsert run by verified tenant + task identity; no nested workflow. Discriminated task payload: internal {run_id}, external standalone {agent: {id, version?}, input} (also inline), or {session_id, input}. Success {run_id, output}; failures via EC protocol. External task with busy session queues and durably suspends using existing checkpoint/wait, releases worker; coordinator resumes on eligibility and reconciles missed/racing notifications idempotently. Validate actual SDK contract.
+AgenticVerse-originated: create run and dispatch outbox atomically when eligible. Coordinator owns session admission, dispatch, reconciliation/cleanup; submit a standalone El Capitan task with the stable run ID as its idempotency key. Existing El Capitan workflow: directly consume agenticverse.execute, upsert run by verified tenant + task identity; no nested workflow. The v1 task contract uses {kind: existing_run, run_id} for an API-originated run and {kind: agent, agent, input, subject_external_ref?} for El Capitan-originated execution. A session variant is deferred to M4. Success {run_id, output}; failures via EC protocol. External task with busy session queues and durably suspends using existing checkpoint/wait, releases worker; coordinator resumes on eligibility and reconciles missed/racing notifications idempotently. Validate actual SDK contract.
 
 Run statuses: QUEUED, RUNNING, RETRYING, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED. Attempts: RUNNING, SUCCEEDED, FAILED, ABANDONED, INTERRUPTED, CANCELLED. Session active_run_id/next_run_sequence; short DB transactions enforce FIFO; no runtime-long lock. Retries retain slot. Interrupted unsafe outcome pauses session until explicitly resolved/resumed. Known normal terminal outcome releases slot; continue with last committed state. Entry node resolved at admission via entry_agent default or last_active continuation; fixed across retries and initial committed state. Human-in-loop deferred; future resume returns to exact requesting invocation regardless of continuation policy.
 

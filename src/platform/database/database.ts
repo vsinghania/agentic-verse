@@ -7,14 +7,19 @@ import { logger } from '../logging/logger.js';
 import type { DatabaseConfig } from '../config/config.js';
 import type { DatabaseReadiness } from './database_readiness_interface.js';
 
+import { TransactionManager } from '../transaction/transaction_manager.js';
+import { DrizzleTransactionDriver } from './drizzle_transaction_driver.js';
+
 export class Database implements DatabaseReadiness {
   readonly db: NodePgDatabase;
+  readonly transactions: TransactionManager<NodePgDatabase>;
   private readiness_check: Promise<boolean> | undefined;
 
   private constructor(
     private readonly pool: pg.Pool,
   ) {
     this.db = drizzle({ client: pool });
+    this.transactions = new TransactionManager(new DrizzleTransactionDriver(this.db));
     pool.on('error', (error) => logger.warn({ err: error }, 'Idle database connection failed'));
   }
 

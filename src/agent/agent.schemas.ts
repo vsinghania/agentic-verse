@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ValidationError } from '../lib/app_error.js';
 import { MAX_GRAPH_DEPTH } from './agent.types.js';
 import type {
-  AgentConfig, AgentLimits, AgentRuntime, AgentSelector, RegisteredSelector, ToolPermission,
+  AgentConfig, AgentLimits, AgentRuntime, AgentSelector, PinnedGraph, RegisteredSelector, ToolPermission,
 } from './agent.types.js';
 
 const agent_runtime = z.discriminatedUnion('kind', [
@@ -62,7 +62,7 @@ class ManifestValidation {
   }
 }
 
-const agent_selector_shape: z.ZodType<AgentSelector> = z.lazy(() => z.discriminatedUnion('kind', [
+export const agent_selector_shape: z.ZodType<AgentSelector> = z.lazy(() => z.discriminatedUnion('kind', [
   registered_selector,
   z.strictObject({ kind: z.literal('inline'), config: agent_config_shape }),
 ]));
@@ -82,9 +82,46 @@ const agent_config_shape: z.ZodType<AgentConfig> = z.strictObject({
 
 const bounded_manifest = z.unknown().refine(ManifestValidation.isWithinBounds);
 export const agent_config = bounded_manifest.pipe(agent_config_shape);
-const agent_selector = bounded_manifest.pipe(agent_selector_shape);
+export const agent_selector = bounded_manifest.pipe(agent_selector_shape);
+
+const node_id = z.string().regex(/^root(?:\/[A-Za-z0-9_-]{1,48}){0,15}$/);
+const pinned_graph = z.strictObject({
+  entry_node_id: node_id,
+  nodes: z.array(z.strictObject({
+    node_id: node_id,
+    agent_id: z.uuid().nullable(),
+    agent_version_id: z.uuid().nullable(),
+    version: version_number.nullable(),
+    runtime: agent_runtime,
+    instructions: z.string().max(32_768),
+    tools: z.array(tool_permission).max(64),
+    instruction_policies: z.array(z.strictObject({
+      id: z.uuid(),
+      instructions: z.string().max(32_768),
+    })).max(16),
+    limits: agent_limits,
+  })).min(1).max(64),
+  edges: z.array(z.strictObject({
+    from_node_id: node_id,
+    to_node_id: node_id,
+    kind: z.enum(['handoff', 'delegation']),
+    placement: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
+  })).max(192),
+}).refine((graph) => {
+  const ids = new Set(graph.nodes.map((node) => node.node_id));
+  return ids.size === graph.nodes.length && ids.has(graph.entry_node_id) &&
+    graph.edges.every((edge) => ids.has(edge.from_node_id) && ids.has(edge.to_node_id));
+}) satisfies z.ZodType<PinnedGraph>;
 
 export class AgentManifest {
+  static decodePinnedGraph(input: unknown): PinnedGraph {
+    const parsed = pinned_graph.safeParse(input);
+    if (!parsed.success) {
+      throw new Error('Invalid stored pinned graph', { cause: parsed.error });
+    }
+    return parsed.data;
+  }
+
   static decodeSelector(input: unknown): AgentSelector {
     const parsed = agent_selector.safeParse(input);
     if (!parsed.success) {

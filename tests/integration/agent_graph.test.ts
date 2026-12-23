@@ -1,3 +1,4 @@
+import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -5,9 +6,7 @@ import { test } from 'node:test';
 import { and, eq } from 'drizzle-orm';
 import { version as uuidVersion } from 'uuid';
 
-import { AgentService } from '../../src/agent/agent_service.js';
 import { agents, agent_versions } from '../../src/agent/repositories/agent.schema.js';
-import { AgentRepository } from '../../src/agent/repositories/agent_repository.js';
 import { agent_config } from '../../src/agent/agent.schemas.js';
 import type { AgentConfig, AgentSelector, RegisteredSelector } from '../../src/agent/agent.types.js';
 import { PostgresError } from '../../src/platform/database/postgres_error.js';
@@ -28,7 +27,7 @@ function inline(instructions: string, patch: Partial<AgentConfig> = {}): AgentSe
 test('publishes immutable versions and pins bounded typed graphs with tenant-owned references', { timeout: 30_000 }, async (context) => {
   const { provision, request, database, output } = await setupControlPlane(context);
   const db = database.db;
-  const service = new AgentService(new AgentRepository(db));
+  const service = new RegistryDependencies(database).agents;
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
   const auth = { api_key: alpha.api_key };
@@ -168,7 +167,7 @@ test('publishes immutable versions and pins bounded typed graphs with tenant-own
 test('imports portable global graphs once per tenant and upgrades without moving dependency defaults', { timeout: 30_000 }, async (context) => {
   const { provision, request, database } = await setupControlPlane(context);
   const db = database.db;
-  const service = new AgentService(new AgentRepository(db));
+  const service = new RegistryDependencies(database).agents;
   const platform = await provision('platform', 'Registry');
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');

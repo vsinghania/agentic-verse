@@ -1,0 +1,367 @@
+import { eq, sql } from 'drizzle-orm';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { APIError, WorkflowWorker } from 'el-capitan-sdk';
+import { z } from 'zod';
+
+import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
+import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
+import { RunAttemptService } from '../../src/run/run_attempt_service.js';
+import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
+import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
+import { RunExecution } from '../../src/run/run_execution.js';
+import { createGate } from '../support/gate.js';
+import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
+import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
+import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
+import { setupControlPlane } from '../support/control_plane.js';
+import { RuntimeFixture } from '../support/runtime_fixture.js';
+
+const fixture_schema = z.array(z.strictObject({
+  el_capitan_tenant_id: z.string(),
+  credentials: z.strictObject({ endpoint: z.string(), api_key: z.string() }),
+  broker_url: z.string(),
+  definition_version_id: z.string(),
+  content_hash: z.string(),
+})).length(2);
+const agent = {
+  kind: 'inline',
+  config: { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Real transport fixture' },
+} as const;
+
+async function until<Result>(read: () => Promise<Result>, done: (result: Result) => boolean, timeout_ms = 30_000): Promise<Result> {
+  const deadline = performance.now() + timeout_ms;
+  while (performance.now() < deadline) {
+    const result = await read();
+    if (done(result)) {
+      return result;
+    }
+    await delay(80);
+  }
+  throw new Error('Expected durable state did not become visible');
+}
+
+test('real El Capitan transports both run origins across isolated tenants, retries and workflow steps', {
+  timeout: 90_000,
+}, async (context) => {
+  const raw = process.env.EL_CAPITAN_TEST_TENANTS;
+  assert.ok(raw, 'Set EL_CAPITAN_TEST_TENANTS to two independently provisioned El Capitan tenant mappings');
+  const env_mappings = fixture_schema.safeParse(JSON.parse(raw));
+  assert.ok(env_mappings.success, 'Invalid real El Capitan fixture mapping');
+  const database_fixture = await setupControlPlane(context);
+  const { database, provision, request } = database_fixture;
+  const alpha = await provision('customer', 'Alpha');
+  const beta = await provision('customer', 'Beta');
+  const [alpha_config, beta_config] = env_mappings.data;
+  assert.ok(alpha_config && beta_config);
+  const mappings = ElCapitanConfig.parseMappings({
+    EL_CAPITAN_TENANTS: JSON.stringify([
+      { ...alpha_config, tenant_id: alpha.tenant_id }, { ...beta_config, tenant_id: beta.tenant_id },
+    ]),
+  }, 'worker');
+  assert.equal(alpha_config.content_hash, beta_config.content_hash);
+  const alpha_client = ElCapitanClient.create(alpha_config.credentials);
+  const beta_client = ElCapitanClient.create(beta_config.credentials);
+  await assert.rejects(
+    ExecuteDefinition.verify(alpha_client.task_definitions, beta_config.definition_version_id, beta_config.content_hash),
+    /configured tenant and contract/,
+  );
+
+  const retry_seen = new Set<string>();
+  const runtime = new RuntimeFixture(async (execution, _call, request) => {
+    if (request.input === 'retry' && !retry_seen.has(execution.run_id)) {
+      retry_seen.add(execution.run_id);
+      throw new Error('first runtime attempt failed');
+    }
+  });
+  const roles = new ExecutionRoles(database);
+  const shutdown = new AbortController();
+  const coordinator = await roles.createCoordinator(mappings, shutdown.signal);
+  const auth = { api_key: alpha.api_key };
+  const local = new RunDependencies(database, new RegistryDependencies(database));
+  const dispatch = new RunDispatchService(database.transactions, local.runs, local.attempts, local.outbox);
+
+  const retry_admission = await request('/v1/runs', 202, {
+    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'prepared-replay' },
+  });
+  const prepared = await dispatch.reserve(alpha.tenant_id);
+  assert.ok(prepared);
+  assert.equal(prepared.run_id, retry_admission.id);
+  assert.equal(await dispatch.prepare(prepared), true);
+  const accepted = await alpha_client.tasks.submit({
+    idempotency_key: retry_admission.id,
+    definition: ExecuteDefinition.reference,
+    input: { kind: 'existing_run', run_id: retry_admission.id },
+    execution_policy: ExecuteDefinition.policy,
+  });
+  // Lose the acceptance after El Capitan commits. A new reservation replays the same request.
+  await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
+    .where(eq(dispatch_outbox.run_id, retry_admission.id));
+  await coordinator.poll(shutdown.signal);
+  const replayed = await request(`/v1/runs/${retry_admission.id}`, 200, auth);
+  assert.equal(replayed.el_capitan_task_id, accepted.task.id);
+
+  const conflicted = await request('/v1/runs', 202, {
+    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'definitive-collision' },
+  });
+  const prior = await dispatch.reserve(alpha.tenant_id);
+  assert.ok(prior);
+  assert.equal(prior.run_id, conflicted.id);
+  assert.equal(await dispatch.prepare(prior), true);
+  const different = await alpha_client.tasks.submit({
+    idempotency_key: conflicted.id,
+    definition: ExecuteDefinition.reference,
+    input: { kind: 'existing_run', run_id: randomUUID() },
+    execution_policy: ExecuteDefinition.policy,
+  });
+  await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
+    .where(eq(dispatch_outbox.run_id, conflicted.id));
+  const services = [
+    coordinator.run(shutdown.signal),
+    roles.runWorkers(mappings, runtime, 1000, shutdown.signal),
+  ];
+  const service_result = Promise.all(services);
+  void service_result.catch(() => shutdown.abort());
+  context.after(async () => {
+    shutdown.abort();
+    await service_result;
+  });
+
+  const collision = await until(
+    () => request(`/v1/runs/${conflicted.id}`, 200, auth), (run) => run.status === 'FAILED',
+  );
+  assert.equal(collision.error.code, 'dispatch_rejected');
+  assert.equal(collision.el_capitan_task_id, null);
+  assert.equal(collision.el_capitan_terminal_status, null);
+  const [conflict_outbox] = await database.db.select().from(dispatch_outbox).where(eq(dispatch_outbox.run_id, conflicted.id));
+  assert.equal(conflict_outbox?.last_error, 'idempotency_conflict');
+  assert.equal(conflict_outbox?.attempt_count, 2);
+  assert.equal(conflict_outbox?.reservation_id, null);
+  assert.notEqual(different.task.id, accepted.task.id);
+  const replay_terminal = await until(
+    () => request(`/v1/runs/${retry_admission.id}`, 200, auth), (run) => run.el_capitan_terminal_status === 'succeeded',
+  );
+  assert.equal(replay_terminal.output, 'prepared-replay');
+  assert.equal(replay_terminal.el_capitan_task_id, accepted.task.id);
+
+  const primary_response = await request('/v1/runs', 202, {
+    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'retry' },
+  });
+  const primary = await until(
+    () => request(`/v1/runs/${primary_response.id}`, 200, auth),
+    (run) => run.el_capitan_terminal_status === 'succeeded',
+  );
+  assert.equal(primary.status, 'SUCCEEDED');
+  assert.equal(primary.output, 'retry');
+  const engine_primary = await until(
+    () => alpha_client.tasks.get(primary.el_capitan_task_id), (task) => task.status === 'succeeded',
+  );
+  assert.deepEqual(engine_primary.result, { run_id: primary.id, output: 'retry' });
+  assert.equal(engine_primary.workflow_run_id, undefined);
+  assert.equal(engine_primary.definition_version_id, alpha_config.definition_version_id);
+  assert.equal(engine_primary.attempt_count, 2);
+  const engine_attempts = (await alpha_client.tasks.listAttempts(engine_primary.id)).items;
+  const local_attempts = (await request(`/v1/runs/${primary.id}/attempts`, 200, auth)).items;
+  assert.deepEqual(local_attempts.map((item: { el_capitan_attempt_id: string; fencing_token: string }) => [
+    item.el_capitan_attempt_id, item.fencing_token,
+  ]), engine_attempts.map((item) => [item.id, item.fencing_token.toString()]));
+
+  await assert.rejects(beta_client.tasks.get(engine_primary.id), (error) => error instanceof APIError && error.status === 404);
+  const foreign = await beta_client.tasks.submit({
+    definition: ExecuteDefinition.reference, idempotency_key: randomUUID(), input: { kind: 'existing_run', run_id: primary.id },
+  });
+  const rejected = await until(() => beta_client.tasks.get(foreign.task.id), (task) => task.status === 'failed');
+  assert.equal(rejected.attempt_count, 1);
+
+  const external = await beta_client.tasks.submit({
+    definition: ExecuteDefinition.reference,
+    idempotency_key: randomUUID(),
+    input: { kind: 'agent', agent, input: [1, null, 'direct'] },
+  });
+  const direct = await until(() => beta_client.tasks.get(external.task.id), (task) => task.status === 'succeeded');
+  const outcome = z.object({ run_id: z.uuid(), output: z.unknown() }).parse(direct.result);
+  assert.deepEqual(outcome.output, [1, null, 'direct']);
+  const external_run = await request(`/v1/runs/${outcome.run_id}`, 200, { api_key: beta.api_key });
+  assert.equal(external_run.source, 'el_capitan');
+  assert.deepEqual(external_run.input, [1, null, 'direct']);
+  assert.equal(external_run.entry_agent_id, null);
+  assert.equal(external_run.el_capitan_workflow_run_id, null);
+  assert.equal(external_run.el_capitan_task_id, external.task.id);
+  await request(`/v1/runs/${outcome.run_id}`, 404, auth);
+
+  const workflow = await alpha_client.workflow_runs.submit({
+    idempotency_key: randomUUID(),
+    input: null,
+    inline_definition: {
+      nodes: [{
+        key: 'execute',
+        kind: 'task',
+        definition: ExecuteDefinition.reference,
+        input: { kind: 'agent', agent, input: 42 },
+      }],
+      output: { ok: true },
+    },
+  });
+  const node = await alpha_client.workflow_runs.getNode(workflow.run.id, 'execute');
+  const step = await until(() => alpha_client.tasks.get(node.task_id), (task) => task.status === 'succeeded');
+  const step_result = z.object({ run_id: z.uuid(), output: z.unknown() }).parse(step.result);
+  assert.equal(step_result.output, 42);
+  const step_run = await request(`/v1/runs/${step_result.run_id}`, 200, auth);
+  assert.equal(step_run.el_capitan_workflow_run_id, workflow.run.id);
+  assert.equal(step_run.el_capitan_task_id, node.task_id);
+
+  for (const [input, attempts, code] of [['permanent', 1, 'runtime_failed'], ['exhaust', 3, 'execution_exhausted']] as const) {
+    const submitted = await request('/v1/runs', 202, {
+      ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input },
+    });
+    const terminal = await until(() => request(`/v1/runs/${submitted.id}`, 200, auth), (run) => run.el_capitan_terminal_status === 'failed');
+    assert.equal(terminal.status, 'FAILED');
+    assert.equal(terminal.error.code, code);
+    const engine = await until(() => alpha_client.tasks.get(terminal.el_capitan_task_id), (task) => task.status === 'failed');
+    assert.equal(engine.attempt_count, attempts);
+  }
+});
+
+test('real lease expiry replaces an interrupted attempt and recovers a committed result after lost acknowledgement', {
+  timeout: 115_000,
+}, async (context) => {
+  const raw = process.env.EL_CAPITAN_TEST_TENANTS;
+  assert.ok(raw, 'Set EL_CAPITAN_TEST_TENANTS to two test tenant mappings');
+  const parsed = fixture_schema.safeParse(JSON.parse(raw));
+  assert.ok(parsed.success, 'Invalid real El Capitan fixture mapping');
+  const [alpha_config, beta_config] = parsed.data;
+  assert.ok(alpha_config && beta_config);
+  const { database, provision, request } = await setupControlPlane(context);
+  const alpha = await provision('customer', 'Lease replacement');
+  const beta = await provision('customer', 'Lost acknowledgement');
+  const mappings = ElCapitanConfig.parseMappings({
+    EL_CAPITAN_TENANTS: JSON.stringify([
+      { ...alpha_config, tenant_id: alpha.tenant_id }, { ...beta_config, tenant_id: beta.tenant_id },
+    ]),
+  }, 'worker');
+  const [alpha_mapping, beta_mapping] = mappings;
+  assert.ok(alpha_mapping?.broker_url && beta_mapping?.broker_url);
+
+  const entered = createGate();
+  const committed = createGate();
+  const release_runtime = createGate();
+  const release_ack = createGate();
+  const abandoned = new AbortController();
+  const replacement = new AbortController();
+  const runtime = new RuntimeFixture(async (_execution, _call, input) => {
+    if (input.input === 'lease-loss') {
+      entered.resolve();
+      await release_runtime.promise;
+    }
+  });
+  const registry = new RegistryDependencies(database);
+  const repositories = new RunDependencies(database, registry);
+  const execution = new RunExecution(
+    new RunAttemptService(database.transactions, repositories.runs, repositories.attempts),
+    runtime,
+  );
+  const alpha_client = ElCapitanClient.create(alpha_config.credentials);
+  const beta_client = ElCapitanClient.create(beta_config.credentials);
+  const alpha_worker_id = `test-${randomUUID()}`;
+  const beta_worker_id = `test-${randomUUID()}`;
+  const first_handler = new ExecuteHandler(
+    alpha.tenant_id, alpha_worker_id, alpha_config.definition_version_id,
+    registry.tenants, alpha_client.tasks, repositories.admission, execution,
+  );
+  const commit_handler = new ExecuteHandler(
+    beta.tenant_id, beta_worker_id, beta_config.definition_version_id,
+    registry.tenants, beta_client.tasks, repositories.admission, execution,
+  );
+  const first_worker = WorkflowWorker.create({
+    ...alpha_config.credentials,
+    worker_id: alpha_worker_id,
+    broker_url: alpha_mapping.broker_url,
+    shutdown_drain_ms: 30,
+    handlers: [{
+      definition: ExecuteDefinition.reference,
+      expected_content_hash: alpha_config.content_hash,
+      handler: first_handler.handle.bind(first_handler),
+    }],
+  });
+  const commit_worker = WorkflowWorker.create({
+    ...beta_config.credentials,
+    worker_id: beta_worker_id,
+    broker_url: beta_mapping.broker_url,
+    shutdown_drain_ms: 30,
+    handlers: [{
+      definition: ExecuteDefinition.reference,
+      expected_content_hash: beta_config.content_hash,
+      handler: async (task, signal) => {
+        const outcome = await commit_handler.handle(task, signal);
+        committed.resolve();
+        await release_ack.promise;
+        return outcome;
+      },
+    }],
+  });
+  const worker_runs = Promise.all([first_worker.run(abandoned.signal), commit_worker.run(abandoned.signal)]);
+  void worker_runs.catch(() => abandoned.abort());
+  let replacement_runs: Promise<void> | undefined;
+  context.after(async () => {
+    abandoned.abort();
+    replacement.abort();
+    release_runtime.resolve();
+    release_ack.resolve();
+    await Promise.all([worker_runs, replacement_runs]);
+  });
+
+  const [lease_task, ack_task] = await Promise.all([
+    alpha_client.tasks.submit({
+      idempotency_key: randomUUID(), definition: ExecuteDefinition.reference,
+      input: { kind: 'agent', agent, input: 'lease-loss' },
+    }),
+    beta_client.tasks.submit({
+      idempotency_key: randomUUID(), definition: ExecuteDefinition.reference,
+      input: { kind: 'agent', agent, input: 'lost-ack' },
+    }),
+  ]);
+  await Promise.race([
+    Promise.all([entered.promise, committed.promise]),
+    delay(10_000, undefined, { signal: abandoned.signal }).then(() => { throw new Error('Worker test gate timed out'); }),
+  ]);
+  assert.equal((await beta_client.tasks.get(ack_task.task.id)).status, 'running');
+  abandoned.abort();
+  await worker_runs;
+  const first_invocation = runtime.invocations.find((call) => call.request.input === 'lease-loss');
+  const committed_invocation = runtime.invocations.find((call) => call.request.input === 'lost-ack');
+  assert.ok(first_invocation?.context.execution_signal.aborted && committed_invocation);
+  release_ack.resolve();
+
+  const replacement_runtime = new RuntimeFixture();
+  replacement_runs = new ExecutionRoles(database).runWorkers(mappings, replacement_runtime, 1000, replacement.signal);
+  void replacement_runs.catch(() => replacement.abort());
+  const [lease_result, ack_result] = await Promise.all([
+    until(() => alpha_client.tasks.get(lease_task.task.id), (task) => task.status === 'succeeded', 65_000),
+    until(() => beta_client.tasks.get(ack_task.task.id), (task) => task.status === 'succeeded', 65_000),
+  ]);
+  release_runtime.resolve();
+  assert.equal(lease_result.attempt_count, 2);
+  assert.equal(ack_result.attempt_count, 2);
+  assert.deepEqual(ack_result.result, { run_id: committed_invocation.context.run_id, output: 'lost-ack' });
+  assert.deepEqual(lease_result.result, { run_id: first_invocation.context.run_id, output: 'lease-loss' });
+  assert.deepEqual(replacement_runtime.invocations.map((call) => call.request.input), ['lease-loss']);
+  const attempt_log = (await alpha_client.tasks.listAttempts(lease_task.task.id)).items;
+  assert.deepEqual(attempt_log.map((attempt) => attempt.status), ['lease_expired', 'succeeded']);
+  const [first, second] = attempt_log;
+  assert.ok(first && second && second.fencing_token > first.fencing_token);
+  const local = await request(`/v1/runs/${first_invocation.context.run_id}/attempts`, 200, { api_key: alpha.api_key });
+  assert.deepEqual(local.items.map((attempt: { status: string }) => attempt.status), ['ABANDONED', 'SUCCEEDED']);
+  const reused = await request(`/v1/runs/${committed_invocation.context.run_id}/attempts`, 200, { api_key: beta.api_key });
+  assert.equal(reused.items.length, 1);
+  assert.equal(reused.items[0].status, 'SUCCEEDED');
+  const coordinator = await new ExecutionRoles(database).createCoordinator(mappings, replacement.signal);
+  await coordinator.poll(replacement.signal);
+  const confirmed = await request(`/v1/runs/${committed_invocation.context.run_id}`, 200, { api_key: beta.api_key });
+  assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
+  assert.equal(confirmed.output, 'lost-ack');
+});

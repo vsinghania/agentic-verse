@@ -6,7 +6,7 @@ This is the roadmap, not a request to implement all milestones at once. Read the
 |---|---|
 | M0 — Foundation | Independent Node/TypeScript service, validated config, Pino, explicit PostgreSQL/Drizzle migrations, runnable health/readiness, local dev and CI. Minimal tenant schema proves migration path. |
 | M1 — Control plane | Tenant API keys/subjects/credentials, instruction policies, first-class tools, MCP registration/explicit refresh, local/global agents and immutable versions. Implicit import, explicit upgrade; tenant isolation and graph validation. |
-| M2 — Execution foundation | Runs/attempts, coordinator/outbox, one El Capitan task contract, result idempotency, runtime adapter and deterministic test runtime for standalone end-to-end execution. Canonical/raw event infrastructure incrementally. Prove El Capitan identity and tenancy contracts before wiring. |
+| M2 — Execution foundation | Short transaction scopes, runs/attempts, coordinator/outbox, standalone El Capitan task submission, result idempotency, and a deterministic runtime injected in tests. Canonical/raw event infrastructure incrementally. Prove El Capitan identity and tenancy contracts before wiring. |
 | M3 — OpenAI Agents runtime | Native handoffs/tool agents, managed tools, permissions, agent/tool/model tracking, event normalization/SSE replay, safe-only retries and budget controls. SDK hooks + execute wrappers, not a new reasoning loop. |
 | M4 — Sessions | Graph pinning, conversation history, runtime state, entry vs last-active policy, FIFO admission, interruption pause, El Capitan durable admission wait, recovery and isolation across workers. |
 | M5 — Codex runtime | Thread/sandbox lifecycle, cross-worker restoration, capability validation, observable native tools, cross-runtime agent-as-tool delegation. No cross-runtime handoff or separately scheduled child in V1. |
@@ -26,6 +26,10 @@ On Node 22.24.0 and PostgreSQL 18.7, GitHub Actions passed a clean install, Type
 M1 implements the nine-table control plane and the internal graph resolver. The [control-plane guide](m1_control_plane.md) documents tenant provisioning, credentials, discovery, graph selection and the HTTP contract.
 
 The M1 verification suite covers clean installation, upgrades from M0 and initial M1, migration reapplication, tenant isolation, paginated SDK discovery, stale refresh races, concurrent publication and import, compiled startup and graceful shutdown, and trace isolation and exporter redaction. The unit suite also checks dependency boundaries across production TypeScript. See the [M1 pull request](https://github.com/vsinghania/agentic-verse/pull/2) for exact-head CI and local test results.
+
+## M2 implementation and verification
+
+The [M2 execution guide](m2_execution.md) covers standalone admission, the pinned SDK and execute definition, the coordinator and worker, and the test gate. API-originated runs submit one standalone task. Workers accept the first valid task association and fence subsequent writes using the durable attempt record. Production provider execution starts in later milestones.
 
 ## Early integration risk checks
 

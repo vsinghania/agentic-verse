@@ -29,7 +29,7 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
   const settings = Config.parse(env);
   const database = Database.create(settings.database);
   context.after(() => database.close());
-  const tenants = new TenantService(new TenantRepository(database.db));
+  const tenants = new TenantService(new TenantRepository(database.transactions, database.transactions));
   const base_url = await listenOnLoopback(context, new ApiBootstrap(database, settings).createApp());
 
   async function provision(kind: 'customer' | 'platform', name: string) {

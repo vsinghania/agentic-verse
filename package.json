@@ -16,7 +16,11 @@
     "test:integration": "node --import tsx --test \"tests/integration/*.test.ts\"",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "tenant:provision": "node --import tsx scripts/provision_tenant.ts"
+    "tenant:provision": "node --import tsx scripts/provision_tenant.ts",
+    "start:coordinator": "node --enable-source-maps dist/coordinator/main.js",
+    "start:worker": "node --enable-source-maps dist/worker/main.js",
+    "el-capitan:provision": "node --import tsx scripts/provision_execute_definition.ts",
+    "test:el-capitan": "node --import tsx --test tests/real-el-capitan/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
@@ -28,6 +32,7 @@
     "@opentelemetry/sdk-trace": "2.12.2",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
+    "el-capitan-sdk": "https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.1.0/el-capitan-sdk-0.1.0.tgz",
     "express": "^5.2.1",
     "ipaddr.js": "2.5.0",
     "pg": "^8.23.1",

@@ -1,3 +1,4 @@
+import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
@@ -5,8 +6,6 @@ import { test } from 'node:test';
 
 import { version as uuidVersion } from 'uuid';
 
-import { AgentService } from '../../src/agent/agent_service.js';
-import { AgentRepository } from '../../src/agent/repositories/agent_repository.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { mockTool, startMockMcp } from '../support/mock_mcp.js';
 
@@ -64,7 +63,7 @@ test('discovers and reconciles a paginated MCP catalogue without granting new to
   const missing = await request(`/v1/tools/${two.id}`, 200, auth);
   assert.equal(missing.status, 'unavailable');
 
-  const graph = await new AgentService(new AgentRepository(database.db)).resolveAgentGraph(alpha.context, {
+  const graph = await new RegistryDependencies(database).agents.resolveAgentGraph(alpha.context, {
     kind: 'registered', scope: 'local', id: agent.id, version: 1,
   });
   assert.deepEqual(graph.nodes[0]?.tools, [{ tool_id: one.id, permission: 'allow' }]);
