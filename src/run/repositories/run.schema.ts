@@ -6,7 +6,7 @@ import type { PgTableExtraConfigValue } from 'drizzle-orm/pg-core';
 
 import { subjects } from '../../subject/repositories/subject.schema.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
-import { ATTEMPT_STATUSES, RUN_SOURCES, RUN_STATUSES } from '../run.types.js';
+import { ATTEMPT_STATUSES, RUN_SOURCES, RUN_STATUSES, TASK_TERMINAL_STATUSES } from '../run.types.js';
 
 export const runs = pgTable('runs', {
   id: uuid('id').default(sql`uuidv7()`).primaryKey(),
@@ -21,6 +21,7 @@ export const runs = pgTable('runs', {
   output: jsonb('output'),
   active_attempt_id: uuid('active_attempt_id'),
   el_capitan_task_id: text('el_capitan_task_id'),
+  el_capitan_terminal_status: text('el_capitan_terminal_status', { enum: TASK_TERMINAL_STATUSES }),
   el_capitan_workflow_run_id: text('el_capitan_workflow_run_id'),
   idempotency_key: text('idempotency_key'),
   request_hash: text('request_hash'),
@@ -57,7 +58,13 @@ export const runs = pgTable('runs', {
     AND (${table.status} = 'FAILED') = (${table.error} IS NOT NULL)
   `),
   check('runs_event_sequence_positive', sql`${table.next_event_sequence} > 0`),
-  index('runs_bound_scan').on(table.id).where(sql`${table.el_capitan_task_id} IS NOT NULL`),
+  check('runs_engine_terminal_status_valid', sql`
+    ${table.el_capitan_terminal_status} IS NULL OR
+    (${table.el_capitan_task_id} IS NOT NULL AND ${table.el_capitan_terminal_status} IN ('succeeded','failed','skipped'))
+  `),
+  index('runs_unconfirmed_bound_scan').on(table.id).where(sql`
+    ${table.el_capitan_task_id} IS NOT NULL AND ${table.el_capitan_terminal_status} IS NULL
+  `),
 ]);
 
 export const run_attempts = pgTable('run_attempts', {

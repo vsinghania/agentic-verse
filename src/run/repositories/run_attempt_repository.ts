@@ -1,9 +1,10 @@
 import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { execution_json } from '../../lib/execution_json.schemas.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
-import { run_error, run_json } from '../run.schemas.js';
+import { run_error } from '../run.schemas.js';
 import type { AttemptIdentity, AttemptPage, AttemptView, RunError } from '../run.types.js';
 import { raw_run_events, run_attempts } from './run.schema.js';
 import type { RunAttemptRepositoryInterface, RunIdentity } from './run_repository_interface.js';
@@ -92,6 +93,6 @@ export class RunAttemptRepository implements RunAttemptRepositoryInterface {
 
   private decodeAttempt(row: typeof run_attempts.$inferSelect): AttemptView {
     const { tenant_id: _tenant, run_id: _run, next_raw_event_sequence: _sequence, ...attempt } = row;
-    return { ...attempt, usage: run_json.parse(row.usage), error: run_error.nullable().parse(row.error) };
+    return { ...attempt, usage: execution_json.parse(row.usage), error: run_error.nullable().parse(row.error) };
   }
 }

@@ -1,17 +1,14 @@
 import { z } from 'zod';
 
 import { agent_selector, agent_selector_shape } from '../agent/agent.schemas.js';
-import { JsonData } from '../lib/json_data.js';
-import type { JsonValue } from '../lib/json.types.js';
+import { execution_json } from '../lib/execution_json.schemas.js';
 import { subject_external_ref } from '../subject/subject.schemas.js';
-import { MAX_RUN_JSON_BYTES } from './run.types.js';
 import type { RunCreate, RunError, RunTaskInput } from './run.types.js';
 
-export const run_json = z.custom<JsonValue>((value) => JsonData.isBounded(value, MAX_RUN_JSON_BYTES));
 export const run_create = z.strictObject({
   agent: agent_selector,
   subject_external_ref: subject_external_ref.optional(),
-  input: run_json,
+  input: execution_json,
 }) satisfies z.ZodType<RunCreate>;
 
 const existing_run = z.strictObject({ kind: z.literal('existing_run'), run_id: z.uuid() });

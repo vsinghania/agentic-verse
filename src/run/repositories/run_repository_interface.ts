@@ -2,7 +2,7 @@ import type { PinnedGraph } from '../../agent/agent.types.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import type {
-  AttemptIdentity, AttemptPage, AttemptView, BoundRun, RunError, RunEventType, RunRecord, RunView,
+  AttemptIdentity, AttemptPage, AttemptView, BoundRun, RunDetail, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus,
 } from '../run.types.js';
 
 export type RunIdentity = { tenant_id: string; id: string };
@@ -12,6 +12,7 @@ export interface LockedRun extends RunIdentity {
   status: RunView['status'];
   active_attempt_id: string | null;
   el_capitan_task_id: string | null;
+  el_capitan_terminal_status: TaskTerminalStatus | null;
 }
 
 export interface NewRun extends RunIdentity {
@@ -27,6 +28,7 @@ export interface NewRun extends RunIdentity {
 
 export interface RunRepositoryInterface {
   findRun(tenant_id: string, id: string): Promise<RunView | undefined>;
+  findRunDetail(tenant_id: string, id: string): Promise<RunDetail | undefined>;
   findRunByKey(tenant_id: string, key: string): Promise<{ run: RunView; request_hash: string | null } | undefined>;
   findRunByTask(tenant_id: string, task_id: string): Promise<RunView | undefined>;
   listRuns(tenant_id: string, page: PageQuery): Promise<RunView[]>;
@@ -35,6 +37,7 @@ export interface RunRepositoryInterface {
   lockRun(tenant_id: string, id: string): Promise<RunRecord | undefined>;
   createRun(input: NewRun): Promise<RunView>;
   bindTask(run: RunIdentity, task_id: string): Promise<void>;
+  recordTerminalObservation(run: LockedRun, status: TaskTerminalStatus): Promise<void>;
   startRun(run: RunIdentity, attempt_id: string): Promise<void>;
   retryRun(run: RunIdentity): Promise<void>;
   failRun(run: RunIdentity, error: RunError): Promise<void>;

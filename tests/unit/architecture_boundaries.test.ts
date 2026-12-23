@@ -36,6 +36,9 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (orm && !source.includes('/repositories/') && !source.startsWith('src/platform/database/')) {
     return 'ORM imports are confined to persistence';
   }
+  if (feature === 'runtime' && target.startsWith('src/run/')) {
+    return 'runtime is independent of run persistence and orchestration';
+  }
   if (specifier === 'el-capitan-sdk' && !source.startsWith('src/el_capitan/adapters/')) {
     return 'El Capitan SDK stays inside its adapters';
   }
@@ -99,6 +102,8 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/agent/agent_service.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
     ['src/platform/transaction/transaction_manager.ts', "import { Database } from '../database/database.js';"],
     ['src/lib/decorators/transaction_decorators.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
+    ['src/runtime/runtime.schemas.ts', "import { run_task_input } from '../run/run.schemas.js';"],
+    ['src/runtime/runtime_error.ts', "import type { RunError } from '../run/run.types.js';"],
     ['src/run/run_execution.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],

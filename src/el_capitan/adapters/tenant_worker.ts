@@ -70,7 +70,7 @@ export class TenantWorker {
         if (!(error instanceof WorkerAuthenticationError || error instanceof APIError && error.status === 401)) {
           throw error;
         }
-        logger.warn({ tenant_id: mapping.tenant_id }, 'Worker authentication was rejected');
+        logger.warn({ tenant_id: mapping.tenant_id, err: error }, 'Worker authentication was rejected');
         await this.waitToReconnect(shutdown_signal);
       }
     }

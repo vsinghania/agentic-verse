@@ -37,6 +37,10 @@ Tenant-locked publication, run admission, tenant provisioning and MCP catalogue 
 
 Every worker uses trusted credentials for one mapped customer tenant. The coordinator and worker may both establish the first valid task association for an eligible run. They preserve the winner once bound, including when a different valid task from the same tenant arrives first. This identifies the task that owns the run. Coordinator origin is inferred from API admission and the task reference, and M2 has no service-origin attestation within a tenant.
 
+The coordinator reserves a due outbox row, durably prepares one submission, and releases database locks before contacting El Capitan. An unknown response preserves the exact run-keyed request for replay. A definitive terminal observation is recorded once under the bound run lock and retires the run from future scans. Run detail exposes the original input, pinned entry agent identity, and the terminal observation separately from local execution status.
+
+Runtime adapters share the bounded JSON contract and own their error codes. Execution translates those errors into durable run state. Dispatch, reconciliation and worker execution create local active spans through the shared OpenTelemetry provider.
+
 The [M2 execution guide](m2_execution.md) defines the routes, schema, ownership, configuration and verification commands. Later lifecycle and session designs remain roadmap scope.
 
 ## 1. Deployment and boundaries

@@ -1,3 +1,4 @@
+import { eq, sql } from 'drizzle-orm';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -10,6 +11,8 @@ import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
 import { RunAttemptService } from '../../src/run/run_attempt_service.js';
+import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
+import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { createGate } from '../support/gate.js';
 import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
@@ -79,6 +82,45 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const roles = new ExecutionRoles(database);
   const shutdown = new AbortController();
   const coordinator = await roles.createCoordinator(mappings, shutdown.signal);
+  const auth = { api_key: alpha.api_key };
+  const local = new RunDependencies(database, new RegistryDependencies(database));
+  const dispatch = new RunDispatchService(database.transactions, local.runs, local.attempts, local.outbox);
+
+  const retry_admission = await request('/v1/runs', 202, {
+    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'prepared-replay' },
+  });
+  const prepared = await dispatch.reserve(alpha.tenant_id);
+  assert.ok(prepared);
+  assert.equal(prepared.run_id, retry_admission.id);
+  assert.equal(await dispatch.prepare(prepared), true);
+  const accepted = await alpha_client.tasks.submit({
+    idempotency_key: retry_admission.id,
+    definition: ExecuteDefinition.reference,
+    input: { kind: 'existing_run', run_id: retry_admission.id },
+    execution_policy: ExecuteDefinition.policy,
+  });
+  // Lose the acceptance after El Capitan commits. A new reservation replays the same request.
+  await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
+    .where(eq(dispatch_outbox.run_id, retry_admission.id));
+  await coordinator.poll(shutdown.signal);
+  const replayed = await request(`/v1/runs/${retry_admission.id}`, 200, auth);
+  assert.equal(replayed.el_capitan_task_id, accepted.task.id);
+
+  const conflicted = await request('/v1/runs', 202, {
+    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'definitive-collision' },
+  });
+  const prior = await dispatch.reserve(alpha.tenant_id);
+  assert.ok(prior);
+  assert.equal(prior.run_id, conflicted.id);
+  assert.equal(await dispatch.prepare(prior), true);
+  const different = await alpha_client.tasks.submit({
+    idempotency_key: conflicted.id,
+    definition: ExecuteDefinition.reference,
+    input: { kind: 'existing_run', run_id: randomUUID() },
+    execution_policy: ExecuteDefinition.policy,
+  });
+  await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
+    .where(eq(dispatch_outbox.run_id, conflicted.id));
   const services = [
     coordinator.run(shutdown.signal),
     roles.runWorkers(mappings, runtime, 1000, shutdown.signal),
@@ -90,14 +132,31 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     await service_result;
   });
 
-  const auth = { api_key: alpha.api_key };
+  const collision = await until(
+    () => request(`/v1/runs/${conflicted.id}`, 200, auth), (run) => run.status === 'FAILED',
+  );
+  assert.equal(collision.error.code, 'dispatch_rejected');
+  assert.equal(collision.el_capitan_task_id, null);
+  assert.equal(collision.el_capitan_terminal_status, null);
+  const [conflict_outbox] = await database.db.select().from(dispatch_outbox).where(eq(dispatch_outbox.run_id, conflicted.id));
+  assert.equal(conflict_outbox?.last_error, 'idempotency_conflict');
+  assert.equal(conflict_outbox?.attempt_count, 2);
+  assert.equal(conflict_outbox?.reservation_id, null);
+  assert.notEqual(different.task.id, accepted.task.id);
+  const replay_terminal = await until(
+    () => request(`/v1/runs/${retry_admission.id}`, 200, auth), (run) => run.el_capitan_terminal_status === 'succeeded',
+  );
+  assert.equal(replay_terminal.output, 'prepared-replay');
+  assert.equal(replay_terminal.el_capitan_task_id, accepted.task.id);
+
   const primary_response = await request('/v1/runs', 202, {
     ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'retry' },
   });
   const primary = await until(
     () => request(`/v1/runs/${primary_response.id}`, 200, auth),
-    (run) => run.status === 'SUCCEEDED',
+    (run) => run.el_capitan_terminal_status === 'succeeded',
   );
+  assert.equal(primary.status, 'SUCCEEDED');
   assert.equal(primary.output, 'retry');
   const engine_primary = await until(
     () => alpha_client.tasks.get(primary.el_capitan_task_id), (task) => task.status === 'succeeded',
@@ -129,6 +188,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.deepEqual(outcome.output, [1, null, 'direct']);
   const external_run = await request(`/v1/runs/${outcome.run_id}`, 200, { api_key: beta.api_key });
   assert.equal(external_run.source, 'el_capitan');
+  assert.deepEqual(external_run.input, [1, null, 'direct']);
+  assert.equal(external_run.entry_agent_id, null);
   assert.equal(external_run.el_capitan_workflow_run_id, null);
   assert.equal(external_run.el_capitan_task_id, external.task.id);
   await request(`/v1/runs/${outcome.run_id}`, 404, auth);
@@ -158,7 +219,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     const submitted = await request('/v1/runs', 202, {
       ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input },
     });
-    const terminal = await until(() => request(`/v1/runs/${submitted.id}`, 200, auth), (run) => run.status === 'FAILED');
+    const terminal = await until(() => request(`/v1/runs/${submitted.id}`, 200, auth), (run) => run.el_capitan_terminal_status === 'failed');
+    assert.equal(terminal.status, 'FAILED');
     assert.equal(terminal.error.code, code);
     const engine = await until(() => alpha_client.tasks.get(terminal.el_capitan_task_id), (task) => task.status === 'failed');
     assert.equal(engine.attempt_count, attempts);
@@ -297,4 +359,9 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const reused = await request(`/v1/runs/${committed_invocation.context.run_id}/attempts`, 200, { api_key: beta.api_key });
   assert.equal(reused.items.length, 1);
   assert.equal(reused.items[0].status, 'SUCCEEDED');
+  const coordinator = await new ExecutionRoles(database).createCoordinator(mappings, replacement.signal);
+  await coordinator.poll(replacement.signal);
+  const confirmed = await request(`/v1/runs/${committed_invocation.context.run_id}`, 200, { api_key: beta.api_key });
+  assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
+  assert.equal(confirmed.output, 'lost-ack');
 });

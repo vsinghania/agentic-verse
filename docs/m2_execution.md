@@ -1,12 +1,12 @@
 # M2 standalone execution
 
-Apply the explicit migrations before starting any role. The M2 migration adds five tables to the nine-table control plane.
+Apply the explicit migrations before starting any role. Migration `0007_m2_execution` adds five tables to the nine-table control plane. Migration `0008_m2_terminal_observation` adds a nullable engine terminal observation and a partial index for unconfirmed bound runs. Existing run identities, associations and counts are retained.
 
 | Table | Responsibility |
 | --- | --- |
-| `runs` | Tenant ownership, pinned graph and input, task association, attempt high-water pointer, final output and lifecycle |
+| `runs` | Tenant ownership, pinned graph and input, task association, attempt high-water pointer, final output, local lifecycle and one terminal engine observation |
 | `run_attempts` | Local ordinal, actual El Capitan attempt, exact fence, worker identity, usage and failure |
-| `dispatch_outbox` | One API dispatch obligation, database-clock reservation and submission backoff |
+| `dispatch_outbox` | One API dispatch obligation, database-clock reservation, prepared-submission count and submission backoff |
 | `run_events` | Canonical lifecycle events sequenced per run in the corresponding state transaction |
 | `raw_run_events` | Up to 256 adapter-supplied observation names and numeric counters per attempt under the current fence |
 
@@ -42,8 +42,10 @@ All four routes use the existing Bearer API key. Tenant identity comes from auth
 | --- | --- |
 | `POST /v1/runs` | Requires `Idempotency-Key` of 1–128 visible ASCII characters and body `{agent, input, subject_external_ref?}`. Returns 202 for new admission, 200 for same-request replay, or 409 when the key was used with a different normalized request. |
 | `GET /v1/runs` | Uses `limit` and the exclusive run UUID `after` cursor |
-| `GET /v1/runs/:id` | Returns the authorized run's state, references, timestamps and final output or safe error |
+| `GET /v1/runs/:id` | Returns the authorized run's state, references, timestamps, final output or safe error, original `input`, pinned entry agent identity and engine terminal observation |
 | `GET /v1/runs/:id/attempts` | Uses `limit` and the exclusive ordinal `after` cursor. Fences are decimal strings. |
+
+Run detail exposes `entry_agent_id`, `entry_agent_version_id` and `entry_agent_version` from the pinned entry node. These fields are null for inline entries. The `input` field preserves the submitted JSON value, including JSON null. The list and admission responses use the original summary fields. The detail response keeps the pinned graph, instructions and request fingerprint private.
 
 The selector accepts registered local or global agents at an exact version or the current default, and accepts inline manifests. Graph pinning, implicit import, optional subject resolution, run creation, initial event and outbox commit together. Replay compares a fingerprint of the normalized request before resolving anything. The first pinned graph and input stay fixed through retries.
 
@@ -51,13 +53,17 @@ Input and output are JSON values limited to 32 KiB and 24 levels of nesting. The
 
 ## Ownership and recovery
 
-The coordinator reserves due rows with `FOR UPDATE SKIP LOCKED` and submits a standalone task using the run ID as the El Capitan idempotency key. Submission replays preserve the exact definition, task input and execution policy. The coordinator records a result only while it owns the reservation. It retries ambiguous submissions and reconciles terminal El Capitan state through the pinned SDK.
+The coordinator reserves due rows with `FOR UPDATE SKIP LOCKED`. Under the run and reservation locks, preparation increments the durable submission count once, then commits before the network call. Expiry before preparation leaves the count unchanged. After a crash following preparation, the coordinator may have sent the request and lost the response. Counts carried forward from the old schema are treated conservatively because earlier reservations could already have submitted.
+
+Each submission uses the run ID as the El Capitan idempotency key. Replays use the same mapped tenant and preserve the exact definition, input and execution policy. Finish requires the matching unexpired reservation and prepared count. The first definitive protocol rejection can fail an unbound run. A definitive `409 idempotency_conflict` can also fail it after earlier preparation because El Capitan reserves that error for a key bound to different content. A later ordinary rejection after a possible submission keeps the run recoverable and records `rejected_after_uncertainty` for diagnosis. An established binding takes priority over every submission response.
 
 A worker can bind a pre-created API run before the coordinator confirms submission. The first valid task from the mapped tenant wins, including another valid task in that tenant that references the same run. The losing task never overwrites the association, and the coordinator reconciles only the winning task. A task created directly in El Capitan, including a workflow step, is associated by tenant and task ID and does not create an outbox entry.
 
 Run states are `QUEUED`, `RUNNING`, `RETRYING`, `SUCCEEDED` and `FAILED`. Attempt states are `RUNNING`, `SUCCEEDED`, `FAILED` and `ABANDONED`. Admission and attempt-owned writes lock the run and compare the exact current identity. A newer fence can abandon a previous running attempt. Terminal output and events commit before SDK acknowledgement. A matching redelivery after success returns the stored result. El Capitan owns leases, execution retries and backoff. The local fence prevents writes by an earlier admitted attempt once a newer attempt takes over. Worker execution also honors the SDK abort signal.
 
-Reconciliation preserves a committed success if El Capitan reports failure after lost acknowledgement. A successful El Capitan task without a local committed result is reported as a discrepancy. Events are private in M2. Cancellation, session admission, SSE and provider/tool execution remain deferred.
+Run detail exposes `el_capitan_terminal_status`. Null means AgenticVerse has yet to confirm an engine terminal status, including runs without a bound task. The coordinator records `succeeded`, `failed` or `skipped` once under the bound run lock. Transient responses and stale observations leave the run eligible. Confirmed runs leave the scan, including locally failed runs awaiting engine acknowledgement. Local run status remains authoritative for the application. An engine failure preserves a locally committed success and its output. Engine success against a failed or nonterminal local run records a discrepancy for operator investigation without fabricating a result. Mismatches log once when the observation commits.
+
+Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Logs carry trace and span IDs when active and serialize errors through the shared safe formatter. These background spans stay within the originating process. Runtime adapters own their error codes, and execution translates them into safe run errors. Events are private in M2. Cancellation, session admission, SSE and provider/tool execution remain deferred.
 
 ## Verification
 
@@ -69,4 +75,4 @@ npm run test:el-capitan
 
 Set `TEST_DATABASE_URL` for the isolated AgenticVerse test database. For the lease recovery scenario, use an engine lease shorter than the 30-second task deadline. The verified setup used `EXECUTION_LEASE=4s`, `EXECUTION_HEARTBEAT_INTERVAL=1s`, and `EXECUTION_RECOVERY_INTERVAL=500ms`. This opt-in suite exercises the actual SDK, broker and engine and makes no paid model calls. The standard CI job continues to install once with `npm ci` and runs the PostgreSQL suite.
 
-The local transport gate passed against El Capitan 0.1.0, image revision `d3c36e91a90b5780f9812a0bb41065cd9fdfd515`, RabbitMQ 4.4.1 and PostgreSQL 18.7. It covered API dispatch, external standalone and workflow-step admission, two restricted tenant mappings, retryable and permanent failures, exhaustion reconciliation, live lease expiry, worker replacement, and durable result replay after a worker stopped before acknowledging its committed success.
+The local transport gate passed against El Capitan 0.1.0, image revision `d3c36e91a90b5780f9812a0bb41065cd9fdfd515`, RabbitMQ 4.4.1 and PostgreSQL 18.7. It covered API dispatch, external standalone and workflow-step admission, two restricted tenant mappings, a matching submission replay after the original acceptance was lost, definitive same-tenant idempotency conflict after a previously prepared submission, retryable and permanent failures, terminal observation, exhaustion reconciliation, live lease expiry, worker replacement, and durable result replay after a worker stopped before acknowledging its committed success.

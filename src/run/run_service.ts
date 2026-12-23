@@ -69,7 +69,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
   }
 
   async getRun(context: TenantIdentity, id: string) {
-    const run = await this.runs.findRun(context.tenant_id, id);
+    const run = await this.runs.findRunDetail(context.tenant_id, id);
     if (!run) {
       throw new NotFoundError();
     }
@@ -81,7 +81,9 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
   }
 
   async listAttempts(context: TenantIdentity, id: string, page: AttemptPage) {
-    await this.getRun(context, id);
+    if (!await this.runs.findRun(context.tenant_id, id)) {
+      throw new NotFoundError();
+    }
     const rows = await this.attempts.listAttempts(context.tenant_id, id, page);
     const items = rows.slice(0, page.limit);
     return { items, next_cursor: rows.length > page.limit ? items.at(-1)?.attempt_number ?? null : null };

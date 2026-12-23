@@ -2,13 +2,13 @@ import { APIError } from 'el-capitan-sdk';
 import type { TaskClientInterface, TaskExecution } from 'el-capitan-sdk';
 
 import type { DispatchOutcome } from '../../run/run_dispatch_interface.js';
-import type { TaskGateway, TaskObservation } from '../../coordinator/task_gateway_interface.js';
+import type { TaskGateway, TaskObservation, TaskSubmission } from '../../coordinator/task_gateway_interface.js';
 import { ExecuteDefinition } from './execute_definition.js';
 
 export class ElCapitanDispatch implements TaskGateway {
   constructor(private readonly tasks: TaskClientInterface, private readonly definition_version_id: string) {}
 
-  async submitRun(run_id: string, signal: AbortSignal): Promise<DispatchOutcome> {
+  async submitRun(run_id: string, signal: AbortSignal): Promise<TaskSubmission> {
     try {
       const { task } = await this.tasks.submit({
         definition: ExecuteDefinition.reference,
@@ -18,14 +18,11 @@ export class ElCapitanDispatch implements TaskGateway {
       }, { signal });
       this.verifyTask(task, task.id);
       if (task.workflow_run_id !== undefined) {
-        return { kind: 'unconfirmed' };
+        throw new Error('Expected a standalone El Capitan task');
       }
-      return { kind: 'accepted', task_id: task.id };
+      return { outcome: { kind: 'accepted', task_id: task.id } };
     } catch (error) {
-      if (error instanceof APIError && !error.diagnostics.outcome_unknown && [400, 413, 422].includes(error.status)) {
-        return { kind: 'rejected' };
-      }
-      return { kind: 'unconfirmed' };
+      return { outcome: this.classifySubmissionError(error), error };
     }
   }
 
@@ -36,6 +33,19 @@ export class ElCapitanDispatch implements TaskGateway {
       return task.status;
     }
     return 'nonterminal';
+  }
+
+  private classifySubmissionError(error: unknown): DispatchOutcome {
+    if (!(error instanceof APIError) || error.diagnostics.outcome_unknown) {
+      return { kind: 'unconfirmed' };
+    }
+    if (error.status === 409 && error.code === 'idempotency_conflict') {
+      return { kind: 'idempotency_conflict' };
+    }
+    if ([400, 413, 422].includes(error.status)) {
+      return { kind: 'rejected' };
+    }
+    return { kind: 'unconfirmed' };
   }
 
   private verifyTask(task: TaskExecution, expected_id: string): void {

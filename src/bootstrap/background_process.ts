@@ -46,17 +46,19 @@ export class BackgroundProcess {
       tracing = Tracing.start(config.tracing);
       database = Database.create(config.database);
       await run(database, mappings, shutdown_ms, shutdown.signal);
-    } catch {
+    } catch (error) {
       if (!shutdown.signal.aborted) {
         process.exitCode = 1;
-        logger.error({ role }, 'Background process failed');
+        logger.error({ role, err: error }, 'Background process failed');
       }
     } finally {
       startDeadline();
       const outcomes = await Promise.allSettled([database?.close(), tracing?.close()]);
-      if (outcomes.some((outcome) => outcome.status === 'rejected')) {
-        process.exitCode = 1;
-        logger.error({ role }, 'Background process cleanup failed');
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') {
+          process.exitCode = 1;
+          logger.error({ role, err: outcome.reason }, 'Background process cleanup failed');
+        }
       }
       clearTimeout(timer);
       process.off('SIGTERM', stop);

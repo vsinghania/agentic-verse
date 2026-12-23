@@ -36,9 +36,9 @@ export class RunExecution implements RunExecutionInterface {
       const failure = this.classifyFailure(error);
       await this.attempts.commitFailure(admitted.owner, failure, error instanceof PermanentRuntimeError, execution_signal);
       if (error instanceof PermanentRuntimeError) {
-        throw new RunDeliveryRejected();
+        throw new RunDeliveryRejected({ cause: error });
       }
-      throw new Error('Runtime attempt failed');
+      throw new Error('Runtime attempt failed', { cause: error });
     }
 
     execution_signal.throwIfAborted();
@@ -73,7 +73,10 @@ export class RunExecution implements RunExecutionInterface {
       },
     );
     const parsed = runtime_result.safeParse(result);
-    if (!parsed.success || !run.graph.nodes.some((node) => node.node_id === parsed.data.final_node_id)) {
+    if (!parsed.success) {
+      throw new PermanentRuntimeError('invalid_runtime_result', { cause: parsed.error });
+    }
+    if (!run.graph.nodes.some((node) => node.node_id === parsed.data.final_node_id)) {
       throw new PermanentRuntimeError('invalid_runtime_result');
     }
     return parsed.data;
@@ -87,7 +90,7 @@ export class RunExecution implements RunExecutionInterface {
   ): Promise<void> {
     const parsed = runtime_observation.safeParse(event);
     if (!parsed.success) {
-      throw new PermanentRuntimeError('invalid_runtime_result');
+      throw new PermanentRuntimeError('invalid_runtime_result', { cause: parsed.error });
     }
     const payload: Record<string, JsonValue> = {};
     for (const [key, value] of Object.entries(parsed.data.counters)) {
@@ -100,10 +103,10 @@ export class RunExecution implements RunExecutionInterface {
 
   private classifyFailure(error: unknown): RunError {
     if (error instanceof PermanentRuntimeError && error.code === 'runtime_unavailable') {
-      return { code: error.code, message: 'The selected runtime is unavailable' };
+      return { code: 'runtime_unavailable', message: 'The selected runtime is unavailable' };
     }
     if (error instanceof PermanentRuntimeError && error.code === 'invalid_runtime_result') {
-      return { code: error.code, message: 'The runtime produced an invalid result' };
+      return { code: 'invalid_runtime_result', message: 'The runtime produced an invalid result' };
     }
     return { code: 'runtime_failed', message: 'The runtime attempt failed' };
   }

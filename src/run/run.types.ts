@@ -1,13 +1,14 @@
 import type { AgentSelector, PinnedGraph, VersionPage } from '../agent/agent.types.js';
 import type { JsonValue } from '../lib/json.types.js';
 
-export const MAX_RUN_JSON_BYTES = 32 * 1024;
 export const RUN_STATUSES = ['QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'FAILED'] as const;
 export const ATTEMPT_STATUSES = ['RUNNING', 'SUCCEEDED', 'FAILED', 'ABANDONED'] as const;
+export const TASK_TERMINAL_STATUSES = ['succeeded', 'failed', 'skipped'] as const;
 export const RUN_SOURCES = ['api', 'el_capitan'] as const;
 
 export type RunStatus = typeof RUN_STATUSES[number];
 export type AttemptStatus = typeof ATTEMPT_STATUSES[number];
+export type TaskTerminalStatus = typeof TASK_TERMINAL_STATUSES[number];
 export type RunSource = typeof RUN_SOURCES[number];
 
 export interface RunCreate {
@@ -37,6 +38,14 @@ export interface RunView {
   updated_at: Date;
   started_at: Date | null;
   completed_at: Date | null;
+}
+
+export interface RunDetail extends RunView {
+  input: JsonValue;
+  entry_agent_id: string | null;
+  entry_agent_version_id: string | null;
+  entry_agent_version: number | null;
+  el_capitan_terminal_status: TaskTerminalStatus | null;
 }
 
 export interface RunRecord extends RunView {
@@ -83,7 +92,7 @@ export interface DispatchReservation {
   tenant_id: string;
   run_id: string;
   reservation_id: string;
-  attempt_count: number;
+  prepared_count: number;
 }
 
 export interface BoundRun {

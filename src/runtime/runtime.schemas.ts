@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { run_json } from '../run/run.schemas.js';
+import { execution_json } from '../lib/execution_json.schemas.js';
 import type { RuntimeObservation, RuntimeResult } from './runtime.types.js';
 
 const counters = z.strictObject({
@@ -10,7 +10,7 @@ const counters = z.strictObject({
 });
 
 export const runtime_result = z.strictObject({
-  output: run_json,
+  output: execution_json,
   final_node_id: z.string().min(1).max(768),
   usage: counters.optional(),
 }) satisfies z.ZodType<RuntimeResult>;

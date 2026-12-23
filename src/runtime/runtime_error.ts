@@ -1,8 +1,8 @@
-import type { RunError } from '../run/run.types.js';
+export type RuntimeErrorCode = 'runtime_unavailable' | 'runtime_failed' | 'invalid_runtime_result';
 
 export class PermanentRuntimeError extends Error {
-  constructor(readonly code: Extract<RunError['code'], 'runtime_unavailable' | 'runtime_failed' | 'invalid_runtime_result'>) {
-    super(code);
+  constructor(readonly code: RuntimeErrorCode, options?: ErrorOptions) {
+    super(code, options);
     this.name = 'PermanentRuntimeError';
   }
 }

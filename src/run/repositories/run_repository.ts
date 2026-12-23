@@ -1,15 +1,17 @@
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { AgentManifest } from '../../agent/agent.schemas.js';
+import type { PinnedGraph } from '../../agent/agent.types.js';
 import { ConflictError } from '../../lib/app_error.js';
-import { PostgresError } from '../../platform/database/postgres_error.js';
+import { execution_json } from '../../lib/execution_json.schemas.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
+import { PostgresError } from '../../platform/database/postgres_error.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
-import { run_error, run_json } from '../run.schemas.js';
-import type { BoundRun, RunError, RunEventType, RunRecord, RunView } from '../run.types.js';
+import { run_error } from '../run.schemas.js';
+import type { BoundRun, RunDetail, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus } from '../run.types.js';
 import { dispatch_outbox, run_events, runs } from './run.schema.js';
 import type { LockedRun, NewRun, RunIdentity, RunRepositoryInterface } from './run_repository_interface.js';
 
@@ -37,6 +39,32 @@ export class RunRepository implements RunRepositoryInterface {
     const [row] = await this.connections.getConnection().select(run_projection).from(runs)
       .where(this.ownedRun({ tenant_id, id }));
     return row && this.decodeView(row);
+  }
+
+  async findRunDetail(tenant_id: string, id: string): Promise<RunDetail | undefined> {
+    const [row] = await this.connections.getConnection().select({
+      ...run_projection,
+      pinned_graph: runs.pinned_graph,
+      input: runs.input,
+      el_capitan_terminal_status: runs.el_capitan_terminal_status,
+    }).from(runs).where(this.ownedRun({ tenant_id, id }));
+    if (!row) {
+      return undefined;
+    }
+    const { pinned_graph, input, el_capitan_terminal_status, ...run } = row;
+    const graph = this.decodeGraph(pinned_graph, run);
+    const entry = graph.nodes.find((node) => node.node_id === graph.entry_node_id);
+    if (!entry) {
+      throw new Error('Missing stored entry node');
+    }
+    return {
+      ...this.decodeView(run),
+      input: execution_json.parse(input),
+      entry_agent_id: entry.agent_id,
+      entry_agent_version_id: entry.agent_version_id,
+      entry_agent_version: entry.version,
+      el_capitan_terminal_status,
+    };
   }
 
   async findRunByKey(tenant_id: string, key: string) {
@@ -76,7 +104,7 @@ export class RunRepository implements RunRepositoryInterface {
     )).where(and(
       inArray(runs.tenant_id, tenant_ids),
       isNotNull(runs.el_capitan_task_id),
-      ne(runs.status, 'FAILED'),
+      isNull(runs.el_capitan_terminal_status),
       or(eq(runs.source, 'el_capitan'), eq(dispatch_outbox.status, 'DISPATCHED')),
       after ? gt(runs.id, after) : undefined,
     )).orderBy(runs.id).limit(limit);
@@ -97,6 +125,7 @@ export class RunRepository implements RunRepositoryInterface {
       source: runs.source,
       active_attempt_id: runs.active_attempt_id,
       el_capitan_task_id: runs.el_capitan_task_id,
+      el_capitan_terminal_status: runs.el_capitan_terminal_status,
     }).from(runs).where(this.ownedRun({ tenant_id, id })).for('no key update');
     return run;
   }
@@ -114,15 +143,11 @@ export class RunRepository implements RunRepositoryInterface {
       return undefined;
     }
     const { pinned_graph, input, active_attempt_id, request_hash, tenant_id: owner, ...run } = row;
-    const graph = AgentManifest.decodePinnedGraph(pinned_graph);
-    if (graph.entry_node_id !== run.entry_node_id ||
-        run.final_node_id !== null && !graph.nodes.some((node) => node.node_id === run.final_node_id)) {
-      throw new Error('Invalid stored run node references');
-    }
+    const graph = this.decodeGraph(pinned_graph, run);
     return {
       ...this.decodeView(run),
       graph,
-      input: run_json.parse(input),
+      input: execution_json.parse(input),
       active_attempt_id,
       request_hash,
       tenant_id: owner,
@@ -157,6 +182,22 @@ export class RunRepository implements RunRepositoryInterface {
         throw new ConflictError('Task is already bound to another run', { cause: error });
       }
       throw error;
+    }
+  }
+
+  async recordTerminalObservation(run: LockedRun, status: TaskTerminalStatus): Promise<void> {
+    if (!run.el_capitan_task_id) {
+      throw new Error('Run has no bound El Capitan task');
+    }
+    const [observed] = await this.connections.requireTransaction().update(runs)
+      .set({ el_capitan_terminal_status: status, updated_at: sql`now()` })
+      .where(and(
+        this.ownedRun(run),
+        eq(runs.el_capitan_task_id, run.el_capitan_task_id),
+        isNull(runs.el_capitan_terminal_status),
+      )).returning({ id: runs.id });
+    if (!observed) {
+      throw new Error('Locked run terminal observation was not recorded');
     }
   }
 
@@ -219,7 +260,16 @@ export class RunRepository implements RunRepositoryInterface {
     return and(eq(runs.tenant_id, run.tenant_id), eq(runs.id, run.id));
   }
 
+  private decodeGraph(input: unknown, run: Pick<RunView, 'entry_node_id' | 'final_node_id'>): PinnedGraph {
+    const graph = AgentManifest.decodePinnedGraph(input);
+    if (graph.entry_node_id !== run.entry_node_id ||
+        run.final_node_id !== null && !graph.nodes.some((node) => node.node_id === run.final_node_id)) {
+      throw new Error('Invalid stored run node references');
+    }
+    return graph;
+  }
+
   private decodeView(row: Omit<RunView, 'error' | 'output'> & { error: unknown; output: unknown }): RunView {
-    return { ...row, output: run_json.parse(row.output), error: run_error.nullable().parse(row.error) };
+    return { ...row, output: execution_json.parse(row.output), error: run_error.nullable().parse(row.error) };
   }
 }

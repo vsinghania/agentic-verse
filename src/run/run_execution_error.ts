@@ -1,6 +1,6 @@
 export class RunDeliveryRejected extends Error {
-  constructor() {
-    super('Task delivery is ineligible for this run');
+  constructor(options?: ErrorOptions) {
+    super('Task delivery is ineligible for this run', options);
     this.name = 'RunDeliveryRejected';
   }
 }

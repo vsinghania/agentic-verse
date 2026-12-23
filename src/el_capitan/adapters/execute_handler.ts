@@ -1,8 +1,11 @@
+import { SpanStatusCode, trace } from '@opentelemetry/api';
+import type { Span } from '@opentelemetry/api';
 import { PermanentTaskError, WorkerOutcome } from 'el-capitan-sdk';
 import type { HandlerOutcome, TaskClientInterface, WorkerTask } from 'el-capitan-sdk';
 
 import { AppError } from '../../lib/app_error.js';
 import { JsonData } from '../../lib/json_data.js';
+import { logger } from '../../platform/logging/logger.js';
 import { RunDeliveryRejected } from '../../run/run_execution_error.js';
 import type { RunExecutionInterface } from '../../run/run_execution_interface.js';
 import { run_task_input } from '../../run/run.schemas.js';
@@ -25,10 +28,35 @@ export class ExecuteHandler {
   ) {}
 
   async handle(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
+    const tracer = trace.getTracer('agenticverse.worker');
+    return tracer.startActiveSpan('worker.execute', (span) => this.executeInSpan(task, execution_signal, span));
+  }
+
+  private async executeInSpan(task: WorkerTask, execution_signal: AbortSignal, span: Span): Promise<HandlerOutcome> {
+    try {
+      return await this.executeTask(task, execution_signal);
+    } catch (error) {
+      if (!execution_signal.aborted) {
+        span.setStatus({ code: SpanStatusCode.ERROR });
+        logger.warn({
+          tenant_id: this.tenant_id,
+          task_id: ENGINE_ID.test(task.task_id) ? task.task_id : undefined,
+          attempt_id: ENGINE_ID.test(task.attempt_id) ? task.attempt_id : undefined,
+          outcome: error instanceof PermanentTaskError ? 'permanent_failure' : 'retryable_failure',
+          err: error,
+        }, 'Worker execution failed');
+      }
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  private async executeTask(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
     this.validateAssignment(task);
     const decoded = run_task_input.safeParse(task.input);
     if (!decoded.success) {
-      throw new PermanentTaskError('Invalid execute task input');
+      throw this.permanentFailure('Invalid execute task input', decoded.error);
     }
     execution_signal.throwIfAborted();
     const context = await this.tenants.findActiveTenant(this.tenant_id);
@@ -55,7 +83,7 @@ export class ExecuteHandler {
         source = 'el_capitan';
       } catch (error) {
         if (error instanceof AppError && PERMANENT_ADMISSION_ERRORS.has(error.code)) {
-          throw new PermanentTaskError('Execute task could not be admitted');
+          throw this.permanentFailure('Execute task could not be admitted', error);
         }
         throw error;
       }
@@ -70,10 +98,16 @@ export class ExecuteHandler {
       return WorkerOutcome.success(outcome);
     } catch (error) {
       if (error instanceof RunDeliveryRejected || error instanceof AppError && error.code === 'conflict') {
-        throw new PermanentTaskError('Execute task is ineligible or permanently failed');
+        throw this.permanentFailure('Execute task is ineligible or permanently failed', error);
       }
       throw error;
     }
+  }
+
+  private permanentFailure(message: string, cause: unknown): PermanentTaskError {
+    const error = new PermanentTaskError(message);
+    error.cause = cause;
+    return error;
   }
 
   private validateAssignment(task: WorkerTask): void {
