@@ -8,6 +8,48 @@
       "when": 1797631517602,
       "tag": "0000_tenants",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797948695329,
+      "tag": "0001_tenant_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797948840954,
+      "tag": "0002_credentials_and_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797949053783,
+      "tag": "0003_mcp_catalogue",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797949155734,
+      "tag": "0004_agent_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797949930826,
+      "tag": "0005_mcp_server_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797953194204,
+      "tag": "0006_m1_identity_constraints",
+      "breakpoints": true
     }
   ]
 }

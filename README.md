@@ -1,6 +1,6 @@
 # AgenticVerse
 
-AgenticVerse is a backend for agent execution and its control plane. M0 ships the API process, PostgreSQL connectivity and the initial tenant migration. The API exposes `GET /healthz` for liveness and `GET /readyz` for database reachability.
+AgenticVerse provides the M1 control plane for a multi-tenant agent runtime. The `/v1` API manages tenant keys, credentials, instruction policies, MCP server and tool catalogues, and versioned agents. The internal graph resolver pins agent versions and imports portable global definitions. Agent execution is a later milestone.
 
 ## Run locally
 
@@ -19,4 +19,4 @@ curl -fsS http://127.0.0.1:3000/healthz
 curl -fsS http://127.0.0.1:3000/readyz
 ```
 
-For the compiled server, run `npm run build` and `npm start`. See the [local development guide](docs/local_development.md) for configuration, tests, migrations and shutdown. The [architecture](docs/architecture.md) and [plan](docs/plan.md) cover external ownership and the gates for the tenant control plane and durable execution.
+For the compiled server, run `npm run build` and `npm start`. See the [local development guide](docs/local_development.md) for configuration, tests, migrations and shutdown. See the [M1 control-plane guide](docs/m1_control_plane.md) for provisioning and API examples. The [architecture](docs/architecture.md) and [plan](docs/plan.md) cover external ownership and the gates for the tenant control plane and durable execution.

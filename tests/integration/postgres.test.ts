@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -7,45 +6,12 @@ import type { Socket } from 'node:net';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { performance } from 'node:perf_hooks';
-import { promisify } from 'node:util';
 
-import 'dotenv/config';
 import pg from 'pg';
 
 import { launchApi } from '../support/api_process.js';
 
-const execFileAsync = promisify(execFile);
-
-async function createTestDatabase(context: TestContext) {
-  const admin_url = process.env.TEST_DATABASE_URL;
-  assert.ok(admin_url, 'Set TEST_DATABASE_URL to a PostgreSQL role that can create test databases');
-
-  const database_name = `agenticverse_test_${randomUUID().replaceAll('-', '')}`;
-  const database_url = new URL(admin_url);
-  database_url.pathname = `/${database_name}`;
-  const admin = new pg.Client({
-    connectionString: admin_url,
-    connectionTimeoutMillis: 3_000,
-    query_timeout: 5_000,
-  });
-
-  let created = false;
-  context.after(async () => {
-    try {
-      if (created) {
-        await admin.query(`DROP DATABASE "${database_name}" WITH (FORCE)`);
-      }
-    } finally {
-      await admin.end();
-    }
-  });
-
-  await admin.connect();
-  await admin.query(`CREATE DATABASE "${database_name}"`);
-  created = true;
-
-  return database_url.href;
-}
+import { createTestDatabase, migrate, migrateThrough } from '../support/postgres.js';
 
 async function startApi(context: TestContext, database_url: string, env: NodeJS.ProcessEnv = {}) {
   const api = launchApi(context, { DATABASE_URL: database_url, ...env });
@@ -74,13 +40,6 @@ async function checkHealth(api: Awaited<ReturnType<typeof startApi>>): Promise<v
   assert.deepEqual(await ready.json(), { status: 'ready' });
 }
 
-async function migrate(database_url: string): Promise<void> {
-  await execFileAsync('npm', ['run', 'db:migrate'], {
-    env: { ...process.env, DATABASE_URL: database_url },
-    timeout: 15_000,
-  });
-}
-
 test('applies and reapplies the tenant migration and preserves data across API restart', { timeout: 45_000 }, async (context) => {
   const database_url = await createTestDatabase(context);
   const client = new pg.Client({
@@ -100,7 +59,8 @@ test('applies and reapplies the tenant migration and preserves data across API r
     assert.deepEqual(unmigrated.rows, [{ tenants: null, migrations: null }]);
     await stopApi(before_migration);
 
-    await migrate(database_url);
+    await migrateThrough(client, '0000_tenants');
+
     const columns = await client.query(
       `SELECT column_name, data_type, is_nullable
        FROM information_schema.columns
@@ -162,12 +122,20 @@ test('applies and reapplies the tenant migration and preserves data across API r
     await stopApi(api);
     await migrate(database_url);
 
+    await migrate(database_url);
     const restarted = await startApi(context, database_url);
     await checkHealth(restarted);
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
-    assert.deepEqual(stored.rows, [tenant]);
+    assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 1 }]);
+    assert.deepEqual(history.rows, [{ count: 7 }]);
+    const tables = await client.query(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+    );
+    assert.deepEqual(tables.rows.map((row) => row.tablename), [
+      'agent_versions', 'agents', 'credentials', 'instruction_policies', 'mcp_servers', 'subjects',
+      'tenant_api_keys', 'tenants', 'tools',
+    ]);
     await stopApi(restarted);
   } finally {
     await client.end();
@@ -231,4 +199,103 @@ test('enforces the shutdown deadline while a readiness request is in flight', { 
   assert.deepEqual(await api.exited, { code: 1, signal: null });
   assert.match(api.output(), /API shutdown timed out/);
   assert.equal(await request, undefined);
+});
+
+test('upgrades an existing M1 database while preserving UUIDv4 records and provenance', { timeout: 30_000 }, async (context) => {
+  const database_url = await createTestDatabase(context);
+  const client = new pg.Client({ connectionString: database_url });
+  await client.connect();
+  try {
+    await migrateThrough(client, '0005_mcp_server_state');
+    const platform = randomUUID();
+    const tenant = randomUUID();
+    const source_agent = randomUUID();
+    const source_version = randomUUID();
+    const local_agent = randomUUID();
+    const local_version = randomUUID();
+    await client.query(
+      "INSERT INTO tenants (id, name, kind) VALUES ($1, 'Registry', 'platform'), ($2, 'Customer', 'customer')",
+      [platform, tenant],
+    );
+    await client.query('BEGIN');
+    await client.query(
+      "INSERT INTO agents (id, tenant_id, name, default_version_id) VALUES ($1, $2, 'Source', $3)",
+      [source_agent, platform, source_version],
+    );
+    await client.query(
+      "INSERT INTO agent_versions (id, tenant_id, agent_id, version, config) VALUES ($1, $2, $3, 1, '{}')",
+      [source_version, platform, source_agent],
+    );
+    await client.query(
+      "INSERT INTO agents (id, tenant_id, name, default_version_id, source_agent_id) VALUES ($1, $2, 'Local', $3, $4)",
+      [local_agent, tenant, local_version, source_agent],
+    );
+    await client.query(
+      `INSERT INTO agent_versions (id, tenant_id, agent_id, version, config, source_agent_version_id)
+       VALUES ($1, $2, $3, 1, '{}', $4)`,
+      [local_version, tenant, local_agent, source_version],
+    );
+    await client.query('COMMIT');
+
+    const old_subject = await client.query(
+      "INSERT INTO subjects (tenant_id, external_ref) VALUES ($1, 'legacy') RETURNING id, uuid_extract_version(id) AS version",
+      [tenant],
+    );
+    assert.equal(old_subject.rows[0].version, 4);
+    const stored_credential = await client.query(
+      `INSERT INTO credentials
+        (id, tenant_id, binding_key, mechanism, allowed_origin, encryption_key_id, encrypted_secret, revoked_at)
+       VALUES ($1, $2, 'legacy', 'bearer', 'https://example.test', 'fixture', 'opaque-fixture', now())
+       RETURNING id, subject_id, binding_key, revoked_at`,
+      [randomUUID(), tenant],
+    );
+
+    await migrate(database_url);
+    await migrate(database_url);
+
+    const imported = await client.query(
+      `SELECT a.id, a.default_version_id, a.source_agent_id, v.source_agent_version_id,
+              uuid_extract_version(a.id) AS uuid_version
+       FROM agents a JOIN agent_versions v ON a.default_version_id = v.id WHERE a.id = $1`,
+      [local_agent],
+    );
+    assert.deepEqual(imported.rows, [{
+      id: local_agent, default_version_id: local_version, source_agent_id: source_agent,
+      source_agent_version_id: source_version, uuid_version: 4,
+    }]);
+    const credentials = await client.query('SELECT id, subject_id, binding_key, revoked_at FROM credentials');
+    assert.deepEqual(credentials.rows, stored_credential.rows);
+    assert.deepEqual((await client.query('SELECT id FROM subjects WHERE id = $1', [old_subject.rows[0].id])).rows, [
+      { id: old_subject.rows[0].id },
+    ]);
+    const new_subject = await client.query(
+      "INSERT INTO subjects (tenant_id, external_ref) VALUES ($1, 'new') RETURNING uuid_extract_version(id) AS version",
+      [tenant],
+    );
+    assert.deepEqual(new_subject.rows, [{ version: 7 }]);
+
+    const indexes = await client.query(
+      'SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND tablename = ANY($2::text[])',
+      ['public', ['agents', 'credentials', 'mcp_servers']],
+    );
+    const names = indexes.rows.map((row) => row.indexname);
+    assert.ok(!names.some((name) => ['agents_list', 'credentials_list', 'mcp_servers_list',
+      'credentials_tenant_binding', 'credentials_subject_binding'].includes(name)));
+    for (const constraint of [
+      'agents_tenant_identity', 'mcp_servers_tenant_identity', 'credentials_tenant_identity',
+      'credentials_scope_binding_unique',
+    ]) {
+      assert.ok(names.includes(constraint));
+    }
+    await assert.rejects(client.query(
+      `INSERT INTO credentials (id, tenant_id, binding_key, mechanism, allowed_origin, encryption_key_id, encrypted_secret)
+       VALUES ($1, $2, 'legacy', 'bearer', 'https://example.test', 'fixture', 'opaque-fixture')`,
+      [randomUUID(), tenant],
+    ), { code: '23505', constraint: 'credentials_scope_binding_unique' });
+    await assert.rejects(client.query('UPDATE agent_versions SET config = $1 WHERE id = $2', ['{}', local_version]), {
+      code: '23514', constraint: 'agent_versions_immutable',
+    });
+  } finally {
+    await client.end();
+  }
 });

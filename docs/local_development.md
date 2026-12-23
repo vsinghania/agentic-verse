@@ -35,13 +35,25 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_POOL_MAX` | `5` | Pool connection limit from 1 to 50. |
 | `DB_CONNECT_TIMEOUT_MS` | `1000` | Pool wait and connection establishment limit from 1 to 10000 ms. |
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
+| `OTEL_SERVICE_NAME` | `agenticverse` | OpenTelemetry service identity. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Unset | Trusted HTTP(S) OTLP trace endpoint, including its path. |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | Total shutdown deadline from 1 to 60000 ms. |
 
 Compose requires `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to initialize a new volume. The initial port mapping defaults to `55439`. A retained volume keeps its existing roles and databases across restarts.
 
-SIGINT and SIGTERM stop accepting HTTP work, drain active requests, then close the database pool. Clean shutdown exits with status 0. Configuration errors, HTTP startup failures, cleanup failures and exceeded shutdown deadlines exit with status 1. The readiness client timeout limits how long the application waits. PostgreSQL applies its own statement timeout.
+SIGINT and SIGTERM stop accepting HTTP work, drain active requests, then close the database pool and flush tracing within the process deadline. Clean shutdown exits with status 0. Configuration errors, HTTP startup failures, cleanup failures and exceeded shutdown deadlines exit with status 1. The readiness client timeout limits how long the application waits. PostgreSQL applies its own statement timeout.
 
 Use `docker compose stop` to stop the local database while retaining data and `docker compose up -d --wait` to resume it.
+
+## Control plane
+
+The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption and MCP egress settings. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
+
+## HTTP tracing
+
+The API uses the OpenTelemetry Node tracing SDK and W3C Trace Context. Initializing tracing before loading the Express application gives both tsx and compiled ESM the same request behavior. The Express tracing middleware emits method, matched route pattern when available, and response status. It excludes health probes, raw targets and query strings, all headers and bodies, and exception payloads. Pino correlates logs with active span IDs and retains the separate `X-Request-Id`. External MCP connections do not propagate trace context or baggage.
+
+The OTLP exporter is inactive by default. To enable export, configure an endpoint such as `http://127.0.0.1:4318/v1/traces` for a collector you operate. Integration tests verify export against a local fixture. [OpenTelemetry JavaScript instrumentation](https://opentelemetry.io/docs/languages/js/instrumentation/)
 
 ## Migrations and tests
 
@@ -62,4 +74,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates and cleans up its own randomly named database, runs the same migration command twice, verifies schema and persisted data, and starts fresh API processes. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and both M0 and initial M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.

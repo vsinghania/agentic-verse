@@ -1,9 +1,8 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 
-export interface DatabaseReadiness {
-  checkReadiness(): Promise<boolean>;
-}
+import { DatabaseUnavailableError } from '../../lib/app_error.js';
+import type { DatabaseReadiness } from '../../platform/database/database_readiness_interface.js';
 
 export class HealthController {
   constructor(private readonly database: DatabaseReadiness) {}
@@ -11,8 +10,8 @@ export class HealthController {
   createRouter(): Router {
     const router = Router();
 
-    router.get('/healthz', (request, response) => this.getLiveness(request, response));
-    router.get('/readyz', (request, response) => this.getReadiness(request, response));
+    router.get('/healthz', this.getLiveness.bind(this));
+    router.get('/readyz', this.getReadiness.bind(this));
 
     return router;
   }
@@ -29,11 +28,6 @@ export class HealthController {
       return;
     }
 
-    response.status(503).json({
-      error: {
-        code: 'database_unavailable',
-        message: 'Database is unavailable',
-      },
-    });
+    throw new DatabaseUnavailableError();
   }
 }

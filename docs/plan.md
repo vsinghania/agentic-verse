@@ -17,9 +17,15 @@ Milestones are not mandated separate PRs. Build an end-to-end standalone path fi
 
 ## M0 implementation and verification
 
-M0 is implemented. M1–M7 are planned. The [architecture baseline](architecture.md#implemented-in-m0) summarizes the API and minimal tenant schema available today. The [local development guide](local_development.md) covers startup, migrations and test commands.
+M0 established the API foundation. The [architecture baseline](architecture.md#implemented-in-m0) summarizes the API and minimal tenant schema available today. The [local development guide](local_development.md) covers startup, migrations and test commands.
 
 On Node 22.24.0 and PostgreSQL 18.7, GitHub Actions passed a clean install, TypeScript typecheck, production build, seven fast tests and three integration tests. The integration tests verify explicit migration and safe reapplication, tenant constraints and defaults, persistence across API restart, readiness failure on a stalled connection and the shutdown deadline. Local smoke tests verified both start commands, liveness, readiness, dotenv loading and precedence for exported settings. [M0 CI run](https://github.com/vsinghania/agentic-verse/actions/runs/51072710124)
+
+## M1 implementation and verification
+
+M1 implements the nine-table control plane and the internal graph resolver. The [control-plane guide](m1_control_plane.md) documents tenant provisioning, credentials, discovery, graph selection and the HTTP contract.
+
+The M1 verification suite covers clean installation, upgrades from M0 and initial M1, migration reapplication, tenant isolation, paginated SDK discovery, stale refresh races, concurrent publication and import, compiled startup and graceful shutdown, and trace isolation and exporter redaction. The unit suite also checks dependency boundaries across production TypeScript. See the [M1 pull request](https://github.com/vsinghania/agentic-verse/pull/2) for exact-head CI and local test results.
 
 ## Early integration risk checks
 

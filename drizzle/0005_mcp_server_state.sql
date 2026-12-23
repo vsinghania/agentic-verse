@@ -1,0 +1,2 @@
+ALTER TABLE "mcp_servers" ADD COLUMN "status" text DEFAULT 'active' NOT NULL;--> statement-breakpoint
+ALTER TABLE "mcp_servers" ADD CONSTRAINT "mcp_servers_status_valid" CHECK ("mcp_servers"."status" IN ('active', 'disabled'));
