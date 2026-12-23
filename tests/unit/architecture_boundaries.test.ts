@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import ts from 'typescript';
 
-const SHARED_SOURCE_DIRECTORIES = new Set(['lib', 'platform', 'web-server']);
+const SHARED_SOURCE_DIRECTORIES = new Set(['lib', 'platform', 'web-server', 'bootstrap']);
 
 function importViolation(source: string, specifier: string): string | undefined {
   const target = specifier.startsWith('.')
@@ -21,10 +21,24 @@ function importViolation(source: string, specifier: string): string | undefined 
   const plain = source.endsWith('.types.ts') || source.endsWith('_interface.ts') || source === 'src/lib/pagination.ts';
   const controller = source.endsWith('.controller.ts') || source.startsWith('src/web-server/middlewares/');
   const feature = source.split('/')[1];
-  const domain = feature !== undefined && !SHARED_SOURCE_DIRECTORIES.has(feature) &&
+  const composition = source === 'src/worker/main.ts' || source === 'src/coordinator/main.ts';
+  const generic_transactions = source.startsWith('src/platform/transaction/') ||
+    source === 'src/lib/decorators/transaction_decorators.ts';
+  const orm = /^(drizzle-orm|pg)(\/|$)/.test(target);
+  const domain = !composition && feature !== undefined && !SHARED_SOURCE_DIRECTORIES.has(feature) &&
     !source.includes('/repositories/') && !source.includes('/adapters/') && !source.endsWith('.schemas.ts');
 
   const plain_dependency = target.endsWith('.types.ts') || contract || target === 'src/lib/pagination.ts';
+  if (generic_transactions && specifier !== 'node:async_hooks' &&
+      (!target.startsWith('src/platform/transaction/') || !contract)) {
+    return 'generic transaction code depends only on its own contracts and ALS';
+  }
+  if (orm && !source.includes('/repositories/') && !source.startsWith('src/platform/database/')) {
+    return 'ORM imports are confined to persistence';
+  }
+  if (specifier === 'el-capitan-sdk' && !source.startsWith('src/el_capitan/adapters/')) {
+    return 'El Capitan SDK stays inside its adapters';
+  }
   if (plain && (zod || persistence || (specifier.startsWith('.') && !plain_dependency))) {
     return 'plain models and contracts depend on types and contracts';
   }
@@ -52,6 +66,17 @@ function violations(source: string, contents: string): string[] {
       }
     }
   }
+  if (source !== 'src/platform/database/drizzle_transaction_driver.ts' &&
+      source !== 'src/platform/transaction/transaction_manager.ts') {
+    function inspect(node: ts.Node): void {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'transaction') {
+        failures.push(`${source}: native transaction calls belong in the transaction driver`);
+      }
+      ts.forEachChild(node, inspect);
+    }
+    inspect(tree);
+  }
   return failures;
 }
 
@@ -72,6 +97,9 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/agent/agent.types.ts', "import type { AgentGraph } from './agent_graph.js';"],
     ['src/agent/repositories/agent_repository_interface.ts', "export type { AgentRepository } from './agent_repository.js';"],
     ['src/agent/agent_service.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
+    ['src/platform/transaction/transaction_manager.ts', "import { Database } from '../database/database.js';"],
+    ['src/lib/decorators/transaction_decorators.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
+    ['src/run/run_execution.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
     ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],

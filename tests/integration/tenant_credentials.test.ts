@@ -94,11 +94,11 @@ test('scopes subjects, encrypted credentials and instruction policy mutations', 
   const { db } = fixture.database;
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
-  const subjects = new SubjectService(new SubjectRepository(db));
+  const subjects = new SubjectService(new SubjectRepository(fixture.database.transactions));
   const encryption_key = env.CREDENTIAL_ENCRYPTION_KEY;
   assert.ok(encryption_key);
   const service = new CredentialService(
-    new CredentialRepository(db), subjects, new CredentialCipher(encryption_key, 'local-v1'),
+    new CredentialRepository(fixture.database.transactions), subjects, new CredentialCipher(encryption_key, 'local-v1'),
   );
 
   const simultaneous = await Promise.all(Array.from({ length: 9 }, () => subjects.resolveSubject(alpha.context, 'owner')));

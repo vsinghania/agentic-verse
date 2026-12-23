@@ -49,6 +49,10 @@ Use `docker compose stop` to stop the local database while retaining data and `d
 
 The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption and MCP egress settings. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
 
+## Standalone execution
+
+The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup, security settings and opt-in transport verification.
+
 ## HTTP tracing
 
 The API uses the OpenTelemetry Node tracing SDK and W3C Trace Context. Initializing tracing before loading the Express application gives both tsx and compiled ESM the same request behavior. The Express tracing middleware emits method, matched route pattern when available, and response status. It excludes health probes, raw targets and query strings, all headers and bodies, and exception payloads. Pino correlates logs with active span IDs and retains the separate `X-Request-Id`. External MCP connections do not propagate trace context or baggage.
@@ -74,4 +78,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and both M0 and initial M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0 and M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.

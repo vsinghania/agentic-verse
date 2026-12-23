@@ -1,9 +1,12 @@
 export type TenantKind = 'customer' | 'platform';
 
-export interface TenantContext {
+export interface TenantIdentity {
   tenant_id: string;
-  key_id: string;
   kind: TenantKind;
+}
+
+export interface TenantContext extends TenantIdentity {
+  key_id: string;
 }
 
 export interface TenantKeyInput {

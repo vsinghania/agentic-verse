@@ -1,7 +1,7 @@
 import type { Page, PageQuery } from '../lib/pagination.js';
-import type { TenantContext } from '../tenant/tenant.types.js';
+import type { TenantContext, TenantIdentity } from '../tenant/tenant.types.js';
 import type {
-  AgentConfig, AgentCreate, AgentDetail, AgentRecord, AgentUpdate, AgentVersion, PinnedGraph, VersionPage,
+  AgentConfig, AgentCreate, AgentDetail, AgentRecord, AgentSelector, AgentUpdate, AgentVersion, PinnedGraph, VersionPage,
 } from './agent.types.js';
 
 export interface AgentServiceInterface {
@@ -16,4 +16,9 @@ export interface AgentServiceInterface {
   getGlobalAgent(id: string): Promise<AgentDetail>;
   upgradeAgent(context: TenantContext, id: string, source_version: number): Promise<AgentVersion>;
   resolveAgentGraph(context: TenantContext, selector: unknown): Promise<PinnedGraph>;
+}
+
+export interface AgentGraphPinning {
+  /** Caller owns an active transaction and has acquired its tenant lock. */
+  pinAgentGraph(context: TenantIdentity, selector: AgentSelector): Promise<PinnedGraph>;
 }

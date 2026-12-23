@@ -1,0 +1,95 @@
+import type { AgentSelector, PinnedGraph, VersionPage } from '../agent/agent.types.js';
+import type { JsonValue } from '../lib/json.types.js';
+
+export const MAX_RUN_JSON_BYTES = 32 * 1024;
+export const RUN_STATUSES = ['QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'FAILED'] as const;
+export const ATTEMPT_STATUSES = ['RUNNING', 'SUCCEEDED', 'FAILED', 'ABANDONED'] as const;
+export const RUN_SOURCES = ['api', 'el_capitan'] as const;
+
+export type RunStatus = typeof RUN_STATUSES[number];
+export type AttemptStatus = typeof ATTEMPT_STATUSES[number];
+export type RunSource = typeof RUN_SOURCES[number];
+
+export interface RunCreate {
+  agent: AgentSelector;
+  subject_external_ref?: string | undefined;
+  input: JsonValue;
+}
+
+export interface RunError {
+  code: 'runtime_unavailable' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
+    'execution_exhausted' | 'execution_skipped';
+  message: string;
+}
+
+export interface RunView {
+  id: string;
+  subject_id: string | null;
+  source: RunSource;
+  status: RunStatus;
+  entry_node_id: string;
+  final_node_id: string | null;
+  output: JsonValue;
+  el_capitan_task_id: string | null;
+  el_capitan_workflow_run_id: string | null;
+  error: RunError | null;
+  created_at: Date;
+  updated_at: Date;
+  started_at: Date | null;
+  completed_at: Date | null;
+}
+
+export interface RunRecord extends RunView {
+  tenant_id: string;
+  graph: PinnedGraph;
+  input: JsonValue;
+  active_attempt_id: string | null;
+  request_hash: string | null;
+}
+
+export interface AttemptView {
+  id: string;
+  attempt_number: number;
+  el_capitan_attempt_id: string;
+  fencing_token: bigint;
+  worker_id: string;
+  status: AttemptStatus;
+  usage: JsonValue;
+  error: RunError | null;
+  started_at: Date;
+  completed_at: Date | null;
+}
+
+export interface AttemptIdentity {
+  task_id: string;
+  attempt_id: string;
+  fencing_token: bigint;
+  worker_id: string;
+}
+
+export interface AttemptOwner extends AttemptIdentity {
+  tenant_id: string;
+  run_id: string;
+  local_attempt_id: string;
+}
+
+export type RunTaskInput = { kind: 'existing_run'; run_id: string } | ({ kind: 'agent' } & RunCreate);
+export type AttemptPage = VersionPage;
+export type RunEventType = 'run.queued' | 'attempt.started' | 'attempt.failed' | 'attempt.abandoned' |
+  'attempt.succeeded' | 'run.succeeded' | 'run.failed';
+
+export interface DispatchReservation {
+  id: string;
+  tenant_id: string;
+  run_id: string;
+  reservation_id: string;
+  attempt_count: number;
+}
+
+export interface BoundRun {
+  id: string;
+  tenant_id: string;
+  el_capitan_task_id: string;
+  status: RunStatus;
+  active_attempt_id: string | null;
+}

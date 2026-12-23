@@ -1,8 +1,11 @@
 import { and, eq, gt, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { Transactional } from '../../lib/decorators/transaction_decorators.js';
+import type { ConnectionProviderInterface, TransactionManagerInterface } from '../../platform/transaction/transaction_interface.js';
+
 import type { PageQuery } from '../../lib/pagination.js';
-import { ToolRepository } from '../../tool/repositories/tool_repository.js';
+import type { ToolCatalogueWriter } from '../../tool/repositories/tool_repository_interface.js';
 import type { DiscoveredTool } from '../../tool/tool.types.js';
 import type { McpAuthBinding, McpServerInput, McpServerRecord } from '../mcp_server.types.js';
 import { mcp_servers } from './mcp_server.schema.js';
@@ -14,24 +17,29 @@ type AuthColumns = Pick<McpServerRow,
 >;
 
 export class McpServerRepository implements McpServerRepositoryInterface {
-  constructor(private readonly db: NodePgDatabase) {}
+  constructor(
+    private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
+    private readonly transactions: TransactionManagerInterface,
+    private readonly tools: ToolCatalogueWriter,
+  ) {}
 
+  @Transactional((repository: McpServerRepository) => repository.transactions)
   async createServer(tenant_id: string, input: McpServerInput, catalogue: DiscoveredTool[]) {
-    return this.db.transaction(async (transaction) => {
-      const [server] = await transaction.insert(mcp_servers).values({
-        tenant_id,
-        name: input.name,
-        endpoint_url: input.endpoint_url,
-        ...this.authColumns(input.auth),
-      }).returning();
-      if (!server) {
-        throw new Error('MCP server creation returned no row');
-      }
-      await new ToolRepository(transaction).reconcileCatalogue(tenant_id, server.id, catalogue);
-      return this.readServer(server);
-    });
+    const transaction = this.connections.requireTransaction();
+    const [server] = await transaction.insert(mcp_servers).values({
+      tenant_id,
+      name: input.name,
+      endpoint_url: input.endpoint_url,
+      ...this.authColumns(input.auth),
+    }).returning();
+    if (!server) {
+      throw new Error('MCP server creation returned no row');
+    }
+    await this.tools.reconcileCatalogue(tenant_id, server.id, catalogue);
+    return this.readServer(server);
   }
 
+  @Transactional((repository: McpServerRepository) => repository.transactions)
   async replaceCatalogue(
     tenant_id: string,
     id: string,
@@ -39,27 +47,26 @@ export class McpServerRepository implements McpServerRepositoryInterface {
     input: McpServerInput,
     catalogue: DiscoveredTool[],
   ) {
-    return this.db.transaction(async (transaction) => {
-      const [server] = await transaction.update(mcp_servers).set({
-        name: input.name,
-        endpoint_url: input.endpoint_url,
-        ...this.authColumns(input.auth),
-        status: 'active',
-        revision: sql`${mcp_servers.revision} + 1`,
-        discovered_at: sql`now()`,
-        updated_at: sql`now()`,
-      }).where(and(
-        eq(mcp_servers.tenant_id, tenant_id),
-        eq(mcp_servers.id, id),
-        eq(mcp_servers.revision, revision),
-      )).returning();
+    const transaction = this.connections.requireTransaction();
+    const [server] = await transaction.update(mcp_servers).set({
+      name: input.name,
+      endpoint_url: input.endpoint_url,
+      ...this.authColumns(input.auth),
+      status: 'active',
+      revision: sql`${mcp_servers.revision} + 1`,
+      discovered_at: sql`now()`,
+      updated_at: sql`now()`,
+    }).where(and(
+      eq(mcp_servers.tenant_id, tenant_id),
+      eq(mcp_servers.id, id),
+      eq(mcp_servers.revision, revision),
+    )).returning();
 
-      if (!server) {
-        return undefined;
-      }
-      await new ToolRepository(transaction).reconcileCatalogue(tenant_id, id, catalogue);
-      return this.readServer(server);
-    });
+    if (!server) {
+      return undefined;
+    }
+    await this.tools.reconcileCatalogue(tenant_id, id, catalogue);
+    return this.readServer(server);
   }
 
   async updateMetadata(
@@ -69,7 +76,7 @@ export class McpServerRepository implements McpServerRepositoryInterface {
     name: string | undefined,
     status: 'disabled' | undefined,
   ) {
-    const [server] = await this.db.update(mcp_servers).set({
+    const [server] = await this.connections.getConnection().update(mcp_servers).set({
       name,
       status,
       revision: sql`${mcp_servers.revision} + 1`,
@@ -83,7 +90,7 @@ export class McpServerRepository implements McpServerRepositoryInterface {
   }
 
   async listServers(tenant_id: string, page: PageQuery) {
-    const rows = await this.db.select().from(mcp_servers).where(and(
+    const rows = await this.connections.getConnection().select().from(mcp_servers).where(and(
       eq(mcp_servers.tenant_id, tenant_id),
       page.after ? gt(mcp_servers.id, page.after) : undefined,
     )).orderBy(mcp_servers.id).limit(page.limit + 1);
@@ -91,7 +98,7 @@ export class McpServerRepository implements McpServerRepositoryInterface {
   }
 
   async findServer(tenant_id: string, id: string) {
-    const [row] = await this.db.select().from(mcp_servers).where(and(
+    const [row] = await this.connections.getConnection().select().from(mcp_servers).where(and(
       eq(mcp_servers.tenant_id, tenant_id), eq(mcp_servers.id, id),
     ));
     return row && this.readServer(row);

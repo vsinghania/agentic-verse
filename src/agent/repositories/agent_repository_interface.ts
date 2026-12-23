@@ -16,15 +16,7 @@ export interface AgentGraphReferences {
   policies: InstructionPolicyLookup;
 }
 
-export interface LockedAgentRepositories extends AgentGraphReferences {
-  agents: AgentRepositoryInterface;
-}
-
 export interface AgentRepositoryInterface {
-  withTenantLock<Result>(
-    tenant_id: string,
-    operation: (repositories: LockedAgentRepositories) => Promise<Result>,
-  ): Promise<Result>;
   findPlatformTenant(): Promise<string | undefined>;
   findAgent(tenant_id: string, id: string): Promise<AgentRecord | undefined>;
   findImportedAgent(tenant_id: string, source_agent_id: string): Promise<AgentRecord | undefined>;

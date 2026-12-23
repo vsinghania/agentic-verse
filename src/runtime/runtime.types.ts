@@ -1,0 +1,36 @@
+import type { AgentRuntime, PinnedGraph } from '../agent/agent.types.js';
+import type { JsonValue } from '../lib/json.types.js';
+
+export interface RuntimeRequest {
+  graph: PinnedGraph;
+  entry_node_id: string;
+  input: JsonValue;
+}
+
+export interface RuntimeCounters {
+  input_tokens?: number | undefined;
+  output_tokens?: number | undefined;
+  total_tokens?: number | undefined;
+}
+
+export interface RuntimeObservation {
+  event_type: string;
+  counters: RuntimeCounters;
+}
+
+export interface RuntimeExecutionContext {
+  tenant_id: string;
+  subject_id: string | null;
+  run_id: string;
+  attempt_id: string;
+  execution_signal: AbortSignal;
+  recordNativeEvent(event: RuntimeObservation): Promise<void>;
+}
+
+export interface RuntimeResult {
+  output: JsonValue;
+  final_node_id: string;
+  usage?: RuntimeCounters | undefined;
+}
+
+export type RuntimeKind = AgentRuntime['kind'];
