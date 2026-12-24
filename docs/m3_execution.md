@@ -1,6 +1,8 @@
 # M3 standalone OpenAI Agents execution
 
-Apply migration `0009_m3_invocations` with `npm run db:migrate` before deploying the API, coordinator and worker. Follow the [M2 setup](m2_execution.md) for tenant mappings, credentials, RabbitMQ and the execute definition. The migration adds agent, tool and model invocation tables, a tenant-aware tool identity constraint and a policy snapshot on each outbox row. Existing rows receive the original M2 policy. Deploy all roles together so every coordinator reads the stored policy.
+Apply migration `0009_m3_invocations` with `npm run db:migrate` before deploying the API, coordinator and worker. Follow the [M2 setup](m2_execution.md) for tenant mappings, credentials, RabbitMQ and the execute definition. The migration adds agent, tool and model invocation tables, a tenant-aware tool identity constraint and a policy snapshot on each outbox row. Existing rows receive the original M2 policy. Upgrade the engine and all coordinators before enabling overall timeouts at admission. Each coordinator must understand the stored policy before processing it.
+
+The lockfile pins the [El Capitan TypeScript SDK 0.2.0 prerelease](https://github.com/vsinghania/el-capitan/releases/tag/typescript-sdk-v0.2.0). Overall deadlines require schema 12 and engine revision `4a64484b87adff752c96d7af6328d1828e430b16` or newer. The verified release asset has SHA-256 `df50abe6ae5c02e5dd4a1537b70fa66bde1bf679b570cd703503067ab64c7c68` and npm integrity `sha512-SfEq2eHHYhHYOp+Wn8rTxQosDCDLaUit4UawSpWYBrmdqm+Vse3MKDJyhbd7CYYd4345c6/LNFcoA+LaczWrzg==`.
 
 ## Worker configuration
 
@@ -20,7 +22,7 @@ Post to `/v1/runs` with the tenant Bearer key and a unique `Idempotency-Key`. Th
     "config": {
       "runtime": { "kind": "openai_agents", "model": "gpt-4.1-mini" },
       "instructions": "Ask the counter for the count and return it.",
-      "limits": { "max_attempts": 2, "attempt_timeout_ms": 45000, "max_model_invocations": 6 },
+      "limits": { "max_attempts": 2, "attempt_timeout_ms": 45000, "run_timeout_ms": 60000, "max_model_invocations": 6 },
       "output_schema": {
         "type": "object",
         "properties": { "count": { "type": "integer" } },
@@ -50,7 +52,9 @@ The same config applies to registered versions and imported graphs. Each placeme
 
 The API snapshots the entry's scheduling settings before submission. `max_attempts` includes the initial attempt. It defaults to 3 and accepts 1–10. `attempt_timeout_ms` defaults to 30,000 and accepts 100–3,600,000 ms. Older `timeout_ms` values supply the attempt timeout. Supplying both names fails validation. The registration remains execute v1 with zero suspensions and 250/2,000 ms backoff. Existing El Capitan workflow tasks use their own scheduling policy. Workflow authors can read the agent version and set overrides when creating the task. Use a registered agent selector for M3 settings in external tasks because the v1 inline schema is frozen.
 
-The released El Capitan SDK 0.1.0 lacks `task_timeout_ms`. API admission rejects an explicit `run_timeout_ms` until the successor SDK and matching engine are available. External callers own their task policy. The overall deadline integration and terminal reconciliation gate remains pending.
+For API runs, optional `run_timeout_ms` accepts 100–3,600,000 ms and maps to the entry task's `task_timeout_ms`. Omission preserves the original policy shape and leaves the overall deadline unset. The outbox reuses the stored policy when a submission response is lost. A workflow author's node override controls an existing task's deadline and retries. The worker still enforces the pinned runtime limits.
+
+El Capitan starts the [task clock](https://github.com/vsinghania/el-capitan/blob/a120c4bc8f961954ada7ddfa1a5e2598a59d3a51/api/tasks-v1.md#overall-task-timeout) at first eligibility. Queue time, execution, recovery, backoff and suspension count against it. Each attempt gets the earlier of its own deadline and the overall deadline. The SDK propagates cancellation through the existing execution signal. On expiry the coordinator records engine status `failed` and, for a nonterminal run, commits `task_timeout` in run detail and the `run.failed` event. A late timeout preserves a committed local result.
 
 | Runtime setting | Default | Maximum |
 | --- | ---: | ---: |
@@ -88,4 +92,4 @@ Raw observations retain SDK event names and selected native fields when availabl
 
 The deterministic [SDK probe](../tests/unit/openai_sdk.test.ts) uses the actual Responses adapter with a local fetch fixture. It verifies raw usage, output clamping, streaming, structured output and observed parent start, tool start, child start/end, tool end and parent end ordering. The [PostgreSQL suite](../tests/integration/openai_runtime.test.ts) exercises awaited gates, correlation, recovery, MCP and replay. Hooks provide observations. The managed model and tool wrappers enforce policy.
 
-Run the [local checks](local_development.md) and `npm run test:el-capitan` against the isolated engine and tenants described in M2. The real engine suite uses deterministic model responses. For a paid smoke test only, supply a worker key and isolated `TEST_DATABASE_URL`, then run `OPENAI_SMOKE=1 npm run test:openai`. Override the default model with `OPENAI_SMOKE_MODEL` if needed. The smoke test uses one model call and a 64-token output limit.
+Run the [local checks](local_development.md) and `npm run test:el-capitan` against the isolated engine and tenants described in M2. The real engine suite uses deterministic model responses. It passed on engine revision `a120c4bc8f961954ada7ddfa1a5e2598a59d3a51`, PostgreSQL 18.7 and RabbitMQ 4.4.1 with two mapped tenants. It checks the omitted default, unchanged execute v1 definition, replay of an explicit policy, a common deadline across retries and backoff, provider cancellation, terminal reconciliation and workflow overrides with cumulative model limits. For a paid smoke test only, supply a worker key and isolated `TEST_DATABASE_URL`, then run `OPENAI_SMOKE=1 npm run test:openai`. Override the default model with `OPENAI_SMOKE_MODEL` if needed. The smoke test uses one model call and a 64-token output limit.

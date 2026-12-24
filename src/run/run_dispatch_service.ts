@@ -2,7 +2,7 @@ import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
 import type { LockedRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
-import type { BoundRun, DispatchReservation, RunError, TaskTerminalStatus } from './run.types.js';
+import type { BoundRun, DispatchReservation, RunError, TaskTerminalObservation } from './run.types.js';
 import type { DispatchDiagnostic, DispatchOutcome, RunDispatchInterface } from './run_dispatch_interface.js';
 
 const RESERVATION_MS = 12_000;
@@ -88,19 +88,20 @@ export class RunDispatchService implements RunDispatchInterface {
   }
 
   @Transactional((service: RunDispatchService) => service.transactions)
-  async reconcile(snapshot: BoundRun, status: TaskTerminalStatus) {
+  async reconcile(snapshot: BoundRun, observation: TaskTerminalObservation) {
     const run = await this.runs.lockRunState(snapshot.tenant_id, snapshot.id);
     if (!run || run.el_capitan_task_id !== snapshot.el_capitan_task_id || run.el_capitan_terminal_status !== null ||
         run.status !== snapshot.status || run.active_attempt_id !== snapshot.active_attempt_id) {
       return undefined;
     }
+    const status = observation === 'task_timeout' ? 'failed' : observation;
     await this.runs.recordTerminalObservation(run, status);
     if (run.status === 'SUCCEEDED' || run.status === 'FAILED') {
       const local_succeeded = run.status === 'SUCCEEDED';
       const engine_succeeded = status === 'succeeded';
       return local_succeeded === engine_succeeded ? undefined : 'terminal_divergence' as const;
     }
-    if (status === 'succeeded') {
+    if (observation === 'succeeded') {
       return 'missing_local_result' as const;
     }
 
@@ -109,7 +110,7 @@ export class RunDispatchService implements RunDispatchInterface {
       await this.attempts.finishAttempt(run, attempt.id, { status: 'ABANDONED' });
       await this.runs.appendRunEvent(run, 'attempt.abandoned', attempt.id);
     }
-    const error = this.terminalFailure(status);
+    const error = this.terminalFailure(observation);
     await this.runs.failRun(run, error);
     await this.runs.appendRunEvent(run, 'run.failed', attempt?.id, error.code);
     return undefined;
@@ -126,8 +127,11 @@ export class RunDispatchService implements RunDispatchInterface {
     return undefined;
   }
 
-  private terminalFailure(status: 'failed' | 'skipped'): RunError {
-    if (status === 'skipped') {
+  private terminalFailure(observation: Exclude<TaskTerminalObservation, 'succeeded'>): RunError {
+    if (observation === 'task_timeout') {
+      return { code: 'task_timeout', message: 'The overall El Capitan task deadline elapsed' };
+    }
+    if (observation === 'skipped') {
       return { code: 'execution_skipped', message: 'El Capitan skipped the execution' };
     }
     return { code: 'execution_exhausted', message: 'El Capitan ended the execution without a result' };

@@ -55,7 +55,13 @@ export class DispatchRepository implements DispatchRepositoryInterface {
       reserved_until: sql`clock_timestamp() + ${lease_ms} * interval '1 millisecond'`,
       updated_at: sql`now()`,
     }).where(and(eq(dispatch_outbox.tenant_id, tenant_id), eq(dispatch_outbox.id, candidate.id)));
-    return { ...candidate, policy: submission_policy.parse(candidate.policy), tenant_id, reservation_id };
+    const { task_timeout_ms, ...policy } = submission_policy.parse(candidate.policy);
+    return {
+      ...candidate,
+      policy: task_timeout_ms === undefined ? policy : { ...policy, task_timeout_ms },
+      tenant_id,
+      reservation_id,
+    };
   }
 
   async lockReservation(reservation: DispatchReservation, expected_prepared_count: number): Promise<boolean> {

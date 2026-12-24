@@ -82,9 +82,21 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     }
   });
   const roles = new ExecutionRoles(database);
+  let provider_aborted = false;
   const provider = new OpenAiFixture([
     { before: async () => { throw new Error('Transient failure'); } },
     { text: 'recovered' },
+    { before: async () => { throw new Error('Retry within the overall deadline'); } },
+    {
+      before: async (signal) => {
+        try {
+          await delay(60_000, undefined, { signal });
+        } finally {
+          provider_aborted = signal.aborted;
+        }
+      },
+    },
+    { before: async () => { throw new Error('Workflow retry'); } },
   ]);
   const runtime = new OpenAiRuntime(provider.provider, roles.createManagedTools(Config.parse(database_fixture.env)));
   const shutdown = new AbortController();
@@ -96,8 +108,13 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const retry_admission = await request('/v1/runs', 202, {
     ...auth,
     headers: { 'Idempotency-Key': randomUUID() },
-    body: { agent: { ...agent, config: { ...agent.config, limits: { max_attempts: 4, attempt_timeout_ms: 45_000 } } },
-      input: 'prepared-replay' },
+    body: {
+      agent: {
+        ...agent,
+        config: { ...agent.config, limits: { max_attempts: 4, attempt_timeout_ms: 45_000, run_timeout_ms: 30_000 } },
+      },
+      input: 'prepared-replay',
+    },
   });
   const prepared = await dispatch.reserve(alpha.tenant_id);
   assert.ok(prepared);
@@ -111,12 +128,15 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   });
   assert.equal(prepared.policy.max_attempts, 4);
   assert.equal(prepared.policy.attempt_timeout_ms, 45_000);
+  assert.equal(prepared.policy.task_timeout_ms, 30_000);
+  assert.deepEqual(accepted.task.execution_policy, prepared.policy);
   // Lose the acceptance after El Capitan commits. A new reservation replays the same request.
   await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
     .where(eq(dispatch_outbox.run_id, retry_admission.id));
   await coordinator.poll(shutdown.signal);
   const replayed = await request(`/v1/runs/${retry_admission.id}`, 200, auth);
   assert.equal(replayed.el_capitan_task_id, accepted.task.id);
+  assert.deepEqual((await alpha_client.tasks.get(accepted.task.id)).execution_policy, prepared.policy);
 
   const conflicted = await request('/v1/runs', 202, {
     ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'definitive-collision' },
@@ -136,7 +156,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const services = [
     coordinator.run(shutdown.signal),
     roles.runWorkers(mappings, {
-      execute: (input, execution) => input.input === 'provider-retry' || input.input === 'provider-permanent'
+      execute: (input, execution) => typeof input.input === 'string' && input.input.startsWith('provider-')
         ? runtime.execute(input, execution)
         : deterministic.execute(input, execution),
     }, 1000, shutdown.signal),
@@ -181,6 +201,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.equal(engine_primary.workflow_run_id, undefined);
   assert.equal(engine_primary.definition_version_id, alpha_config.definition_version_id);
   assert.equal(engine_primary.attempt_count, 2);
+  assert.equal(Object.hasOwn(engine_primary.execution_policy, 'task_timeout_ms'), false);
   const engine_attempts = (await alpha_client.tasks.listAttempts(engine_primary.id)).items;
   const local_attempts = (await request(`/v1/runs/${primary.id}/attempts`, 200, auth)).items;
   assert.deepEqual(local_attempts.map((item: { el_capitan_attempt_id: string; fencing_token: string }) => [
@@ -257,6 +278,77 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.equal(failed.error.code, 'unsupported_graph');
   assert.equal((await alpha_client.tasks.get(failed.el_capitan_task_id)).attempt_count, 1);
   assert.equal(provider.requests.length, 2);
+
+  const timed = await request('/v1/runs', 202, {
+    ...auth,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: {
+      agent: {
+        ...agent,
+        config: { ...agent.config, limits: { run_timeout_ms: 5000, attempt_timeout_ms: 30_000, max_attempts: 5 } },
+      },
+      input: 'provider-timeout',
+    },
+  });
+  const expired = await until(
+    () => request('/v1/runs/' + timed.id, 200, auth),
+    (run) => run.el_capitan_terminal_status === 'failed',
+  );
+  await until(async () => provider_aborted, (aborted) => aborted, 5000);
+  assert.equal(expired.status, 'FAILED');
+  assert.equal(expired.error.code, 'task_timeout');
+  assert.equal(expired.output, null);
+  const task = await alpha_client.tasks.get(expired.el_capitan_task_id);
+  assert.equal(task.error_code, 'task_timeout');
+  assert.equal(task.execution_policy.task_timeout_ms, 5000);
+  assert.equal(task.attempt_count, 2);
+  const attempts = (await alpha_client.tasks.listAttempts(task.id)).items;
+  assert.equal(attempts.length, 2);
+  const [first, second] = attempts;
+  assert.ok(first?.finished_at && second);
+  assert.equal(first.deadline_at, second.deadline_at);
+  assert.ok(Date.parse(second.started_at) > Date.parse(first.finished_at));
+  assert.ok(Date.parse(second.deadline_at) - Date.parse(second.started_at) < task.execution_policy.attempt_timeout_ms);
+  assert.equal((await request('/v1/runs/' + timed.id + '/attempts', 200, auth)).items[1].status, 'ABANDONED');
+  const events = await local.runs.listEvents(alpha.tenant_id, timed.id, 0n, 50);
+  assert.equal(events.filter((event) => event.event_type === 'run.failed').length, 1);
+  assert.deepEqual(events.at(-1)?.payload, { error_code: 'task_timeout' });
+  assert.deepEqual(await dispatch.scanBoundRuns([alpha.tenant_id], undefined, 10), []);
+
+  const registered = await request('/v1/agents', 201, {
+    ...auth,
+    body: {
+      name: 'Workflow budget',
+      config: { ...agent.config, limits: { max_attempts: 1, run_timeout_ms: 100, max_model_invocations: 1 } },
+    },
+  });
+  const override = await alpha_client.workflow_runs.submit({
+    idempotency_key: randomUUID(),
+    input: null,
+    inline_definition: {
+      nodes: [{
+        key: 'execute',
+        kind: 'task',
+        definition: ExecuteDefinition.reference,
+        execution_policy: { max_attempts: 5, task_timeout_ms: 15_000 },
+        input: {
+          kind: 'agent',
+          agent: { kind: 'registered', scope: 'local', id: registered.id, version: 1 },
+          input: 'provider-workflow',
+        },
+      }],
+      output: { ok: true },
+    },
+  });
+  const overridden = await alpha_client.workflow_runs.getNode(override.run.id, 'execute');
+  const step_task = await until(() => alpha_client.tasks.get(overridden.task_id), (item) => item.status === 'failed');
+  assert.equal(step_task.execution_policy.max_attempts, 5);
+  assert.equal(step_task.execution_policy.task_timeout_ms, 15_000);
+  assert.equal(step_task.attempt_count, 2);
+  assert.equal(step_task.error_code, 'permanent_failure');
+  const external_budget = await local.runs.findRunByTask(alpha.tenant_id, step_task.id);
+  assert.equal(external_budget?.error?.code, 'runtime_limit_exceeded');
+  assert.equal(provider.requests.length, 5);
 
   for (const [input, attempts, code] of [['permanent', 1, 'runtime_failed'], ['exhaust', 3, 'execution_exhausted']] as const) {
     const submitted = await request('/v1/runs', 202, {

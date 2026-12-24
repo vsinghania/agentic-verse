@@ -561,14 +561,34 @@ test('subject credentials, live catalogue checks and MCP errors are enforced at 
   assert.equal(blocked.requests.length, 0);
 });
 
-test('API policy is pinned, legacy timeout is preserved and unsupported overall deadlines fail admission', async (context) => {
+test('API policy pins the optional task deadline and preserves the legacy per-attempt timeout', async (context) => {
   const { submit, request, auth, dispatch, alpha } = await setup(context);
   const run = await submit({ limits: { timeout_ms: 10_000, max_attempts: 5 } });
   const reservation = await dispatch.reserve(alpha.tenant_id);
   assert.equal(reservation?.run_id, run.id);
   assert.equal(reservation?.policy.attempt_timeout_ms, 10_000);
   assert.equal(reservation?.policy.max_attempts, 5);
-  for (const limits of [{ run_timeout_ms: 30_000 }, { timeout_ms: 1000, attempt_timeout_ms: 2000 }]) {
+  assert.ok(reservation);
+  assert.equal(Object.hasOwn(reservation.policy, 'task_timeout_ms'), false);
+  assert.equal(await dispatch.prepare(reservation), true);
+  await dispatch.finish(reservation, { kind: 'accepted', task_id: randomUUID() });
+  const timed = await submit({ limits: { run_timeout_ms: 30_000, attempt_timeout_ms: 45_000 } });
+  const prepared = await dispatch.reserve(alpha.tenant_id);
+  assert.ok(prepared);
+  assert.equal(prepared.run_id, timed.id);
+  assert.deepEqual(prepared.policy, {
+    max_attempts: 3,
+    max_suspensions: 0,
+    attempt_timeout_ms: 45_000,
+    task_timeout_ms: 30_000,
+    retry_base_ms: 250,
+    retry_cap_ms: 2000,
+  });
+  for (const limits of [
+    { run_timeout_ms: 0 },
+    { run_timeout_ms: 3_600_001 },
+    { timeout_ms: 1000, attempt_timeout_ms: 2000 },
+  ]) {
     await request('/v1/runs', 400, {
       ...auth,
       headers: { 'idempotency-key': randomUUID() },

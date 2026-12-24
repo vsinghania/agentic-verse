@@ -10,6 +10,7 @@ export const RUN_SOURCES = ['api', 'el_capitan'] as const;
 export type RunStatus = typeof RUN_STATUSES[number];
 export type AttemptStatus = typeof ATTEMPT_STATUSES[number];
 export type TaskTerminalStatus = typeof TASK_TERMINAL_STATUSES[number];
+export type TaskTerminalObservation = TaskTerminalStatus | 'task_timeout';
 export type RunSource = typeof RUN_SOURCES[number];
 
 export interface RunCreate {
@@ -20,7 +21,7 @@ export interface RunCreate {
 
 export interface RunError {
   code: 'runtime_unavailable' | 'runtime_limit_exceeded' | 'unsupported_graph' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
-    'execution_exhausted' | 'execution_skipped';
+    'execution_exhausted' | 'execution_skipped' | 'task_timeout';
   message: string;
 }
 
@@ -94,6 +95,7 @@ export interface SubmissionPolicy {
   max_attempts: number;
   max_suspensions: number;
   attempt_timeout_ms: number;
+  task_timeout_ms?: number;
   retry_base_ms: number;
   retry_cap_ms: number;
 }

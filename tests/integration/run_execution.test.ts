@@ -420,6 +420,29 @@ test('terminal engine observations retire only matching current runs and preserv
     await coordinator.poll(signal);
   }
 
+  const late = await createBoundRun('late-timeout', 'durable output');
+  await execution.executeRun(alpha.context, late.id, 'api', late.task, signal);
+  observation = 'task_timeout';
+  await coordinator.poll(signal);
+  const preserved = await request('/v1/runs/' + late.id, 200, auth);
+  assert.equal(preserved.status, 'SUCCEEDED');
+  assert.equal(preserved.output, 'durable output');
+  assert.equal(preserved.el_capitan_terminal_status, 'failed');
+  assert.equal(preserved.error, null);
+  assert.deepEqual(await restarted.scanBoundRuns([alpha.tenant_id], undefined, 1), []);
+
+  const timed = await createBoundRun('queued-timeout', 'none');
+  await coordinator.poll(signal);
+  await coordinator.poll(signal);
+  const expired = await request('/v1/runs/' + timed.id, 200, auth);
+  assert.equal(expired.status, 'FAILED');
+  assert.equal(expired.el_capitan_terminal_status, 'failed');
+  assert.equal(expired.error.code, 'task_timeout');
+  assert.equal(observed_tasks.filter((task) => task === timed.task.task_id).length, 1);
+  const events = await dependencies.runs.listEvents(alpha.tenant_id, timed.id, 0n, 10);
+  assert.equal(events.at(-1)?.event_type, 'run.failed');
+  assert.deepEqual(events.at(-1)?.payload, { error_code: 'task_timeout' });
+
   const failed = await createBoundRun('permanent', 'permanent');
   await assert.rejects(execution.executeRun(alpha.context, failed.id, 'api', failed.task, signal), RunDeliveryRejected);
   observation = 'succeeded';
@@ -430,7 +453,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(divergence.el_capitan_terminal_status, 'succeeded');
   assert.equal(divergence.error.code, 'runtime_failed');
   assert.equal(observed_tasks.filter((task) => task === failed.task.task_id).length, 1);
-  assert.equal(output().match(/terminal_divergence/g)?.length, 1);
+  assert.equal(output().match(/terminal_divergence/g)?.length, 2);
 
   const missing = await createBoundRun('missing-local-result', 'none');
   await coordinator.poll(signal);

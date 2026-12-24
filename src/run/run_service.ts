@@ -146,13 +146,11 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
     });
     if (origin.source === 'api') {
       const limits = entry.limits;
-      if (limits.run_timeout_ms !== undefined) {
-        throw new ValidationError('Overall run timeout requires a newer El Capitan SDK');
-      }
       await this.outbox.enqueue(context.tenant_id, run.id, {
         max_attempts: limits.max_attempts ?? 3,
         max_suspensions: 0,
         attempt_timeout_ms: limits.attempt_timeout_ms ?? limits.timeout_ms ?? 30_000,
+        ...(limits.run_timeout_ms === undefined ? {} : { task_timeout_ms: limits.run_timeout_ms }),
         retry_base_ms: 250,
         retry_cap_ms: 2000,
       });

@@ -51,7 +51,7 @@ The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the v
 
 ## Standalone execution
 
-The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup, security settings and opt-in transport verification.
+The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
 
 ## HTTP tracing
 
