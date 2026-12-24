@@ -44,19 +44,21 @@ export class OpenAiFixture {
     const response = {
       id,
       status: 'completed',
+      metadata: { authorization: 'private-fixture-metadata' },
       output,
       usage: step.missing_usage ? null : step.usage ?? { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
     };
     if (!body.stream) {
       return Response.json(response);
     }
-    const events: object[] = [{ type: 'response.created', response: { id, output: [] } }];
+    const events: object[] = [{ type: 'response.created', response: { id, output: [] }, sequence_number: 0 }];
     if (step.text) {
       events.push({
         type: 'response.output_text.delta',
         item_id: id + '_message',
         output_index: 0,
         content_index: 0,
+        sequence_number: 1,
         delta: step.text,
       });
     }

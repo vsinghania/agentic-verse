@@ -1,20 +1,25 @@
 import type { Database } from '../platform/database/database.js';
 import { DispatchRepository } from '../run/repositories/dispatch_repository.js';
+import { InvocationRepository } from '../run/repositories/invocation_repository.js';
 import { RunAttemptRepository } from '../run/repositories/run_attempt_repository.js';
 import { RunRepository } from '../run/repositories/run_repository.js';
+import { RunAttemptService } from '../run/run_attempt_service.js';
 import { RunService } from '../run/run_service.js';
 import type { RegistryDependencies } from './registry_dependencies.js';
 
 export class RunDependencies {
   readonly runs: RunRepository;
   readonly attempts: RunAttemptRepository;
+  readonly attempt_service: RunAttemptService;
   readonly outbox: DispatchRepository;
   readonly admission: RunService;
 
   constructor(database: Database, registry: RegistryDependencies) {
     const transactions = database.transactions;
     this.runs = new RunRepository(transactions);
-    this.attempts = new RunAttemptRepository(transactions, this.runs);
+    const invocations = new InvocationRepository(transactions);
+    this.attempts = new RunAttemptRepository(transactions, this.runs, invocations);
+    this.attempt_service = new RunAttemptService(transactions, this.runs, this.attempts, invocations);
     this.outbox = new DispatchRepository(transactions);
     this.admission = new RunService(
       transactions,
@@ -23,6 +28,7 @@ export class RunDependencies {
       registry.agents,
       this.runs,
       this.attempts,
+      invocations,
       this.outbox,
     );
   }

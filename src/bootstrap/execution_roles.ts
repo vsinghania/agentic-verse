@@ -15,7 +15,6 @@ import { ExecuteDefinition } from '../el_capitan/adapters/execute_definition.js'
 import { TenantWorker } from '../el_capitan/adapters/tenant_worker.js';
 import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
 import type { Database } from '../platform/database/database.js';
-import { RunAttemptService } from '../run/run_attempt_service.js';
 import { RunDispatchService } from '../run/run_dispatch_service.js';
 import { RunExecution } from '../run/run_execution.js';
 import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
@@ -82,9 +81,7 @@ export class ExecutionRoles {
     drain_ms: number,
     shutdown_signal: AbortSignal,
   ): Promise<void> {
-    const execution = new RunExecution(
-      new RunAttemptService(this.database.transactions, this.runs.runs, this.runs.attempts), runtime,
-    );
+    const execution = new RunExecution(this.runs.attempt_service, runtime);
     const failed = new AbortController();
     const signal = AbortSignal.any([failed.signal, shutdown_signal]);
     const tasks = mappings.map((mapping) => this.runWorker(mapping, execution, drain_ms, signal, failed));

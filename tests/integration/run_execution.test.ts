@@ -14,7 +14,6 @@ import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ValidationError } from '../../src/lib/app_error.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
-import { RunAttemptService } from '../../src/run/run_attempt_service.js';
 import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
@@ -149,7 +148,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
     ...auth, headers: { 'Idempotency-Key': 'worker-binding' }, body: { agent: inline, input: null },
   });
   const dependencies = new RunDependencies(database, new RegistryDependencies(database));
-  const attempts = new RunAttemptService(database.transactions, dependencies.runs, dependencies.attempts);
+  const attempts = dependencies.attempt_service;
   const dispatch = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
   const first_fixture_call = createGate();
   const hold_first = createGate();
@@ -186,7 +185,10 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   hold_first.resolve();
   await stale;
   await assert.rejects(execution.executeRun(alpha.context, created.id, 'api', first_identity, signal), RunDeliveryRejected);
-  const restarted = new RunExecution(new RunAttemptService(database.transactions, dependencies.runs, dependencies.attempts), runtime);
+  const restarted = new RunExecution(
+    new RunDependencies(database, new RegistryDependencies(database)).attempt_service,
+    runtime,
+  );
   assert.deepEqual(await restarted.executeRun(alpha.context, created.id, 'api', identity(task_id, second.fencing_token + 1n), signal), {
     run_id: created.id, output: null,
   });
@@ -306,7 +308,7 @@ test('dispatch separates expired reservations, prepared submissions, and definit
   assert.ok(in_flight);
   assert.equal(await dispatch_a.prepare(in_flight), true);
   const engine_winner = randomUUID();
-  const worker = new RunAttemptService(database.transactions, dependencies.runs, dependencies.attempts);
+  const worker = dependencies.attempt_service;
   await worker.admitAttempt(alpha.tenant_id, racing.id, 'api', identity(engine_winner), new AbortController().signal);
   assert.equal(await dispatch_a.finish(in_flight, { kind: 'idempotency_conflict' }), undefined);
   assert.equal((await outboxForRun(racing.id)).status, 'DISPATCHED');
@@ -355,7 +357,7 @@ test('terminal engine observations retire only matching current runs and preserv
   const registry = new RegistryDependencies(database);
   const dependencies = new RunDependencies(database, registry);
   const dispatch = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
-  const attempts = new RunAttemptService(database.transactions, dependencies.runs, dependencies.attempts);
+  const attempts = dependencies.attempt_service;
   const execution = new RunExecution(attempts, new RuntimeFixture());
   const signal = new AbortController().signal;
   let observation: TaskObservation | Error = new ValidationError('private reconciliation response');
@@ -479,7 +481,7 @@ test('attempt lifecycle rolls back both the state and allocated event sequence o
     ...auth, headers: { 'Idempotency-Key': 'event-failure' }, body: { agent: inline, input: 'output' },
   });
   const dependencies = new RunDependencies(database, new RegistryDependencies(database));
-  const state = new RunAttemptService(database.transactions, dependencies.runs, dependencies.attempts);
+  const state = dependencies.attempt_service;
   const task = identity(randomUUID());
   const signal = new AbortController().signal;
   const admitted = await state.admitAttempt(alpha.tenant_id, created.id, 'api', task, signal);

@@ -6,7 +6,6 @@ import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { Config } from '../../src/platform/config/config.js';
-import { RunAttemptService } from '../../src/run/run_attempt_service.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { setupControlPlane } from '../support/control_plane.js';
 
@@ -31,7 +30,7 @@ test('opt-in OpenAI Responses smoke run', { timeout: 45_000 }, async (context) =
     },
   });
   const deps = new RunDependencies(database, new RegistryDependencies(database));
-  const attempts = new RunAttemptService(database.transactions, deps.runs, deps.attempts);
+  const attempts = deps.attempt_service;
   const runtime = new ExecutionRoles(database).createRuntime(Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }));
   const execution = new RunExecution(attempts, runtime);
   const result = await execution.executeRun(tenant.context, run.id, 'api', {

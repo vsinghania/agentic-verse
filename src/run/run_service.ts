@@ -14,6 +14,7 @@ import type { SubjectServiceInterface } from '../subject/subject_service_interfa
 import type { TenantIdentity } from '../tenant/tenant.types.js';
 import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
+import type { InvocationRepositoryInterface } from './repositories/invocation_repository_interface.js';
 import type { NewRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
 import type { AttemptPage, RunCreate } from './run.types.js';
 import type { ExternalRunAdmission, RunServiceInterface } from './run_service_interface.js';
@@ -26,6 +27,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
     private readonly graphs: AgentGraphPinning,
     private readonly runs: RunRepositoryInterface,
     private readonly attempts: RunAttemptRepositoryInterface,
+    private readonly invocations: InvocationRepositoryInterface,
     private readonly outbox: DispatchRepositoryInterface,
   ) {}
 
@@ -82,7 +84,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
 
   async listInvocations(context: TenantIdentity, id: string, kind: InvocationKind, page: PageQuery) {
     const run = await this.requireRun(context, id);
-    const rows = await this.attempts.invocations.list(run, kind, page);
+    const rows = await this.invocations.list(run, kind, page);
     return Pagination.fromRows(rows.map((row) => {
       if (row.kind === 'tool') {
         const { binding_hash: _binding, ...tool } = row;

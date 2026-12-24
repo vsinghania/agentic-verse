@@ -2,10 +2,12 @@ import type { StreamEvent } from '@openai/agents';
 
 import type { InvocationRecorder } from '../invocation_interface.js';
 import type { StreamBatch } from '../invocation.types.js';
+import { ModelDiagnostics } from './model_diagnostics.js';
 
 export class ModelEvents {
   private events: StreamBatch['events'] = [];
   private text = '';
+  private batch_bytes = 0;
   private timer: NodeJS.Timeout | undefined;
   private pending: Promise<void> = Promise.resolve();
   private failure: unknown;
@@ -26,19 +28,22 @@ export class ModelEvents {
         throw this.failure;
       }
     }
-    // Provider metadata can contain request bodies and headers. Only preserve the SDK event projection.
     const delta = event.type === 'output_text_delta' ? event.delta : '';
     if (Buffer.byteLength(delta) > 1024 || Buffer.byteLength(this.text + delta) > 1024) {
       await this.flush();
     }
     const text = Array.from(delta).slice(0, 1024).join('');
-    const native_type = event.type === 'model' && typeof event.event?.type === 'string' &&
-      /^response\.[a-z_.]{1,64}$/.test(event.event.type) ? event.event.type : undefined;
     const payload = {
       model_id: this.model_id,
-      ...(native_type ? { native_type } : {}),
-      ...(delta ? { delta: text, truncated: text !== delta } : {}),
+      ...ModelDiagnostics.project(event),
+      ...(delta ? { delta: text } : {}),
+      ...(text !== delta ? { truncated: true } : {}),
     };
+    const bytes = Buffer.byteLength(JSON.stringify(payload));
+    if (this.batch_bytes + bytes > 16 * 1024) {
+      await this.flush();
+    }
+    this.batch_bytes += bytes;
     this.events.push({ event_type: event.type, payload });
     if (this.root) {
       this.text += text;
@@ -66,6 +71,7 @@ export class ModelEvents {
     }
     const batch = { model_id: this.model_id, events: this.events, text: this.text };
     this.events = [];
+    this.batch_bytes = 0;
     this.text = '';
     this.pending = this.pending.then(async () => {
       if (!this.failure) {

@@ -11,8 +11,14 @@ interface Counters {
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
-  reserved_tokens: number;
+  reserved_input: number;
+  reserved_output: number;
   uncertain: boolean;
+}
+
+export interface ModelReservation {
+  input_tokens: number;
+  output_tokens: number;
 }
 
 export class ExecutionBudget {
@@ -29,7 +35,8 @@ export class ExecutionBudget {
         input_tokens: 0,
         output_tokens: 0,
         total_tokens: 0,
-        reserved_tokens: 0,
+        reserved_input: 0,
+        reserved_output: 0,
         uncertain: false,
       });
       this.scopes.set(node.node_id, graph.nodes.filter((parent) =>
@@ -41,55 +48,59 @@ export class ExecutionBudget {
         const counter = this.counter(node);
         counter[row.kind]++;
         if (row.kind === 'model') {
-          this.account(counter, row.usage);
+          const input = row.input;
+          const estimate = input && typeof input === 'object' && !Array.isArray(input)
+            ? input.estimated_input_tokens
+            : undefined;
+          this.account(counter, row.usage, typeof estimate === 'number' ? estimate : 0);
         }
       }
     }
   }
 
-  // Reserve synchronously before the first await so sibling tools share the same capacity.
-  reserve(node_id: string, kind: InvocationKind): number {
-    this.checkRoot();
-    const scope = this.scope(node_id);
-    let output = 4096;
+  reserve(node_id: string, kind: 'agent' | 'tool'): void {
+    const scope = this.checkCapacity(node_id, kind);
+    for (const node of scope) {
+      this.counter(node)[kind]++;
+    }
+  }
+
+  // Check every ancestor before mutating any counter. Siblings share these reservations before the first await.
+  reserveModel(node_id: string, input_tokens: number): ModelReservation {
+    const scope = this.checkCapacity(node_id, 'model');
+    let output_tokens = 4096;
     for (const node of scope) {
       const counter = this.counter(node);
       const limits = node.limits;
-      const maximum = {
-        agent: limits.max_agent_invocations ?? 32,
-        model: limits.max_model_invocations ?? 64,
-        tool: limits.max_tool_invocations ?? 64,
-      };
-      if (counter[kind] >= maximum[kind]) {
+      const pending_input = counter.reserved_input + input_tokens;
+      const remaining_input = (limits.max_input_tokens ?? 128_000) - counter.input_tokens - pending_input;
+      const remaining_total = (limits.max_total_tokens ?? 160_000) - counter.total_tokens -
+        pending_input - counter.reserved_output;
+      output_tokens = Math.min(
+        output_tokens,
+        (limits.max_output_tokens ?? 32_768) - counter.output_tokens - counter.reserved_output,
+        remaining_total,
+      );
+      if (counter.uncertain || remaining_input < 0 || output_tokens <= 0) {
         this.exceed(node);
-      }
-      if (kind === 'model') {
-        output = Math.min(
-          output,
-          (limits.max_output_tokens ?? 32_768) - counter.output_tokens - counter.reserved_tokens,
-          (limits.max_total_tokens ?? 160_000) - counter.total_tokens - counter.reserved_tokens,
-        );
-        if (counter.uncertain || counter.input_tokens >= (limits.max_input_tokens ?? 128_000) || output <= 0) {
-          this.exceed(node);
-        }
       }
     }
     for (const node of scope) {
       const counter = this.counter(node);
-      counter[kind]++;
-      if (kind === 'model') {
-        counter.reserved_tokens += output;
-      }
+      counter.model++;
+      counter.reserved_input += input_tokens;
+      counter.reserved_output += output_tokens;
     }
-    return output;
+    return { input_tokens, output_tokens };
   }
 
-  finishModel(node_id: string, reserved: number, usage: Usage | null) {
+  finishModel(node_id: string, reserved: ModelReservation, usage: Usage | null) {
     const scope = this.scope(node_id);
     for (const node of scope) {
       const counter = this.counter(node);
-      counter.reserved_tokens -= reserved;
-      this.account(counter, usage);
+      counter.reserved_input -= reserved.input_tokens;
+      counter.reserved_output -= reserved.output_tokens;
+      this.account(counter, usage, reserved.input_tokens);
     }
     for (const node of scope) {
       const counter = this.counter(node);
@@ -108,12 +119,29 @@ export class ExecutionBudget {
     }
   }
 
-  private account(counter: Counters, usage: Usage | null) {
+  private checkCapacity(node_id: string, kind: InvocationKind): PinnedNode[] {
+    this.checkRoot();
+    const scope = this.scope(node_id);
+    for (const node of scope) {
+      const maximum = {
+        agent: node.limits.max_agent_invocations ?? 32,
+        model: node.limits.max_model_invocations ?? 64,
+        tool: node.limits.max_tool_invocations ?? 64,
+      };
+      if (this.counter(node)[kind] >= maximum[kind]) {
+        this.exceed(node);
+      }
+    }
+    return scope;
+  }
+
+  private account(counter: Counters, usage: Usage | null, estimated_input: number) {
     if (!usage) {
       // Interrupted calls consume a conservative allowance. This is budget accounting, never reported usage.
-      counter.input_tokens += 32_768;
+      const input = Math.max(32_768, estimated_input);
+      counter.input_tokens += input;
       counter.output_tokens += 4096;
-      counter.total_tokens += 36_864;
+      counter.total_tokens += input + 4096;
       return;
     }
     if (usage.input_tokens === null || usage.output_tokens === null || usage.total_tokens === null) {

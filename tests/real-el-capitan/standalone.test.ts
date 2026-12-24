@@ -10,7 +10,6 @@ import { z } from 'zod';
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
-import { RunAttemptService } from '../../src/run/run_attempt_service.js';
 import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
 import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
 import { RunExecution } from '../../src/run/run_execution.js';
@@ -306,7 +305,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const registry = new RegistryDependencies(database);
   const repositories = new RunDependencies(database, registry);
   const execution = new RunExecution(
-    new RunAttemptService(database.transactions, repositories.runs, repositories.attempts),
+    repositories.attempt_service,
     runtime,
   );
   const alpha_client = ElCapitanClient.create(alpha_config.credentials);

@@ -1,4 +1,3 @@
-import type { InvocationRepositoryInterface } from './invocation_repository_interface.js';
 import type { PinnedGraph } from '../../agent/agent.types.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
@@ -54,7 +53,6 @@ export interface RunRepositoryInterface {
 }
 
 export interface RunAttemptRepositoryInterface {
-  readonly invocations: InvocationRepositoryInterface;
   listAttempts(tenant_id: string, run_id: string, page: AttemptPage): Promise<AttemptView[]>;
   findAttempt(run: RunIdentity, attempt_id: string): Promise<AttemptView | undefined>;
   findEngineAttempt(tenant_id: string, attempt_id: string): Promise<{ id: string } | undefined>;

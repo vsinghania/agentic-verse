@@ -33,6 +33,10 @@ function importViolation(source: string, specifier: string): string | undefined 
       (!target.startsWith('src/platform/transaction/') || !contract)) {
     return 'generic transaction code depends only on its own contracts and ALS';
   }
+  if (source === 'src/run/repositories/run_attempt_repository.ts' &&
+      target === 'src/run/repositories/invocation_repository.ts') {
+    return 'inject the invocation repository through its contract';
+  }
   if (orm && !source.includes('/repositories/') && !source.startsWith('src/platform/database/')) {
     return 'ORM imports are confined to persistence';
   }
@@ -99,6 +103,7 @@ test('production imports respect service, repository and plain-model boundaries'
 
 test('architecture import checks distinguish contracts, schemas and concrete dependencies', () => {
   const cases = [
+    ['src/run/repositories/run_attempt_repository.ts', "import { InvocationRepository } from './invocation_repository.js';"],
     ['src/agent/agent.types.ts', "import type { z } from 'zod';"],
     ['src/agent/agent.types.ts', "import type { AgentGraph } from './agent_graph.js';"],
     ['src/agent/repositories/agent_repository_interface.ts', "export type { AgentRepository } from './agent_repository.js';"],

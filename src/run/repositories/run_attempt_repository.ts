@@ -6,19 +6,16 @@ import type { JsonValue } from '../../lib/json.types.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
 import { run_error } from '../run.schemas.js';
 import type { AttemptIdentity, AttemptPage, AttemptView, RunError } from '../run.types.js';
-import { InvocationRepository } from './invocation_repository.js';
+import type { InvocationRepositoryInterface } from './invocation_repository_interface.js';
 import { raw_run_events, run_attempts } from './run.schema.js';
 import type { RunAttemptRepositoryInterface, RunIdentity, RunRepositoryInterface } from './run_repository_interface.js';
 
 export class RunAttemptRepository implements RunAttemptRepositoryInterface {
-  readonly invocations: InvocationRepository;
-
   constructor(
     private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
     private readonly runs: RunRepositoryInterface,
-  ) {
-    this.invocations = new InvocationRepository(connections);
-  }
+    private readonly invocations: InvocationRepositoryInterface,
+  ) {}
 
   async listAttempts(tenant_id: string, run_id: string, page: AttemptPage) {
     const rows = await this.connections.getConnection().select().from(run_attempts).where(and(

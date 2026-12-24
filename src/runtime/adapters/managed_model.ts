@@ -5,7 +5,7 @@ import type { PinnedNode } from '../../agent/agent.types.js';
 import { Id } from '../../lib/id.js';
 import { JsonData } from '../../lib/json_data.js';
 import type { JsonValue } from '../../lib/json.types.js';
-import type { ExecutionBudget } from '../execution_budget.js';
+import type { ExecutionBudget, ModelReservation } from '../execution_budget.js';
 import type { Usage } from '../invocation.types.js';
 import { PermanentRuntimeError } from '../runtime_error.js';
 import type { RuntimeExecutionContext } from '../runtime.types.js';
@@ -24,70 +24,93 @@ export class ManagedModel implements Model {
 
   async getResponse(request: ModelRequest): Promise<ModelResponse> {
     const call = await this.start(request);
-    let response: ModelResponse;
+    let usage: Usage | null = null;
     try {
-      response = await this.provider.getResponse(call.request);
-    } catch (error) {
-      return this.fail(call.id, call.reserved, error);
+      const response = await this.provider.getResponse(call.request)
+        .catch((error: unknown) => this.fail(call.id, error));
+      usage = this.readUsage(response.rawUsage);
+      await this.complete(call.id, response.output, usage, response.responseId);
+      return response;
+    } finally {
+      this.settle(call.reserved, usage);
     }
-    await this.complete(call.id, call.reserved, response.output, response.rawUsage, response.responseId);
-    return response;
   }
 
   async *getStreamedResponse(request: ModelRequest): AsyncIterable<StreamEvent> {
     const call = await this.start(request);
     const events = new ModelEvents(this.context.recorder, call.id, this.node.node_id === 'root');
-    let terminal: StreamEvent | undefined;
+    let terminal: Extract<StreamEvent, { type: 'response_done' }> | undefined;
+    let usage: Usage | null = null;
     try {
-      for await (const event of this.provider.getStreamedResponse(call.request)) {
-        this.context.execution_signal.throwIfAborted();
-        await events.observe(event);
-        if (event.type === 'response_done') {
-          terminal = event;
-        } else {
-          yield event;
+      try {
+        for await (const event of this.provider.getStreamedResponse(call.request)) {
+          this.context.execution_signal.throwIfAborted();
+          await events.observe(event);
+          if (event.type === 'response_done') {
+            terminal = event;
+          } else {
+            yield event;
+          }
         }
+      } catch (error) {
+        await events.flush();
+        return await this.fail(call.id, error);
       }
-    } catch (error) {
       await events.flush();
-      return this.fail(call.id, call.reserved, error);
+      if (!terminal) {
+        return await this.fail(call.id, new Error('Incomplete model stream'));
+      }
+      const response = terminal.response;
+      usage = this.readUsage(response.rawUsage);
+      await this.complete(call.id, response.output, usage, response.id);
     } finally {
-      await events.flush();
+      try {
+        await events.flush();
+      } finally {
+        this.settle(call.reserved, usage);
+      }
     }
-    if (terminal?.type !== 'response_done') {
-      return this.fail(call.id, call.reserved, new Error('Incomplete model stream'));
-    }
-    const response = terminal.response;
-    await this.complete(call.id, call.reserved, response.output, response.rawUsage, response.id);
     yield terminal;
   }
 
   private async start(request: ModelRequest) {
     const { execution_signal, recorder } = this.context;
     this.checkExecution();
-    let reserved: number;
+    const projection = {
+      instructions: request.systemInstructions,
+      input: request.input,
+      tools: request.tools,
+      output: request.outputType,
+    };
+    // Text and JSON only. Allow one token per UTF-8 byte plus framing, including tool and output schemas.
+    const estimated_input_tokens = Buffer.byteLength(JSON.stringify(projection)) + 32;
+    let reserved: ModelReservation;
     try {
-      reserved = this.budget.reserve(this.node.node_id, 'model');
+      reserved = this.budget.reserveModel(this.node.node_id, estimated_input_tokens);
     } catch (error) {
       this.onFailure(error);
       throw error;
     }
     const id = Id.generate();
-    const input = this.snapshot({
-      instructions: request.systemInstructions,
-      input: request.input,
-      tools: request.tools,
-      output: request.outputType,
-      max_output_tokens: reserved,
-    }, 128 * 1024);
-    await recorder.start(id, {
-      kind: 'model',
-      node_id: this.node.node_id,
-      parent_id: this.parent_id,
-      model: this.node.runtime.model,
-      input,
-    });
-    this.checkExecution();
+    try {
+      const input = this.snapshot({
+        ...projection,
+        estimated_input_tokens,
+        max_output_tokens: reserved.output_tokens,
+      }, 128 * 1024);
+      await recorder.start(id, {
+        kind: 'model',
+        node_id: this.node.node_id,
+        parent_id: this.parent_id,
+        model: this.node.runtime.model,
+        input,
+      });
+      this.checkExecution();
+    } catch (error) {
+      this.onFailure(error);
+      this.settle(reserved, null);
+      throw error;
+    }
     return {
       id,
       reserved,
@@ -96,7 +119,7 @@ export class ManagedModel implements Model {
         signal: request.signal ? AbortSignal.any([execution_signal, request.signal]) : execution_signal,
         modelSettings: {
           ...request.modelSettings,
-          maxTokens: reserved,
+          maxTokens: reserved.output_tokens,
           preserveRawUsage: true,
           store: false,
           retry: { maxRetries: 0 },
@@ -107,16 +130,10 @@ export class ManagedModel implements Model {
 
   private async complete(
     id: string,
-    reserved: number,
     output: unknown,
-    raw: Record<string, unknown> | undefined,
+    usage: Usage,
     response_id: string | undefined,
   ) {
-    const usage: Usage = {
-      input_tokens: this.tokens(raw?.input_tokens),
-      output_tokens: this.tokens(raw?.output_tokens),
-      total_tokens: this.tokens(raw?.total_tokens),
-    };
     let result: JsonValue;
     try {
       result = this.snapshot(output, 64 * 1024);
@@ -136,6 +153,9 @@ export class ManagedModel implements Model {
       usage,
       ...(response_id && /^[A-Za-z0-9_-]{1,128}$/.test(response_id) ? { response_id } : {}),
     });
+  }
+
+  private settle(reserved: ModelReservation, usage: Usage | null) {
     try {
       this.budget.finishModel(this.node.node_id, reserved, usage);
     } catch (error) {
@@ -144,7 +164,7 @@ export class ManagedModel implements Model {
     }
   }
 
-  private async fail(id: string, reserved: number, error: unknown): Promise<never> {
+  private async fail(id: string, error: unknown): Promise<never> {
     this.context.execution_signal.throwIfAborted();
     const status = error instanceof APIError ? error.status : undefined;
     const definitive = status !== undefined && status >= 400 && status < 500 && status !== 408;
@@ -153,7 +173,6 @@ export class ManagedModel implements Model {
       output: null,
       error: definitive ? 'provider_rejected' : 'provider_unconfirmed',
     });
-    this.budget.finishModel(this.node.node_id, reserved, null);
     if (definitive && status !== 429 && status !== 409) {
       const failure = new PermanentRuntimeError('unsupported_graph', { cause: error });
       this.onFailure(failure);
@@ -161,6 +180,14 @@ export class ManagedModel implements Model {
     }
     this.onFailure(error);
     throw error;
+  }
+
+  private readUsage(raw: Record<string, unknown> | undefined): Usage {
+    return {
+      input_tokens: this.tokens(raw?.input_tokens),
+      output_tokens: this.tokens(raw?.output_tokens),
+      total_tokens: this.tokens(raw?.total_tokens),
+    };
   }
 
   private tokens(value: unknown): number | null {
