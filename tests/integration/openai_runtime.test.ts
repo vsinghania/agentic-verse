@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { eq } from 'drizzle-orm';
 
@@ -323,7 +324,7 @@ test('model preflight reserves input and clamps output before sending a request'
 });
 
 test('sibling model calls share outstanding input reservations', async (context) => {
-  const { submit, execute, request, auth } = await setup(context);
+  const { submit, execute, request, auth, dependencies, alpha } = await setup(context);
   const run = await submit({
     limits: { max_input_tokens: 1100 },
     edges: [{ kind: 'delegation', placement: 'child', agent: { kind: 'inline', config } }],
@@ -334,7 +335,21 @@ test('sibling model calls share outstanding input reservations', async (context)
       { name: 'child', call_id: 'a', arguments: args },
       { name: 'child', call_id: 'b', arguments: args },
     ] },
-    { text: 'one' },
+    {
+      text: 'one',
+      before: async (signal) => {
+        // Keep the first request in flight until the other child has made its reservation decision.
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+        while (true) {
+          deadline.throwIfAborted();
+          const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 32);
+          if (events.some((event) => event.event_type === 'tool.failed')) {
+            return;
+          }
+          await delay(10, undefined, { signal: deadline });
+        }
+      },
+    },
     { text: 'two' },
   ]);
   await assert.rejects(execute(run.id, fixture), RunDeliveryRejected);
@@ -343,6 +358,10 @@ test('sibling model calls share outstanding input reservations', async (context)
   assert.equal(rows.length, 2);
   assert.ok(rows[1].input.estimated_input_tokens > 550);
   assert.ok(fixture.requests.length <= 2);
+  const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 32);
+  const denied = events.findIndex((event) => event.event_type === 'tool.failed');
+  assert.ok(denied > 0);
+  assert.ok(events.slice(denied + 1).some((event) => event.event_type.startsWith('model.')));
 });
 
 test('cumulative limits guard simultaneous delegated calls, provider usage and native turns', async (context) => {
