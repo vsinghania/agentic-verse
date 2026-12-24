@@ -1,6 +1,7 @@
 import { APIError } from 'el-capitan-sdk';
 import type { TaskClientInterface, TaskExecution } from 'el-capitan-sdk';
 
+import type { SubmissionPolicy } from '../../run/run.types.js';
 import type { DispatchOutcome } from '../../run/run_dispatch_interface.js';
 import type { TaskGateway, TaskObservation, TaskSubmission } from '../../coordinator/task_gateway_interface.js';
 import { ExecuteDefinition } from './execute_definition.js';
@@ -8,13 +9,17 @@ import { ExecuteDefinition } from './execute_definition.js';
 export class ElCapitanDispatch implements TaskGateway {
   constructor(private readonly tasks: TaskClientInterface, private readonly definition_version_id: string) {}
 
-  async submitRun(run_id: string, signal: AbortSignal): Promise<TaskSubmission> {
+  async submitRun(
+    run_id: string,
+    signal: AbortSignal,
+    policy: SubmissionPolicy = ExecuteDefinition.policy,
+  ): Promise<TaskSubmission> {
     try {
       const { task } = await this.tasks.submit({
         definition: ExecuteDefinition.reference,
         input: { kind: 'existing_run', run_id },
         idempotency_key: run_id,
-        execution_policy: ExecuteDefinition.policy,
+        execution_policy: policy,
       }, { signal });
       this.verifyTask(task, task.id);
       if (task.workflow_run_id !== undefined) {
@@ -29,6 +34,9 @@ export class ElCapitanDispatch implements TaskGateway {
   async observeTask(task_id: string, signal: AbortSignal): Promise<TaskObservation> {
     const task = await this.tasks.get(task_id, { signal });
     this.verifyTask(task, task_id);
+    if (task.status === 'failed' && task.error_code === 'task_timeout') {
+      return 'task_timeout';
+    }
     if (task.status === 'failed' || task.status === 'skipped' || task.status === 'succeeded') {
       return task.status;
     }

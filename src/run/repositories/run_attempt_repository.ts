@@ -6,11 +6,16 @@ import type { JsonValue } from '../../lib/json.types.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
 import { run_error } from '../run.schemas.js';
 import type { AttemptIdentity, AttemptPage, AttemptView, RunError } from '../run.types.js';
+import type { InvocationRepositoryInterface } from './invocation_repository_interface.js';
 import { raw_run_events, run_attempts } from './run.schema.js';
-import type { RunAttemptRepositoryInterface, RunIdentity } from './run_repository_interface.js';
+import type { RunAttemptRepositoryInterface, RunIdentity, RunRepositoryInterface } from './run_repository_interface.js';
 
 export class RunAttemptRepository implements RunAttemptRepositoryInterface {
-  constructor(private readonly connections: ConnectionProviderInterface<NodePgDatabase>) {}
+  constructor(
+    private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
+    private readonly runs: RunRepositoryInterface,
+    private readonly invocations: InvocationRepositoryInterface,
+  ) {}
 
   async listAttempts(tenant_id: string, run_id: string, page: AttemptPage) {
     const rows = await this.connections.getConnection().select().from(run_attempts).where(and(
@@ -57,6 +62,12 @@ export class RunAttemptRepository implements RunAttemptRepositoryInterface {
       .returning({ id: run_attempts.id });
     if (!changed) {
       throw new Error('Running attempt update returned no row');
+    }
+    if (outcome.status !== 'SUCCEEDED') {
+      const unknown = await this.invocations.markUnknown(run, attempt_id);
+      for (const row of unknown) {
+        await this.runs.appendRunEvent(run, `${row.kind}.unknown`, attempt_id, undefined, { id: row.id });
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import type { DispatchOutcome } from '../run/run_dispatch_interface.js';
-import type { TaskTerminalStatus } from '../run/run.types.js';
+import type { TaskTerminalObservation, SubmissionPolicy } from '../run/run.types.js';
 
-export type TaskObservation = 'nonterminal' | TaskTerminalStatus;
+export type TaskObservation = 'nonterminal' | TaskTerminalObservation;
 
 export interface TaskSubmission {
   outcome: DispatchOutcome;
@@ -9,6 +9,6 @@ export interface TaskSubmission {
 }
 
 export interface TaskGateway {
-  submitRun(run_id: string, signal: AbortSignal): Promise<TaskSubmission>;
+  submitRun(run_id: string, signal: AbortSignal, policy: SubmissionPolicy): Promise<TaskSubmission>;
   observeTask(task_id: string, signal: AbortSignal): Promise<TaskObservation>;
 }

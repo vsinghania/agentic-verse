@@ -11,6 +11,7 @@ const counters = z.strictObject({
 
 export const runtime_result = z.strictObject({
   output: execution_json,
+  streamed: z.boolean().optional(),
   final_node_id: z.string().min(1).max(768),
   usage: counters.optional(),
 }) satisfies z.ZodType<RuntimeResult>;

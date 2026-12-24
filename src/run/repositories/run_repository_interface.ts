@@ -2,7 +2,7 @@ import type { PinnedGraph } from '../../agent/agent.types.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import type {
-  AttemptIdentity, AttemptPage, AttemptView, BoundRun, RunDetail, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus,
+  AttemptIdentity, AttemptPage, AttemptView, BoundRun, RunDetail, RunEvent, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus,
 } from '../run.types.js';
 
 export type RunIdentity = { tenant_id: string; id: string };
@@ -42,11 +42,13 @@ export interface RunRepositoryInterface {
   retryRun(run: RunIdentity): Promise<void>;
   failRun(run: RunIdentity, error: RunError): Promise<void>;
   succeedRun(run: RunIdentity, output: JsonValue, final_node_id: string): Promise<void>;
+  listEvents(tenant_id: string, id: string, after: bigint, limit: number): Promise<RunEvent[]>;
   appendRunEvent(
     run: RunIdentity,
     type: RunEventType,
     attempt_id?: string,
     error_code?: RunError['code'],
+    payload?: JsonValue,
   ): Promise<void>;
 }
 

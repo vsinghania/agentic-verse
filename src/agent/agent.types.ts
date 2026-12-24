@@ -12,7 +12,24 @@ export interface ToolPermission {
   permission: 'allow';
 }
 
+export interface JsonSchema {
+  type: 'object';
+  additionalProperties: false;
+  properties: Record<string, Record<string, unknown>>;
+  required: string[];
+  description?: string | undefined;
+}
+
 export interface AgentLimits {
+  run_timeout_ms?: number | undefined;
+  attempt_timeout_ms?: number | undefined;
+  max_attempts?: number | undefined;
+  max_input_tokens?: number | undefined;
+  max_output_tokens?: number | undefined;
+  max_total_tokens?: number | undefined;
+  max_model_invocations?: number | undefined;
+  max_agent_invocations?: number | undefined;
+  max_tool_invocations?: number | undefined;
   max_turns?: number | undefined;
   timeout_ms?: number | undefined;
 }
@@ -29,6 +46,7 @@ export type EdgeKind = 'handoff' | 'delegation';
 
 export interface AgentEdge {
   placement: string;
+  description?: string | undefined;
   kind: EdgeKind;
   agent: AgentSelector;
 }
@@ -40,6 +58,7 @@ export interface AgentConfig {
   instruction_policy_ids: string[];
   edges: AgentEdge[];
   limits: AgentLimits;
+  output_schema?: JsonSchema | undefined;
 }
 
 export interface AgentCreate {
@@ -97,5 +116,5 @@ export interface PinnedNode extends Omit<AgentConfig, 'edges' | 'instruction_pol
 export interface PinnedGraph {
   entry_node_id: string;
   nodes: PinnedNode[];
-  edges: { from_node_id: string; to_node_id: string; kind: EdgeKind; placement: string }[];
+  edges: { from_node_id: string; to_node_id: string; kind: EdgeKind; placement: string; description?: string | undefined }[];
 }

@@ -6,6 +6,7 @@ import type { PgTableExtraConfigValue } from 'drizzle-orm/pg-core';
 
 import { subjects } from '../../subject/repositories/subject.schema.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
+import type { SubmissionPolicy } from '../run.types.js';
 import { ATTEMPT_STATUSES, RUN_SOURCES, RUN_STATUSES, TASK_TERMINAL_STATUSES } from '../run.types.js';
 
 export const runs = pgTable('runs', {
@@ -103,6 +104,13 @@ export const dispatch_outbox = pgTable('dispatch_outbox', {
   tenant_id: uuid('tenant_id').notNull(),
   run_id: uuid('run_id').notNull(),
   status: text('status', { enum: ['PENDING', 'DISPATCHED'] }).notNull().default('PENDING'),
+  policy: jsonb('policy').$type<SubmissionPolicy>().notNull().default({
+    max_attempts: 3,
+    max_suspensions: 0,
+    attempt_timeout_ms: 30_000,
+    retry_base_ms: 250,
+    retry_cap_ms: 2000,
+  }),
   attempt_count: integer('attempt_count').notNull().default(0),
   next_attempt_at: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
   reservation_id: uuid('reservation_id'),

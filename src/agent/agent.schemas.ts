@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { JsonData } from '../lib/json_data.js';
 import { ValidationError } from '../lib/app_error.js';
 import { MAX_GRAPH_DEPTH } from './agent.types.js';
 import type {
@@ -19,11 +20,76 @@ const agent_runtime = z.discriminatedUnion('kind', [
   }),
 ]) satisfies z.ZodType<AgentRuntime>;
 
-const agent_limits = z.strictObject({
+const legacy_limits = z.strictObject({
   max_turns: z.int().min(1).max(128).optional(),
   timeout_ms: z.int().min(100).max(360_000).optional(),
 }) satisfies z.ZodType<AgentLimits>;
 
+const agent_limits = legacy_limits.extend({
+  run_timeout_ms: z.int().min(100).max(3_600_000).optional(),
+  attempt_timeout_ms: z.int().min(100).max(3_600_000).optional(),
+  max_attempts: z.int().min(1).max(10).optional(),
+  max_input_tokens: z.int().min(1).max(1_000_000).optional(),
+  max_output_tokens: z.int().min(1).max(1_000_000).optional(),
+  max_total_tokens: z.int().min(1).max(1_000_000).optional(),
+  max_model_invocations: z.int().min(1).max(256).optional(),
+  max_agent_invocations: z.int().min(1).max(128).optional(),
+  max_tool_invocations: z.int().min(1).max(256).optional(),
+}).refine((limits) => limits.timeout_ms === undefined || limits.attempt_timeout_ms === undefined);
+
+const field_name = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/)
+  .refine((name) => !Object.hasOwn(Object.prototype, name) && name !== 'prototype');
+const description = z.string().trim().min(1).max(1024).optional();
+const object_schema = z.strictObject({
+  type: z.literal('object'),
+  description,
+  properties: z.record(field_name, z.record(z.string(), z.unknown())),
+  required: z.array(field_name).max(100),
+  additionalProperties: z.literal(false),
+});
+
+class OutputSchema {
+  static isSupported(schema: z.output<typeof object_schema>): boolean {
+    if (!JsonData.isBounded(schema, 8192, 12)) {
+      return false;
+    }
+    const pending: unknown[] = [schema];
+    let fields = 0;
+    while (pending.length) {
+      const current = pending.pop();
+      const object = object_schema.safeParse(current);
+      if (object.success) {
+        const { properties, required } = object.data;
+        const names = Object.keys(properties);
+        fields += names.length;
+        if (fields > 100 || !names.length || new Set(required).size !== names.length ||
+            !names.every((name) => required.includes(name))) {
+          return false;
+        }
+        pending.push(...Object.values(properties));
+        continue;
+      }
+      const array = z.strictObject({
+        type: z.literal('array'),
+        description,
+        items: z.record(z.string(), z.unknown()),
+      }).safeParse(current);
+      if (array.success) {
+        pending.push(array.data.items);
+        continue;
+      }
+      if (!z.strictObject({
+        type: z.enum(['string', 'number', 'integer', 'boolean']),
+        description,
+      }).safeParse(current).success) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+const output_schema = object_schema.refine(OutputSchema.isSupported);
 const tool_permission = z.strictObject({ tool_id: z.uuid(), permission: z.literal('allow') }) satisfies z.ZodType<ToolPermission>;
 export const version_number = z.int().positive().max(2_147_483_647);
 const registered_selector = z.strictObject({
@@ -73,10 +139,31 @@ const agent_config_shape: z.ZodType<AgentConfig> = z.strictObject({
   tools: z.array(tool_permission).max(64).default([]),
   instruction_policy_ids: z.array(z.uuid()).max(16).default([]),
   limits: agent_limits.default({}),
+  output_schema: output_schema.optional(),
   edges: z.array(z.strictObject({
     placement: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
     kind: z.enum(['handoff', 'delegation']),
+    description,
     agent: agent_selector_shape,
+  })).max(16).default([]),
+}).refine(ManifestValidation.hasUniqueReferences);
+
+// The registered execute v1 input schema is immutable across worker upgrades.
+export const legacy_selector_shape: z.ZodType<AgentSelector> = z.lazy(() => z.discriminatedUnion('kind', [
+  registered_selector,
+  z.strictObject({ kind: z.literal('inline'), config: legacy_config_shape }),
+]));
+
+const legacy_config_shape: z.ZodType<AgentConfig> = z.strictObject({
+  runtime: agent_runtime,
+  instructions: z.string().max(32_768),
+  tools: z.array(tool_permission).max(64).default([]),
+  instruction_policy_ids: z.array(z.uuid()).max(16).default([]),
+  limits: legacy_limits.default({}),
+  edges: z.array(z.strictObject({
+    placement: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
+    kind: z.enum(['handoff', 'delegation']),
+    agent: legacy_selector_shape,
   })).max(16).default([]),
 }).refine(ManifestValidation.hasUniqueReferences);
 
@@ -100,11 +187,13 @@ const pinned_graph = z.strictObject({
       instructions: z.string().max(32_768),
     })).max(16),
     limits: agent_limits,
+    output_schema: output_schema.optional(),
   })).min(1).max(64),
   edges: z.array(z.strictObject({
     from_node_id: node_id,
     to_node_id: node_id,
     kind: z.enum(['handoff', 'delegation']),
+    description,
     placement: z.string().regex(/^[A-Za-z0-9_-]{1,48}$/),
   })).max(192),
 }).refine((graph) => {

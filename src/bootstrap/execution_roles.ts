@@ -1,3 +1,12 @@
+import { CredentialCipher } from '../credential/credential_cipher.js';
+import { CredentialService } from '../credential/credential_service.js';
+import { CredentialRepository } from '../credential/repositories/credential_repository.js';
+import { ManagedMcp } from '../mcp_server/adapters/managed_mcp.js';
+import { McpEgressPolicy } from '../mcp_server/adapters/mcp_egress_policy.js';
+import { McpServerRepository } from '../mcp_server/repositories/mcp_server_repository.js';
+import type { ApiConfig } from '../platform/config/config.js';
+import { OpenAiRuntime } from '../runtime/adapters/openai_runtime.js';
+import { UnavailableRuntime } from '../runtime/adapters/unavailable_runtime.js';
 import { Coordinator } from '../coordinator/coordinator.js';
 import type { TaskGateway } from '../coordinator/task_gateway_interface.js';
 import { ElCapitanClient } from '../el_capitan/adapters/el_capitan_client.js';
@@ -6,7 +15,6 @@ import { ExecuteDefinition } from '../el_capitan/adapters/execute_definition.js'
 import { TenantWorker } from '../el_capitan/adapters/tenant_worker.js';
 import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
 import type { Database } from '../platform/database/database.js';
-import { RunAttemptService } from '../run/run_attempt_service.js';
 import { RunDispatchService } from '../run/run_dispatch_service.js';
 import { RunExecution } from '../run/run_execution.js';
 import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
@@ -20,6 +28,31 @@ export class ExecutionRoles {
   constructor(private readonly database: Database) {
     this.registry = new RegistryDependencies(database);
     this.runs = new RunDependencies(database, this.registry);
+  }
+
+  createRuntime(config: ApiConfig): RuntimeAdapter {
+    if (!config.openai_api_key) {
+      return new UnavailableRuntime();
+    }
+    return OpenAiRuntime.create(config.openai_api_key, this.createManagedTools(config));
+  }
+
+  createManagedTools(config: ApiConfig) {
+    const transactions = this.database.transactions;
+    const encryption = config.credential_encryption;
+    const credentials = new CredentialService(
+      new CredentialRepository(transactions),
+      this.registry.subjects,
+      encryption && new CredentialCipher(encryption.key, encryption.key_id),
+    );
+    return new ManagedMcp(
+      this.registry.tools,
+      new McpServerRepository(transactions, transactions, this.registry.tools),
+      credentials,
+      new McpEgressPolicy(config.mcp.allowed_origins, config.mcp.allow_loopback),
+      config.tool_timeout_ms,
+      config.idempotent_tool_ids,
+    );
   }
 
   async createCoordinator(mappings: TenantMapping[], signal: AbortSignal) {
@@ -48,9 +81,7 @@ export class ExecutionRoles {
     drain_ms: number,
     shutdown_signal: AbortSignal,
   ): Promise<void> {
-    const execution = new RunExecution(
-      new RunAttemptService(this.database.transactions, this.runs.runs, this.runs.attempts), runtime,
-    );
+    const execution = new RunExecution(this.runs.attempt_service, runtime);
     const failed = new AbortController();
     const signal = AbortSignal.any([failed.signal, shutdown_signal]);
     const tasks = mappings.map((mapping) => this.runWorker(mapping, execution, drain_ms, signal, failed));

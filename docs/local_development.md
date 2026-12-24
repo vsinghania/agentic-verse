@@ -51,7 +51,7 @@ The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the v
 
 ## Standalone execution
 
-The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup, security settings and opt-in transport verification.
+The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
 
 ## HTTP tracing
 
@@ -78,4 +78,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0 and M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0 and M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.

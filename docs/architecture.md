@@ -43,6 +43,16 @@ Runtime adapters share the bounded JSON contract and own their error codes. Exec
 
 The [M2 execution guide](m2_execution.md) defines the routes, schema, ownership, configuration and verification commands. Later lifecycle and session designs remain roadmap scope.
 
+## M3 standalone execution
+
+Migration 0009 brings the implemented inventory to 17 business tables. Sessions would bring the future total to 18. The [M3 guide](m3_execution.md) documents the worker contract, defaults and limits. The [M2 guide](m2_execution.md) describes the original execution foundation.
+
+The entry agent controls final output. Graph pins retain optional delegation descriptions and strict JSON output schemas. OpenAI Agents runs the reasoning loop and same-runtime agent-as-tool calls. The worker rejects handoff edges, Codex and mixed runtimes before provider dispatch. Deterministic orchestration belongs in El Capitan workflows.
+
+API admission snapshots the entry scheduling policy in the outbox. The original task key, input, definition and policy survive uncertain submission. Existing El Capitan tasks supply their own scheduling policy. The worker enforces cumulative root and placement budgets across attempts and delegates. Native turn limits apply per SDK execution. The worker reserves estimated input and capped output before dispatch, including concurrent siblings, then settles the reservation against observed usage. An optional entry run timeout becomes the El Capitan task deadline. The SDK supplies the capped attempt signal. Reconciliation maps engine failure code `task_timeout` to the run error and terminal event while preserving committed results.
+
+A new attempt receives scoped facts from durable invocation records and a recovery instruction. Unfinished work becomes unknown on takeover or abandonment. Zero durable starts and zero invocation rows permit empty recovery facts. A discrepancy blocks dispatch. The model can select a new action or deliberately retry a supported prior operation. External effects can duplicate. A stable key only helps when the remote implementation honors it. Standalone recovery uses no checkpoint table.
+
 ## 1. Deployment and boundaries
 
 AgenticVerse is an independently usable, multi-tenant agent runtime in Dark's wider modular architecture. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
@@ -65,7 +75,7 @@ Resolve entire transitive graph at session creation or standalone run creation; 
 
 Reserved platform tenant hosts global registry. First global reference implicitly imports tenant-local identity and version/dependencies; idempotent concurrency-safe copy, provenance source_agent_id/source_agent_version_id, local version numbering independent. Existing copy used thereafter; no explicit import endpoint or automatic upgrades. Explicit upgrade makes a new local version, no impact on pinned sessions. Never copy platform secrets; bind tenant credentials/permissions. Validate graph and resource access, bound cycles as supported by runtimes.
 
-Same-runtime native SDK handoffs/tool agents; cross-runtime delegation via adapter/tool within same run, no cross-runtime handoff or separately scheduled child. Final controlling agent, not last delegated tool agent, sets continuation.
+M3 supports same-runtime agent tools. Native handoffs are parked. Cross-runtime delegation is deferred to M5. The controlling agent sets future session continuation.
 
 ## 3. Tenancy, tools and credentials
 
@@ -75,9 +85,9 @@ MCP-first external integrations, built-in tools as supported. Tools are first-cl
 
 Credential binding at MCP server/connection level; tenant service credentials or subject-specific credentials. Resolve live, never silently fall back from missing subject credential to tenant credential. Secure encrypted secret storage/reference, rotation/revocation. None/static bearer or API key first, pre-execution OAuth consent/refresh later, no mid-run interactive consent or own OAuth authorization server. Discover with appropriate credential scope (don't expose subject-specific access to another subject).
 
-Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Known completed effects and uncertain effects matter for safe_only replay; idempotent label alone cannot make regenerated parameters safe. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
+Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Recovery includes completed and uncertain effects. A trusted per-tool contract and matching original arguments and binding are required for key reuse. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
 
-## 4. Data model — 18 application tables
+## 4. Data model — 17 implemented tables and future sessions
 
 PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/policies/payload/usage; relational keys for ownership, identity, state and order. Logical separation of event plane, same DB initially; minimal event indexes. Partition/archive or add event storage only when measured. Explicit schema migrations. Target inventory, not all M0 DDL.
 
@@ -94,13 +104,13 @@ PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/polici
 | 9 | sessions | Subject, pinned graph, entry/last active node, continuation policy, committed runtime_state, pause/state, active_run_id, next_run_sequence. |
 | 10 | runs | Request/response, nullable session/sequence, entry/final node, standalone graph, input/output, status, source, workflow/task refs, submission idempotency, execution options, error/times. |
 | 11 | run_attempts | Run/attempt identity/ordinal, El Capitan identity/fence correlation, status, usage, error/times. |
-| 12 | agent_invocations | Attempt, parent invocation and delegated tool linkage, node/version nullable inline, entry/delegation/handoff, status, input/output/usage/error/times. |
+| 12 | agent_invocations | Attempt, parent invocation and delegated tool linkage, node/version nullable inline, entry/delegation, status, input/output/error/times. |
 | 13 | tool_invocations | Agent invocation, nullable tool ID for native/agent tool, native call ref, kind/name/server, args/result, effective retry safety, stable operation ID, status/error/times. |
 | 14 | run_events | Canonical ordered events, run/sequence unique, tenant/attempt, type/payload/time. |
 | 15 | raw_run_events | Native events, attempt/sequence unique, tenant/runtime/type, redacted payload/time, independent retention. |
 | 16 | dispatch_outbox | API-originated eligibility/dispatch, run/tenant, status/attempts/due time, reservation expiry/identity, last error/times. |
 | 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/timestamps. |
-| 18 | model_invocations | Attempt, optional agent invocation, provider/model/request/call ref, nullable redacted input/output, usage/cost estimate, status/error/times. |
+| 18 | model_invocations | Attempt, owning agent invocation, model and response reference, bounded input/output, nullable usage, status/error/times. |
 
 Enforce tenant-aware FKs, uniqueness for session sequence, external task identity, request idempotency, version, tool identity, import provenance. Entry node can be unset before queued run admission, fixed before first execution and across retries. Use actual runtime/provider correlation IDs scoped appropriately. Usage includes failed attempts; don't double-count inclusive parent totals and children. Individual model calls only when observable; else aggregate attempt usage. Cost estimates not billing.
 
@@ -112,19 +122,19 @@ One asynchronous path. POST /sessions pins graph, no workflow or model execution
 
 AgenticVerse-originated: create run and dispatch outbox atomically when eligible. Coordinator owns session admission, dispatch, reconciliation/cleanup; submit a standalone El Capitan task with the stable run ID as its idempotency key. Existing El Capitan workflow: directly consume agenticverse.execute, upsert run by verified tenant + task identity; no nested workflow. The v1 task contract uses {kind: existing_run, run_id} for an API-originated run and {kind: agent, agent, input, subject_external_ref?} for El Capitan-originated execution. A session variant is deferred to M4. Success {run_id, output}; failures via EC protocol. External task with busy session queues and durably suspends using existing checkpoint/wait, releases worker; coordinator resumes on eligibility and reconciles missed/racing notifications idempotently. Validate actual SDK contract.
 
-Run statuses: QUEUED, RUNNING, RETRYING, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED. Attempts: RUNNING, SUCCEEDED, FAILED, ABANDONED, INTERRUPTED, CANCELLED. Session active_run_id/next_run_sequence; short DB transactions enforce FIFO; no runtime-long lock. Retries retain slot. Interrupted unsafe outcome pauses session until explicitly resolved/resumed. Known normal terminal outcome releases slot; continue with last committed state. Entry node resolved at admission via entry_agent default or last_active continuation; fixed across retries and initial committed state. Human-in-loop deferred; future resume returns to exact requesting invocation regardless of continuation policy.
+Run statuses: QUEUED, RUNNING, RETRYING, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED. Attempts: RUNNING, SUCCEEDED, FAILED, ABANDONED, INTERRUPTED, CANCELLED. Session active_run_id/next_run_sequence; short DB transactions enforce FIFO; no runtime-long lock. Retries retain slot. Future session interruption can pause admission until explicitly resolved. Known normal terminal outcome releases slot; continue with last committed state. Entry node resolved at admission via entry_agent default or last_active continuation; fixed across retries and initial committed state. Human-in-loop deferred; future resume returns to exact requesting invocation regardless of continuation policy.
 
-El Capitan owns retry scheduling, backoff, lease authority. AgenticVerse owns attempt/fence-aware domain writes, safe retry decision and committed results. Persist run/attempt/session pointer/final node/terminal event consistently before reporting success. Duplicate task delivery returns prior output, never re-executes succeeded run. Reconcile exhausted, permanently failed or cancelled tasks into run state. Reassigned worker inspects previous invocations; unsafe replay interrupts rather than continuing blindly. No duplicate retry scheduler or exactly-once claim. Hierarchical run/agent/tenant budgets and concurrency; previous attempts count; acknowledge runtime enforcement/observability limitations.
+El Capitan owns retry scheduling, backoff and lease authority. AgenticVerse owns fenced domain writes, recovery context and committed results. Persist run/attempt/session pointer/final node/terminal event consistently before reporting success. Duplicate task delivery returns prior output, never re-executes succeeded run. Reconcile exhausted, permanently failed or cancelled tasks into run state. A reassigned worker inspects previous invocations. It distinguishes known outcomes from uncertainty and gives the model a bounded recovery context. Previous attempts count toward runtime budgets. Tenant quotas are deferred.
 
 ## 6. Adapter, state and event contract
 
-Minimal adapter interface: execute(request, context): Promise<RuntimeResult>. Request has typed graph/entry/input/committed state/limits/context. Shared services for recording, managed tool execution, cancellation and cross-runtime delegation. Result output, final controlling node, new runtime state, usage. SDK owns reasoning loop, native delegation/handoff, serialization and sandbox. Reject unsupported critical configuration; record actual events only.
+Minimal adapter interface: execute(request, context): Promise<RuntimeResult>. Request has typed graph/entry/input/committed state/limits/context. Shared services handle recording, managed tool execution and cancellation. Standalone results include output and final controlling node. SDKs own their reasoning loops and native delegation. Future session runtimes own state serialization and sandbox lifecycle. Reject unsupported critical configuration; record actual events only.
 
-Managed tool execution awaits authorization/credential/budget checks and intent persistence, executes external effect, persists outcome, returns to SDK. Observation hooks are not execution gates. Correlate nested agent runs and originating tool/model calls; unknown side effect after crash may interrupt. Do not infer safety from failure code alone.
+Managed tool execution awaits authorization/credential/budget checks and intent persistence, executes external effect, persists outcome, returns to SDK. Observation hooks are not execution gates. Correlate nested agent runs and originating tool/model calls. An interrupted external effect remains unknown until independently verified.
 
-Redacted raw native events separately in raw_run_events, attempt-scoped, batches; canonical normalization may be many-to-one. Canonical lifecycle events persisted immediately, batch text deltas (~100–200 ms configurable), flush before subsequent lifecycle, persist before streaming. PostgreSQL LISTEN/NOTIFY wake hint and sequence query/poll/replay; not durable notifications alone. Per-run ordering/fence checks and no silent cursor gaps. No Redis/Kafka requirement in V1.
+Redacted raw native events separately in raw_run_events, attempt-scoped, batches; canonical normalization may be many-to-one. Canonical lifecycle events persisted immediately, batch text deltas (~100–200 ms configurable), flush before subsequent lifecycle, persist before streaming. M3 uses bounded PostgreSQL polling and sequence replay. LISTEN/NOTIFY could provide future wake hints. Per-run ordering/fence checks and no silent cursor gaps. No Redis/Kafka requirement in V1.
 
-Runtime-specific continuation state in sessions.runtime_state (JSONB/ref), committed only alongside successful run; preserve previous state on failure. Isolate staged state per attempt, not in-place mutation of a committed remote thread. Shared artifacts for large state/files. SDK history distinct from UI conversation and raw diagnostic trail; do not reconstruct state from logs. Prove Codex thread/workspace restoration on another worker. Delegated calls invocation-scoped unless explicit continuation semantics; manage context transfer.
+Future runtime-specific continuation state in sessions.runtime_state (JSONB/ref), committed only alongside successful run; preserve previous state on failure. Isolate staged state per attempt, not in-place mutation of a committed remote thread. Shared artifacts for large state/files. SDK history distinct from UI conversation and raw diagnostic trail; do not reconstruct state from logs. Prove Codex thread/workspace restoration on another worker. Delegated calls invocation-scoped unless explicit continuation semantics; manage context transfer.
 
 ## 7. APIs (versioned contract direction)
 
