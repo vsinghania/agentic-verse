@@ -64,6 +64,13 @@
       "when": 1798068844915,
       "tag": "0008_m2_terminal_observation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798118850162,
+      "tag": "0009_m3_invocations",
+      "breakpoints": true
     }
   ]
 }

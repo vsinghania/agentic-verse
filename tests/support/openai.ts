@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+
+import { OpenAIProvider } from '@openai/agents';
+import OpenAI from 'openai';
+
+type Step = {
+  text?: string;
+  calls?: { name: string; arguments: string; call_id: string }[];
+  missing_usage?: boolean;
+  interrupted?: boolean;
+  usage?: { input_tokens: number; output_tokens: number; total_tokens: number };
+  before?: (signal: AbortSignal) => Promise<void>;
+};
+
+export class OpenAiFixture {
+  readonly requests: Record<string, unknown>[] = [];
+  readonly provider = new OpenAIProvider({
+    openAIClient: new OpenAI({ apiKey: 'fixture', maxRetries: 0, fetch: this.fetch.bind(this) }),
+  });
+
+  constructor(private readonly steps: Step[]) {}
+
+  private async fetch(_url: string | URL | Request, init?: RequestInit): Promise<Response> {
+    assert.equal(typeof init?.body, 'string');
+    const body = JSON.parse(String(init?.body));
+    this.requests.push(body);
+    const step = this.steps.shift();
+    assert.ok(step, 'Unexpected model call');
+    assert.ok(init?.signal);
+    await step.before?.(init.signal);
+    const id = 'resp_' + this.requests.length;
+    const output = step.calls?.map((call, index) => ({
+      type: 'function_call',
+      status: 'completed',
+      id: id + '_' + index,
+      ...call,
+    })) ?? [{
+      type: 'message',
+      id: id + '_message',
+      role: 'assistant',
+      status: 'completed',
+      content: [{ type: 'output_text', text: step.text, annotations: [] }],
+    }];
+    const response = {
+      id,
+      status: 'completed',
+      output,
+      usage: step.missing_usage ? null : step.usage ?? { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+    };
+    if (!body.stream) {
+      return Response.json(response);
+    }
+    const events: object[] = [{ type: 'response.created', response: { id, output: [] } }];
+    if (step.text) {
+      events.push({
+        type: 'response.output_text.delta',
+        item_id: id + '_message',
+        output_index: 0,
+        content_index: 0,
+        delta: step.text,
+      });
+    }
+    if (!step.interrupted) {
+      events.push({ type: 'response.completed', response });
+    }
+    const stream = events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join('');
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  }
+}

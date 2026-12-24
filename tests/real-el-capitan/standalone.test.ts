@@ -20,6 +20,9 @@ import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client
 import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
 import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { Config } from '../../src/platform/config/config.js';
+import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
+import { OpenAiFixture } from '../support/openai.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
 const fixture_schema = z.array(z.strictObject({
@@ -73,13 +76,18 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   );
 
   const retry_seen = new Set<string>();
-  const runtime = new RuntimeFixture(async (execution, _call, request) => {
+  const deterministic = new RuntimeFixture(async (execution, _call, request) => {
     if (request.input === 'retry' && !retry_seen.has(execution.run_id)) {
       retry_seen.add(execution.run_id);
       throw new Error('first runtime attempt failed');
     }
   });
   const roles = new ExecutionRoles(database);
+  const provider = new OpenAiFixture([
+    { before: async () => { throw new Error('Transient failure'); } },
+    { text: 'recovered' },
+  ]);
+  const runtime = new OpenAiRuntime(provider.provider, roles.createManagedTools(Config.parse(database_fixture.env)));
   const shutdown = new AbortController();
   const coordinator = await roles.createCoordinator(mappings, shutdown.signal);
   const auth = { api_key: alpha.api_key };
@@ -87,7 +95,10 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const dispatch = new RunDispatchService(database.transactions, local.runs, local.attempts, local.outbox);
 
   const retry_admission = await request('/v1/runs', 202, {
-    ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input: 'prepared-replay' },
+    ...auth,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: { agent: { ...agent, config: { ...agent.config, limits: { max_attempts: 4, attempt_timeout_ms: 45_000 } } },
+      input: 'prepared-replay' },
   });
   const prepared = await dispatch.reserve(alpha.tenant_id);
   assert.ok(prepared);
@@ -97,8 +108,10 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     idempotency_key: retry_admission.id,
     definition: ExecuteDefinition.reference,
     input: { kind: 'existing_run', run_id: retry_admission.id },
-    execution_policy: ExecuteDefinition.policy,
+    execution_policy: prepared.policy,
   });
+  assert.equal(prepared.policy.max_attempts, 4);
+  assert.equal(prepared.policy.attempt_timeout_ms, 45_000);
   // Lose the acceptance after El Capitan commits. A new reservation replays the same request.
   await database.db.update(dispatch_outbox).set({ reserved_until: sql`now() - interval '1 second'` })
     .where(eq(dispatch_outbox.run_id, retry_admission.id));
@@ -123,7 +136,11 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     .where(eq(dispatch_outbox.run_id, conflicted.id));
   const services = [
     coordinator.run(shutdown.signal),
-    roles.runWorkers(mappings, runtime, 1000, shutdown.signal),
+    roles.runWorkers(mappings, {
+      execute: (input, execution) => input.input === 'provider-retry' || input.input === 'provider-permanent'
+        ? runtime.execute(input, execution)
+        : deterministic.execute(input, execution),
+    }, 1000, shutdown.signal),
   ];
   const service_result = Promise.all(services);
   void service_result.catch(() => shutdown.abort());
@@ -214,6 +231,33 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const step_run = await request(`/v1/runs/${step_result.run_id}`, 200, auth);
   assert.equal(step_run.el_capitan_workflow_run_id, workflow.run.id);
   assert.equal(step_run.el_capitan_task_id, node.task_id);
+
+  const recovery = await request('/v1/runs', 202, {
+    ...auth,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: { agent, input: 'provider-retry' },
+  });
+  const completed = await until(
+    () => request('/v1/runs/' + recovery.id, 200, auth), (run) => run.el_capitan_terminal_status === 'succeeded',
+  );
+  assert.equal(completed.output, 'recovered');
+  assert.match(String(provider.requests[1]?.instructions), /Recovery attempt 2/);
+  assert.equal((await alpha_client.tasks.get(completed.el_capitan_task_id)).attempt_count, 2);
+
+  const unsupported = await request('/v1/runs', 202, {
+    ...auth,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: {
+      agent: { ...agent, config: { ...agent.config, runtime: { kind: 'codex', model: 'fixture' } } },
+      input: 'provider-permanent',
+    },
+  });
+  const failed = await until(
+    () => request('/v1/runs/' + unsupported.id, 200, auth), (run) => run.el_capitan_terminal_status === 'failed',
+  );
+  assert.equal(failed.error.code, 'unsupported_graph');
+  assert.equal((await alpha_client.tasks.get(failed.el_capitan_task_id)).attempt_count, 1);
+  assert.equal(provider.requests.length, 2);
 
   for (const [input, attempts, code] of [['permanent', 1, 'runtime_failed'], ['exhaust', 3, 'execution_exhausted']] as const) {
     const submitted = await request('/v1/runs', 202, {

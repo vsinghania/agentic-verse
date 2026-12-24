@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 
 import { ElCapitanConfig } from '../el_capitan/el_capitan.schemas.js';
 import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
+import type { ApiConfig } from '../platform/config/config.js';
 import { Config, InvalidConfigurationError } from '../platform/config/config.js';
 import { Database } from '../platform/database/database.js';
 import { logger, Logging } from '../platform/logging/logger.js';
@@ -10,7 +11,7 @@ import { Tracing } from '../platform/tracing/tracing.js';
 export class BackgroundProcess {
   static async start(
     role: 'coordinator' | 'worker',
-    run: (database: Database, mappings: TenantMapping[], shutdown_ms: number, signal: AbortSignal) => Promise<void>,
+    run: (database: Database, mappings: TenantMapping[], shutdown_ms: number, signal: AbortSignal, config: ApiConfig) => Promise<void>,
   ): Promise<void> {
     dotenv.config({ quiet: true });
     let config;
@@ -45,7 +46,7 @@ export class BackgroundProcess {
     try {
       tracing = Tracing.start(config.tracing);
       database = Database.create(config.database);
-      await run(database, mappings, shutdown_ms, shutdown.signal);
+      await run(database, mappings, shutdown_ms, shutdown.signal, config);
     } catch (error) {
       if (!shutdown.signal.aborted) {
         process.exitCode = 1;

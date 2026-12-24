@@ -27,7 +27,7 @@ export class RunExecution implements RunExecutionInterface {
 
     let result: RuntimeResult;
     try {
-      result = await this.executeRuntime(admitted.run, admitted.owner, execution_signal);
+      result = await this.executeRuntime(context, admitted.run, admitted.owner, execution_signal);
     } catch (error) {
       execution_signal.throwIfAborted();
       if (error instanceof RunOwnershipLost) {
@@ -55,7 +55,12 @@ export class RunExecution implements RunExecutionInterface {
     return { run_id, output: result.output };
   }
 
-  private async executeRuntime(run: RunRecord, owner: AttemptOwner, execution_signal: AbortSignal): Promise<RuntimeResult> {
+  private async executeRuntime(
+    tenant: TenantIdentity,
+    run: RunRecord,
+    owner: AttemptOwner,
+    execution_signal: AbortSignal,
+  ): Promise<RuntimeResult> {
     execution_signal.throwIfAborted();
     const entry = run.graph.nodes.find((node) => node.node_id === run.entry_node_id);
     if (!entry) {
@@ -64,10 +69,13 @@ export class RunExecution implements RunExecutionInterface {
     const result = await this.runtime.execute(
       { graph: run.graph, entry_node_id: run.entry_node_id, input: run.input },
       {
+        tenant,
         tenant_id: run.tenant_id,
         subject_id: run.subject_id,
         run_id: run.id,
         attempt_id: owner.local_attempt_id,
+        attempt_number: owner.attempt_number,
+        recorder: this.attempts.createRecorder(owner, execution_signal),
         execution_signal,
         recordNativeEvent: (event) => this.recordObservation(owner, entry.runtime.kind, event, execution_signal),
       },
@@ -107,6 +115,12 @@ export class RunExecution implements RunExecutionInterface {
     }
     if (error instanceof PermanentRuntimeError && error.code === 'invalid_runtime_result') {
       return { code: 'invalid_runtime_result', message: 'The runtime produced an invalid result' };
+    }
+    if (error instanceof PermanentRuntimeError && error.code === 'runtime_limit_exceeded') {
+      return { code: error.code, message: 'The run exceeded its execution limits' };
+    }
+    if (error instanceof PermanentRuntimeError && error.code === 'unsupported_graph') {
+      return { code: error.code, message: 'The pinned graph requires unsupported runtime capabilities' };
     }
     return { code: 'runtime_failed', message: 'The runtime attempt failed' };
   }

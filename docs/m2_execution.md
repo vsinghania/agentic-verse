@@ -1,6 +1,6 @@
 # M2 standalone execution
 
-Apply the explicit migrations before starting any role. Migration `0007_m2_execution` adds five tables to the nine-table control plane. Migration `0008_m2_terminal_observation` adds a nullable engine terminal observation and a partial index for unconfirmed bound runs. Existing run identities, associations and counts are retained.
+This guide describes the M2 baseline. See the [M3 guide](m3_execution.md) for the current worker and migration. Apply the explicit migrations before starting any role. Migration `0007_m2_execution` adds five tables to the nine-table control plane. Migration `0008_m2_terminal_observation` adds a nullable engine terminal observation and a partial index for unconfirmed bound runs. Existing run identities, associations and counts are retained.
 
 | Table | Responsibility |
 | --- | --- |

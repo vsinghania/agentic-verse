@@ -20,6 +20,7 @@ export const tools = pgTable('tools', {
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+  unique('tools_tenant_identity').on(table.tenant_id, table.id),
   unique('tools_server_native_name').on(table.tenant_id, table.mcp_server_id, table.native_name),
   index('tools_list').on(table.tenant_id, table.id),
   foreignKey({

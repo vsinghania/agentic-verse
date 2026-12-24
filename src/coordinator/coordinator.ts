@@ -78,7 +78,7 @@ export class Coordinator {
   ): Promise<void> {
     const fields = { tenant_id: reservation.tenant_id, run_id: reservation.run_id };
     try {
-      const submission = await gateway.submitRun(reservation.run_id, signal);
+      const submission = await gateway.submitRun(reservation.run_id, signal, reservation.policy);
       const diagnostic = await this.dispatch.finish(reservation, submission.outcome);
       span.setAttribute('dispatch.outcome', submission.outcome.kind);
       if (!signal.aborted && (diagnostic || submission.outcome.kind !== 'accepted')) {

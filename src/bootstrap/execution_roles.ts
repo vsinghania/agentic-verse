@@ -1,3 +1,12 @@
+import { CredentialCipher } from '../credential/credential_cipher.js';
+import { CredentialService } from '../credential/credential_service.js';
+import { CredentialRepository } from '../credential/repositories/credential_repository.js';
+import { ManagedMcp } from '../mcp_server/adapters/managed_mcp.js';
+import { McpEgressPolicy } from '../mcp_server/adapters/mcp_egress_policy.js';
+import { McpServerRepository } from '../mcp_server/repositories/mcp_server_repository.js';
+import type { ApiConfig } from '../platform/config/config.js';
+import { OpenAiRuntime } from '../runtime/adapters/openai_runtime.js';
+import { UnavailableRuntime } from '../runtime/adapters/unavailable_runtime.js';
 import { Coordinator } from '../coordinator/coordinator.js';
 import type { TaskGateway } from '../coordinator/task_gateway_interface.js';
 import { ElCapitanClient } from '../el_capitan/adapters/el_capitan_client.js';
@@ -20,6 +29,31 @@ export class ExecutionRoles {
   constructor(private readonly database: Database) {
     this.registry = new RegistryDependencies(database);
     this.runs = new RunDependencies(database, this.registry);
+  }
+
+  createRuntime(config: ApiConfig): RuntimeAdapter {
+    if (!config.openai_api_key) {
+      return new UnavailableRuntime();
+    }
+    return OpenAiRuntime.create(config.openai_api_key, this.createManagedTools(config));
+  }
+
+  createManagedTools(config: ApiConfig) {
+    const transactions = this.database.transactions;
+    const encryption = config.credential_encryption;
+    const credentials = new CredentialService(
+      new CredentialRepository(transactions),
+      this.registry.subjects,
+      encryption && new CredentialCipher(encryption.key, encryption.key_id),
+    );
+    return new ManagedMcp(
+      this.registry.tools,
+      new McpServerRepository(transactions, transactions, this.registry.tools),
+      credentials,
+      new McpEgressPolicy(config.mcp.allowed_origins, config.mcp.allow_loopback),
+      config.tool_timeout_ms,
+      config.idempotent_tool_ids,
+    );
   }
 
   async createCoordinator(mappings: TenantMapping[], signal: AbortSignal) {

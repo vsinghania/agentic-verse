@@ -71,6 +71,7 @@ export class AgentGraph {
         to_node_id: `${node_id}/${edge.placement}`,
         kind: edge.kind,
         placement: edge.placement,
+        description: edge.description,
       };
       this.graph.edges.push(reference);
       reference.to_node_id = await this.visitNode(edge.agent, reference.to_node_id, tenant_id, edge.kind);
@@ -121,6 +122,7 @@ export class AgentGraph {
       instructions: config.instructions,
       tools: config.tools,
       limits: config.limits,
+      output_schema: config.output_schema,
       instruction_policies,
     };
     this.snapshot_bytes += Buffer.byteLength(JSON.stringify(node));

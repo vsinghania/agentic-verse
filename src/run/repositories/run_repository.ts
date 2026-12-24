@@ -226,11 +226,30 @@ export class RunRepository implements RunRepositoryInterface {
     });
   }
 
+  async listEvents(tenant_id: string, id: string, after: bigint, limit: number) {
+    const rows = await this.connections.getConnection().select({
+      sequence: run_events.sequence,
+      attempt_id: run_events.attempt_id,
+      event_type: run_events.event_type,
+      payload: run_events.payload,
+    }).from(run_events).where(and(
+      eq(run_events.tenant_id, tenant_id),
+      eq(run_events.run_id, id),
+      gt(run_events.sequence, after),
+    )).orderBy(run_events.sequence).limit(limit);
+    return rows.map((row) => ({
+      ...row,
+      sequence: row.sequence.toString(),
+      payload: execution_json.parse(row.payload),
+    }));
+  }
+
   async appendRunEvent(
     run: RunIdentity,
     event_type: RunEventType,
     attempt_id?: string,
     error_code?: RunError['code'],
+    payload: JsonValue = {},
   ): Promise<void> {
     const transaction = this.connections.requireTransaction();
     const [row] = await transaction.update(runs).set({ next_event_sequence: sql`${runs.next_event_sequence} + 1` })
@@ -244,7 +263,7 @@ export class RunRepository implements RunRepositoryInterface {
       attempt_id,
       event_type,
       sequence: row.next - 1n,
-      payload: error_code ? { error_code } : {},
+      payload: error_code ? { error_code } : payload,
     });
   }
 

@@ -29,6 +29,10 @@ const environment_schema = z.object({
     return url !== null && url.origin === origin && (url.protocol === 'https:' || url.protocol === 'http:');
   })).max(32)),
   MCP_ALLOW_LOOPBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  OPENAI_API_KEY: z.string().min(1).max(512).regex(/^[!-~]+$/).optional(),
+  MCP_IDEMPOTENT_TOOL_IDS: z.string().default('').transform((value) => value.split(',').filter(Boolean))
+    .pipe(z.array(z.uuid()).max(64)),
+  MCP_TOOL_TIMEOUT_MS: integerSetting(100, 60_000).prefault('10000'),
   MCP_DISCOVERY_TIMEOUT_MS: integerSetting(100, 10_000).prefault('5000'),
   DB_POOL_MAX: integerSetting(1, 50).prefault('5'),
   DB_CONNECT_TIMEOUT_MS: integerSetting(1, 10_000).prefault('1000'),
@@ -69,6 +73,9 @@ export interface ApiConfig {
   readonly mcp: Readonly<{ allowed_origins: readonly string[]; allow_loopback: boolean; timeout_ms: number }>;
   readonly credential_encryption: Readonly<{ key: string; key_id: string }> | undefined;
   readonly tracing: TracingConfig;
+  readonly openai_api_key: string | undefined;
+  readonly tool_timeout_ms: number;
+  readonly idempotent_tool_ids: readonly string[];
 }
 
 export class Config {
@@ -82,6 +89,9 @@ export class Config {
     const values = result.data;
     return {
       environment: values.NODE_ENV,
+      openai_api_key: values.OPENAI_API_KEY,
+      tool_timeout_ms: values.MCP_TOOL_TIMEOUT_MS,
+      idempotent_tool_ids: values.MCP_IDEMPOTENT_TOOL_IDS,
       http: {
         host: values.HOST,
         port: values.PORT,

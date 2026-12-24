@@ -1,4 +1,5 @@
 import type { AgentSelector, PinnedGraph, VersionPage } from '../agent/agent.types.js';
+import type { Invocation } from '../runtime/invocation.types.js';
 import type { JsonValue } from '../lib/json.types.js';
 
 export const RUN_STATUSES = ['QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'FAILED'] as const;
@@ -18,7 +19,7 @@ export interface RunCreate {
 }
 
 export interface RunError {
-  code: 'runtime_unavailable' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
+  code: 'runtime_unavailable' | 'runtime_limit_exceeded' | 'unsupported_graph' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
     'execution_exhausted' | 'execution_skipped';
   message: string;
 }
@@ -80,14 +81,36 @@ export interface AttemptOwner extends AttemptIdentity {
   tenant_id: string;
   run_id: string;
   local_attempt_id: string;
+  attempt_number: number;
 }
 
 export type RunTaskInput = { kind: 'existing_run'; run_id: string } | ({ kind: 'agent' } & RunCreate);
 export type AttemptPage = VersionPage;
 export type RunEventType = 'run.queued' | 'attempt.started' | 'attempt.failed' | 'attempt.abandoned' |
+  'text.delta' | 'text.final' | `${'agent' | 'model' | 'tool'}.${'started' | 'completed' | 'failed' | 'unknown'}` |
   'attempt.succeeded' | 'run.succeeded' | 'run.failed';
 
+export interface SubmissionPolicy {
+  max_attempts: number;
+  max_suspensions: number;
+  attempt_timeout_ms: number;
+  retry_base_ms: number;
+  retry_cap_ms: number;
+}
+
+export type InvocationView =
+  | Exclude<Invocation, { kind: 'tool' }>
+  | Omit<Extract<Invocation, { kind: 'tool' }>, 'binding_hash'>;
+
+export interface RunEvent {
+  sequence: string;
+  event_type: string;
+  attempt_id: string | null;
+  payload: JsonValue;
+}
+
 export interface DispatchReservation {
+  policy: SubmissionPolicy;
   id: string;
   tenant_id: string;
   run_id: string;

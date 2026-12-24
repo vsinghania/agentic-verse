@@ -8,13 +8,13 @@ import { ExecuteDefinition } from './execute_definition.js';
 export class ElCapitanDispatch implements TaskGateway {
   constructor(private readonly tasks: TaskClientInterface, private readonly definition_version_id: string) {}
 
-  async submitRun(run_id: string, signal: AbortSignal): Promise<TaskSubmission> {
+  async submitRun(run_id: string, signal: AbortSignal, policy = ExecuteDefinition.policy): Promise<TaskSubmission> {
     try {
       const { task } = await this.tasks.submit({
         definition: ExecuteDefinition.reference,
         input: { kind: 'existing_run', run_id },
         idempotency_key: run_id,
-        execution_policy: ExecuteDefinition.policy,
+        execution_policy: policy,
       }, { signal });
       this.verifyTask(task, task.id);
       if (task.workflow_run_id !== undefined) {

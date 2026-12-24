@@ -3,7 +3,8 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { Id } from '../../lib/id.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
-import type { DispatchReservation } from '../run.types.js';
+import { submission_policy } from '../run.schemas.js';
+import type { DispatchReservation, SubmissionPolicy } from '../run.types.js';
 import { dispatch_outbox, runs } from './run.schema.js';
 import type { DispatchRejection, DispatchRepositoryInterface, DispatchRetryReason } from './dispatch_repository_interface.js';
 
@@ -22,8 +23,8 @@ export class DispatchRepository implements DispatchRepositoryInterface {
     return row?.tenant_id;
   }
 
-  async enqueue(tenant_id: string, run_id: string): Promise<void> {
-    await this.connections.requireTransaction().insert(dispatch_outbox).values({ tenant_id, run_id });
+  async enqueue(tenant_id: string, run_id: string, policy: SubmissionPolicy): Promise<void> {
+    await this.connections.requireTransaction().insert(dispatch_outbox).values({ tenant_id, run_id, policy });
   }
 
   async reserve(tenant_id: string, lease_ms: number): Promise<DispatchReservation | undefined> {
@@ -31,6 +32,7 @@ export class DispatchRepository implements DispatchRepositoryInterface {
     const [candidate] = await transaction.select({
       id: dispatch_outbox.id,
       run_id: dispatch_outbox.run_id,
+      policy: dispatch_outbox.policy,
       prepared_count: dispatch_outbox.attempt_count,
     }).from(dispatch_outbox).innerJoin(runs, and(
       eq(runs.tenant_id, dispatch_outbox.tenant_id),
@@ -53,7 +55,7 @@ export class DispatchRepository implements DispatchRepositoryInterface {
       reserved_until: sql`clock_timestamp() + ${lease_ms} * interval '1 millisecond'`,
       updated_at: sql`now()`,
     }).where(and(eq(dispatch_outbox.tenant_id, tenant_id), eq(dispatch_outbox.id, candidate.id)));
-    return { ...candidate, tenant_id, reservation_id };
+    return { ...candidate, policy: submission_policy.parse(candidate.policy), tenant_id, reservation_id };
   }
 
   async lockReservation(reservation: DispatchReservation, expected_prepared_count: number): Promise<boolean> {

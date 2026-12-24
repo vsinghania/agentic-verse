@@ -14,7 +14,7 @@ export class RunDependencies {
   constructor(database: Database, registry: RegistryDependencies) {
     const transactions = database.transactions;
     this.runs = new RunRepository(transactions);
-    this.attempts = new RunAttemptRepository(transactions);
+    this.attempts = new RunAttemptRepository(transactions, this.runs);
     this.outbox = new DispatchRepository(transactions);
     this.admission = new RunService(
       transactions,

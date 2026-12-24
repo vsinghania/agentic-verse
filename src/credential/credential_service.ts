@@ -4,7 +4,7 @@ import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../lib/app_error.js';
 import type { CredentialCipher } from './credential_cipher.js';
 import type { SubjectServiceInterface } from '../subject/subject_service_interface.js';
-import type { TenantContext } from '../tenant/tenant.types.js';
+import type { TenantContext, TenantIdentity } from '../tenant/tenant.types.js';
 import type { CredentialRepositoryInterface } from './repositories/credential_repository_interface.js';
 import type { CredentialBinding, CredentialInput, CredentialRotation } from './credential.types.js';
 import type { CredentialResolver, CredentialServiceInterface } from './credential_service_interface.js';
@@ -86,7 +86,7 @@ export class CredentialService implements CredentialServiceInterface, Credential
     return revoked;
   }
 
-  async resolveCredential(context: TenantContext, binding: CredentialBinding, origin: string): Promise<Headers> {
+  async resolveCredential(context: TenantIdentity, binding: CredentialBinding, origin: string): Promise<Headers> {
     if (binding.scope === 'subject') {
       await this.subjects.requireActiveSubject(context, binding.subject_id);
     }

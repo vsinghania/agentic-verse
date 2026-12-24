@@ -59,13 +59,13 @@ An agent create body contains `name`, optional `description` and `config`. Versi
 }
 ```
 
-The `openai_agents` runtime shape accepts an optional `temperature`. The `codex` runtime shape accepts optional `reasoning_effort` of `low`, `medium` or `high`. These are configuration contracts. Runtime adapters arrive in later milestones.
+The `openai_agents` runtime shape accepts an optional `temperature`. The `codex` runtime shape accepts optional `reasoning_effort` of `low`, `medium` or `high`. See the [M3 guide](m3_execution.md) for OpenAI execution, scheduling defaults and runtime limits.
 
 Each permission is `{ "tool_id": "<tenant tool UUID>", "permission": "allow" }`. Omitted tools have no grant. Each edge has a unique `placement` within its parent, a `kind` of `handoff` or `delegation`, and an `agent` selector. Use `{ "kind": "registered", "scope": "local", "id": "<UUID>", "version": 1 }` for a registered agent (`scope` defaults to `local` and omitted `version` resolves the default), or `{ "kind": "inline", "config": { ... } }` for an inline agent. Handoffs require the same runtime. Bounded cycles are supported for registered OpenAI Agents handoff paths. Resolution retains distinct node placements and pins instruction text and immutable agent version IDs. Tool definitions and security checks stay live.
 
 Platform tenant keys publish global agents through the regular agent routes. Customers can browse the registry. Graph resolution with `scope: "global"` imports a portable definition and its transitive exact dependencies into the customer's tenant. For M1 portable definitions exclude tool and instruction policy IDs throughout the graph. There is no automatic binding by name. Existing copies retain their local defaults. An explicit upgrade takes `{ "source_version": 2 }`, advances that local agent, and preserves previous versions and transitive dependency defaults. If an exact source version already exists because of a dependency import, upgrade can select that existing local version. After local-authored configuration becomes the default, an upgrade must choose a source ordinal higher than any already imported for that agent.
 
-The M1 graph resolver is an internal service operation. The integration tests call it directly. Session or run admission will call it in later milestones.
+Run admission uses the internal graph resolver to pin an immutable graph.
 
 ## HTTP routes
 

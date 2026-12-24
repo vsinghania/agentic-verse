@@ -1,4 +1,4 @@
-export type RuntimeErrorCode = 'runtime_unavailable' | 'runtime_failed' | 'invalid_runtime_result';
+export type RuntimeErrorCode = 'runtime_unavailable' | 'unsupported_graph' | 'runtime_limit_exceeded' | 'runtime_failed' | 'invalid_runtime_result';
 
 export class PermanentRuntimeError extends Error {
   constructor(readonly code: RuntimeErrorCode, options?: ErrorOptions) {

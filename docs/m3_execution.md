@@ -1,0 +1,89 @@
+# M3 standalone OpenAI Agents execution
+
+Apply migration `0009_m3_invocations` with `npm run db:migrate` before deploying the API, coordinator and worker. Follow the [M2 setup](m2_execution.md) for tenant mappings, credentials, RabbitMQ and the execute definition. The migration adds agent, tool and model invocation tables, a tenant-aware tool identity constraint and a policy snapshot on each outbox row. Existing rows receive the original M2 policy. Deploy all roles together so every coordinator reads the stored policy.
+
+## Worker configuration
+
+Supply `OPENAI_API_KEY` through the worker secret environment. Without it, the worker returns `runtime_unavailable`. Use the same MCP origin allowlist and credential encryption settings as the API. `MCP_TOOL_TIMEOUT_MS` defaults to 10,000 ms and accepts 100–60,000 ms. `MCP_IDEMPOTENT_TOOL_IDS` is an optional comma-separated list of at most 64 trusted tool UUIDs. Keep this list consistent across workers.
+
+The lockfile pins `@openai/agents@0.25.0`, `openai@7.82.1` and `ajv@8.20.0`. The Agents package integrity is `sha512-oyqif6T7CNG6FnUZPk7arm/eUk0ZO/tbwHEa8o3Le00lHctmjbHl16frda4hn72Zhe66DAufb9TF/3J44o4vuQ==`. Use Node 22 and `npm ci`. The worker uses the Responses API with SDK tracing disabled, `store: false` and zero SDK and HTTP retries. Keep SDK debug logging disabled. Service spans use the existing OpenTelemetry configuration.
+
+## Run example
+
+Post to `/v1/runs` with the tenant Bearer key and a unique `Idempotency-Key`. The entry node receives a string directly or JSON text for other inputs. The original value remains in run detail.
+
+```json
+{
+  "input": { "items": ["a", "b"] },
+  "agent": {
+    "kind": "inline",
+    "config": {
+      "runtime": { "kind": "openai_agents", "model": "gpt-4.1-mini" },
+      "instructions": "Ask the counter for the count and return it.",
+      "limits": { "max_attempts": 2, "attempt_timeout_ms": 45000, "max_model_invocations": 6 },
+      "output_schema": {
+        "type": "object",
+        "properties": { "count": { "type": "integer" } },
+        "required": ["count"],
+        "additionalProperties": false
+      },
+      "edges": [{
+        "kind": "delegation",
+        "placement": "counter",
+        "description": "Count items in the supplied list",
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": { "kind": "openai_agents", "model": "gpt-4.1-mini" },
+            "instructions": "Count the items."
+          }
+        }
+      }]
+    }
+  }
+}
+```
+
+The same config applies to registered versions and imported graphs. Each placement names one tool in its parent. The child receives its delegated input and its own instructions, policies and grants. The entry agent controls the final response. Native handoff, Codex and mixed-runtime graphs fail before model dispatch. The optional structured output schema supports closed objects with all fields required, arrays, strings, numbers, integers and booleans. It accepts up to 8 KiB, 100 fields and 12 JSON levels. The worker checks the result against the pinned schema and the 32 KiB run output bound.
+
+## Scheduling and limits
+
+The API snapshots the entry's scheduling settings before submission. `max_attempts` includes the initial attempt. It defaults to 3 and accepts 1–10. `attempt_timeout_ms` defaults to 30,000 and accepts 100–3,600,000 ms. Older `timeout_ms` values supply the attempt timeout. Supplying both names fails validation. The registration remains execute v1 with zero suspensions and 250/2,000 ms backoff. Existing El Capitan workflow tasks use their own scheduling policy. Workflow authors can read the agent version and set overrides when creating the task. Use a registered agent selector for M3 settings in external tasks because the v1 inline schema is frozen.
+
+The released El Capitan SDK 0.1.0 lacks `task_timeout_ms`. API admission rejects an explicit `run_timeout_ms` until the successor SDK and matching engine are available. External callers own their task policy. The overall deadline integration and terminal reconciliation gate remains pending.
+
+| Runtime setting | Default | Maximum |
+| --- | ---: | ---: |
+| max_turns | 12 | 128 |
+| max_agent_invocations | 32 | 128 |
+| max_model_invocations | 64 | 256 |
+| max_tool_invocations | 64 | 256 |
+| max_input_tokens | 128,000 | 1,000,000 |
+| max_output_tokens | 32,768 | 1,000,000 |
+| max_total_tokens | 160,000 | 1,000,000 |
+
+Each limit accepts positive integers. The SDK applies turns per agent execution. All other counts accumulate across retries, shared by the entry and every descendant. Each placement also consumes its own and ancestor budgets. Delegation consumes one parent tool call and one child agent invocation. The worker reserves starts synchronously before awaited intent writes. Root exhaustion fails permanently. A child limit can return a recoverable error to its parent.
+
+Each actual model response contributes usage once. The worker clamps requested output to the smaller of 4,096 tokens and remaining output and total allowances, including concurrent reservations. Provider usage can exceed the remaining budget, especially for input. An overshoot fails the run or affected delegate. Missing counters remain null and prevent further model calls in the affected scope. For interrupted requests with no response, budget accounting charges 32,768 input and 4,096 output tokens as an estimate. This estimate can undercount actual spend. The worker records only observed usage.
+
+## Managed MCP and recovery
+
+The worker advertises only selected tool IDs using `tool_` followed by the UUID without hyphens. Before each call it checks live availability, server state, schema, endpoint, binding, tenant and subject access. The execution subject supplies subject credentials. Discovery identity and tenant credentials never substitute for a missing subject binding. The transport enforces egress rules, limits response bytes and closes on every exit. An explicit MCP error becomes a safe failed result. A timeout or lost response after possible dispatch becomes unknown. The SDK receives a bounded error and can decide how to proceed.
+
+Only list tools with a documented required string `idempotency_key` parameter and verified remote deduplication. The adapter hides this parameter and supplies the original invocation ID. On recovery the model can select a previous operation with `retry_of`. The worker checks the same run, placement, tool, arguments and binding before reusing the key. Each fresh action gets a new ID. Retry classification alone grants no key support.
+
+Recovery starts a new SDK execution with the pinned graph and input. Runtime instructions ask the model to review prior effects and verify uncertainty. The input contains scoped JSON facts with prior model outputs, tool calls, results, errors and invocation links. The worker stops if required history is missing or recovery facts exceed 64 KiB. New reasoning can repeat external effects. A lost worker leaves unfinished invocations unknown on takeover. Every write checks the run lock, attempt and fence. Cancellation is cooperative and an already-dispatched request may still take effect.
+
+## Inspection and streaming
+
+Authenticated `GET /v1/runs/:id/agent-invocations`, `/tool-invocations` and `/model-invocations` accept the usual UUID cursor and page size. The tenant can inspect model-visible data. Keep prompts and tool payloads free of secrets. The recorder excludes provider metadata and headers, stores bounded request and response projections and rejects MCP responses containing the active connection credential. Invocation data remains with the run.
+
+Use `GET /v1/runs/:id/events` with optional decimal `Last-Event-ID`. Events include a run sequence, an attempt ID and a payload. The server reads committed pages of 50, polls at 250 ms when idle, sends heartbeats and closes at terminal status or after 60 seconds. Reconnect with the last processed sequence. A disconnect leaves execution active. Treat text deltas as provisional within the attempt. Get the authoritative result from run detail.
+
+Model observations retain SDK event names, safe native event names and bounded text projections. Batches flush at 150 ms, 32 events or the text size bound, and before model completion. A crash can lose unflushed observations. The entry model streams. Native child executions return a completed response through the SDK's non-streaming model interface. Raw diagnostics remain internal.
+
+## Verification
+
+The deterministic [SDK probe](../tests/unit/openai_sdk.test.ts) uses the actual Responses adapter with a local fetch fixture. It verifies raw usage, output clamping, streaming, structured output and observed parent start, tool start, child start/end, tool end and parent end ordering. The [PostgreSQL suite](../tests/integration/openai_runtime.test.ts) exercises awaited gates, correlation, recovery, MCP and replay. Hooks provide observations. The managed model and tool wrappers enforce policy.
+
+Run the [local checks](local_development.md) and `npm run test:el-capitan` against the isolated engine and tenants described in M2. The real engine suite uses deterministic model responses. For a paid smoke test only, supply a worker key and isolated `TEST_DATABASE_URL`, then run `OPENAI_SMOKE=1 npm run test:openai`. Override the default model with `OPENAI_SMOKE_MODEL` if needed. The smoke test uses one model call and a 64-token output limit.

@@ -1,4 +1,6 @@
 import type { AgentRuntime, PinnedGraph } from '../agent/agent.types.js';
+import type { TenantIdentity } from '../tenant/tenant.types.js';
+import type { InvocationRecorder } from './invocation_interface.js';
 import type { JsonValue } from '../lib/json.types.js';
 
 export interface RuntimeRequest {
@@ -20,16 +22,20 @@ export interface RuntimeObservation {
 
 export interface RuntimeExecutionContext {
   tenant_id: string;
+  tenant: TenantIdentity;
   subject_id: string | null;
   run_id: string;
   attempt_id: string;
   execution_signal: AbortSignal;
+  attempt_number: number;
+  recorder: InvocationRecorder;
   recordNativeEvent(event: RuntimeObservation): Promise<void>;
 }
 
 export interface RuntimeResult {
   output: JsonValue;
   final_node_id: string;
+  streamed?: boolean | undefined;
   usage?: RuntimeCounters | undefined;
 }
 

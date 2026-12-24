@@ -39,6 +39,9 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (feature === 'runtime' && target.startsWith('src/run/')) {
     return 'runtime is independent of run persistence and orchestration';
   }
+  if (/^(@openai\/agents|openai)/.test(specifier) && !source.startsWith('src/runtime/adapters/')) {
+    return 'OpenAI SDK stays inside runtime adapters';
+  }
   if (specifier === 'el-capitan-sdk' && !source.startsWith('src/el_capitan/adapters/')) {
     return 'El Capitan SDK stays inside its adapters';
   }
