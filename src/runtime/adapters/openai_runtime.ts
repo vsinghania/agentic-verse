@@ -1,6 +1,6 @@
 import { Agent, MaxTurnsExceededError, ModelBehaviorError, OpenAIProvider, RunContext, Runner, tool, UserError } from '@openai/agents';
 import OpenAI from 'openai';
-import type { JsonSchemaDefinition, ModelProvider, Tool } from '@openai/agents';
+import type { AgentInputItem, JsonSchemaDefinition, ModelProvider, Tool } from '@openai/agents';
 import { Ajv } from 'ajv';
 import { z } from 'zod';
 
@@ -16,6 +16,7 @@ import type { RuntimeAdapter } from '../runtime_interface.js';
 import type { RuntimeExecutionContext, RuntimeRequest, RuntimeResult } from '../runtime.types.js';
 import { ManagedMcpTools } from './managed_mcp_tools.js';
 import { ManagedModel } from './managed_model.js';
+import { OpenAiHistory } from './openai_history.js';
 import { RecoveryContext } from './recovery_context.js';
 
 type AgentOutput = 'text' | JsonSchemaDefinition;
@@ -35,8 +36,18 @@ export class OpenAiRuntime implements RuntimeAdapter {
     this.validateGraph(graph, request.entry_node_id);
     const history = await context.recorder.history();
     const attempt = new OpenAiAttempt(this.provider, this.tools, graph, context, history);
-    const text = typeof request.input === 'string' ? request.input : JSON.stringify(request.input);
-    return { final_node_id: request.entry_node_id, streamed: true, output: await attempt.run(text) };
+    const prior = request.history && OpenAiHistory.restore(request.history);
+    const text = this.serializeInput(request.input, prior);
+    const result = await attempt.run(text, prior);
+    return { final_node_id: request.entry_node_id, streamed: true, ...result };
+  }
+
+  private serializeInput(input: JsonValue, prior: AgentInputItem[] | undefined): string {
+    if (typeof input === 'string') {
+      return input;
+    }
+    // PostgreSQL JSONB can reorder object fields. Session retries need the same original text.
+    return prior ? OpenAiHistory.serializeInput(input) : JSON.stringify(input);
   }
 
   private validateGraph(graph: PinnedGraph, entry_node_id: string) {
@@ -85,14 +96,16 @@ class OpenAiAttempt {
     );
   }
 
-  async run(text: string): Promise<JsonValue> {
+  async run(text: string, prior?: AgentInputItem[]) {
     await this.loadDefinitions();
     const root = this.node('root');
     const id = await this.startAgent(root, text, null, null);
     try {
       const agent = await this.buildAgent(root, id);
       const runner = new Runner({ tracingDisabled: true, traceIncludeSensitiveData: false });
-      const result = await runner.run(agent, this.recovery.input(root, text), {
+      const current = this.recovery.input(root, text);
+      const input: string | AgentInputItem[] = prior ? [...prior, { role: 'user', content: current }] : current;
+      const result = await runner.run(agent, input, {
         stream: true,
         maxTurns: root.limits.max_turns ?? 12,
         signal: this.context.execution_signal,
@@ -103,8 +116,15 @@ class OpenAiAttempt {
       await result.completed;
       this.checkExecution();
       const output = this.validateOutput(root, result.finalOutput);
+      // SDK output contains this execution's generated items only, including parent-visible tool results.
+      const items = result.output;
+      if (prior && items.length !== result.newItems.length) {
+        // The SDK can omit orphaned calls from continuation output. Reject incomplete turns.
+        throw new PermanentRuntimeError('invalid_runtime_result');
+      }
+      const runtime_context = prior && OpenAiHistory.capture(text, items, output);
       await this.context.recorder.finish('agent', id, { status: 'COMPLETED', output });
-      return output;
+      return { output, runtime_context };
     } catch (error) {
       while (this.active.size) {
         await Promise.allSettled(this.active);

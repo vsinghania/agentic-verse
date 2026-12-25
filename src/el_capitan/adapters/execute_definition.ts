@@ -5,11 +5,13 @@ import type {
 import { z } from 'zod';
 
 import { JsonData } from '../../lib/json_data.js';
-import { run_task_contract } from '../../run/run.schemas.js';
+import { SessionWait } from './session_wait.js';
+import { run_task_contract, session_task_contract } from '../../run/run.schemas.js';
 
 export class ExecuteDefinition {
   static readonly reference = { scope: 'tenant', name: 'agenticverse.execute', version: 1n } as const satisfies DefinitionReference;
 
+  static readonly session_reference = { ...this.reference, version: 2n } as const;
   static readonly policy: Readonly<TaskDefinitionPolicy> = Object.freeze({
     max_attempts: 3,
     max_suspensions: 0,
@@ -18,12 +20,12 @@ export class ExecuteDefinition {
     retry_cap_ms: 2000,
   });
 
-  static async provision(client: TaskDefinitionClientInterface): Promise<TaskDefinitionVersion> {
-    const registered = await client.register(this.registration());
-    if (registered.version.version !== this.reference.version) {
-      throw new Error('El Capitan execute definition registration did not return version 1');
+  static async provision(client: TaskDefinitionClientInterface, version: 1n | 2n = 1n): Promise<TaskDefinitionVersion> {
+    const registered = await client.register(this.registration(version));
+    if (registered.version.version !== version) {
+      throw new Error('El Capitan execute definition registration returned an unexpected version');
     }
-    return this.verify(client, registered.version.id, registered.version.content_hash);
+    return this.verify(client, registered.version.id, registered.version.content_hash, undefined, version);
   }
 
   static async verify(
@@ -31,29 +33,31 @@ export class ExecuteDefinition {
     expected_id: string,
     expected_hash: string,
     signal?: AbortSignal,
+    ordinal: 1n | 2n = 1n,
   ) {
     const version = await client.getVersion(
-      this.reference.name, this.reference.version, { scope: this.reference.scope }, signal ? { signal } : undefined,
+      this.reference.name, ordinal, { scope: this.reference.scope }, signal ? { signal } : undefined,
     );
-    const expected = this.registration();
+    const expected = this.registration(ordinal);
     if (version.id !== expected_id || version.content_hash !== expected_hash || version.name !== this.reference.name ||
-        version.scope !== this.reference.scope || version.version !== this.reference.version ||
-        version.checkpoint_schema !== undefined || version.suspension !== undefined ||
+        version.scope !== this.reference.scope || version.version !== ordinal ||
+        !this.matchesJson(version.checkpoint_schema, expected.checkpoint_schema) ||
+        !this.matchesJson(version.suspension, expected.suspension) ||
         !this.matchesJson(version.input_schema, expected.input_schema) ||
         !this.matchesJson(version.output_schema, expected.output_schema) ||
-        !this.matchesJson(version.default_execution_policy, this.policy)) {
+        !this.matchesJson(version.default_execution_policy, expected.default_execution_policy)) {
       throw new Error('El Capitan execute definition does not match the configured tenant and contract');
     }
     return version;
   }
 
-  static matchesReference(reference: DefinitionReference): boolean {
+  static matchesReference(reference: DefinitionReference, ordinal: 1n | 2n = 1n): boolean {
     return reference.scope === this.reference.scope && reference.name === this.reference.name &&
-      reference.version === this.reference.version;
+      reference.version === ordinal;
   }
 
-  private static registration(): RegisterTaskDefinitionRequest {
-    const schema = z.toJSONSchema(run_task_contract, {
+  private static registration(ordinal: 1n | 2n): RegisterTaskDefinitionRequest {
+    const schema = z.toJSONSchema(ordinal === 1n ? run_task_contract : session_task_contract, {
       io: 'input',
       cycles: 'ref',
       unrepresentable: 'any',
@@ -70,15 +74,22 @@ export class ExecuteDefinition {
       properties: { run_id: { type: 'string', format: 'uuid' }, output: {} },
     };
     return {
-      idempotency_key: 'agenticverse.execute:v1',
+      idempotency_key: `agenticverse.execute:v${ordinal}`,
       name: this.reference.name,
       input_schema: input,
       output_schema: output,
-      default_execution_policy: this.policy,
+      default_execution_policy: ordinal === 1n ? this.policy : { ...this.policy, max_suspensions: 1 },
+      ...(ordinal === 2n ? {
+        checkpoint_schema: SessionWait.schema,
+        suspension: { request_schema: SessionWait.schema, resume_input_schema: SessionWait.schema },
+      } : {}),
     };
   }
 
   private static matchesJson(actual: unknown, expected: unknown): boolean {
+    if (actual === undefined || expected === undefined) {
+      return actual === expected;
+    }
     return JsonData.isBounded(actual, 16 * 1024) && JsonData.isBounded(expected, 16 * 1024) &&
       JsonData.canonical(actual) === JsonData.canonical(expected);
   }

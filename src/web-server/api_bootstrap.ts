@@ -1,4 +1,5 @@
 import { RunDependencies } from '../bootstrap/run_dependencies.js';
+import { SessionController } from './session/session.controller.js';
 import { RunController } from './run/run.controller.js';
 import { RegistryDependencies } from '../bootstrap/registry_dependencies.js';
 import { CredentialCipher } from '../credential/credential_cipher.js';
@@ -31,12 +32,14 @@ export class ApiBootstrap {
     const tenants = new TenantService(registry.tenants);
     const credentials = this.createCredentialService(registry);
     const { servers, tools } = this.createMcpControllers(credentials, registry);
+    const execution = new RunDependencies(this.database, registry);
     const plane = new ControlPlane(new TenantAuth(tenants), {
       tenants: new TenantController(tenants),
       credentials: new CredentialController(credentials),
       policies: new InstructionPolicyController(new InstructionPolicyService(registry.policies)),
       agents: new AgentController(registry.agents),
-      runs: new RunController(new RunDependencies(this.database, registry).admission),
+      runs: new RunController(execution.admission),
+      sessions: new SessionController(execution.sessions, execution.admission),
       servers,
       tools,
     });

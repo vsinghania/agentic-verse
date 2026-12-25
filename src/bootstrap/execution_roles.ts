@@ -15,7 +15,6 @@ import { ExecuteDefinition } from '../el_capitan/adapters/execute_definition.js'
 import { TenantWorker } from '../el_capitan/adapters/tenant_worker.js';
 import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
 import type { Database } from '../platform/database/database.js';
-import { RunDispatchService } from '../run/run_dispatch_service.js';
 import { RunExecution } from '../run/run_execution.js';
 import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
 import { RegistryDependencies } from './registry_dependencies.js';
@@ -66,10 +65,19 @@ export class ExecutionRoles {
       await ExecuteDefinition.verify(
         client.task_definitions, mapping.definition_version_id, mapping.content_hash, signal,
       );
-      gateways.set(mapping.tenant_id, new ElCapitanDispatch(client.tasks, mapping.definition_version_id));
+      const session = mapping.session_definition;
+      if (session) {
+        await ExecuteDefinition.verify(client.task_definitions, session.definition_version_id, session.content_hash, signal, 2n);
+      }
+      gateways.set(mapping.tenant_id, new ElCapitanDispatch(
+        client.tasks,
+        mapping.definition_version_id,
+        session?.definition_version_id,
+        client.suspensions,
+      ));
     }
     return new Coordinator(
-      new RunDispatchService(this.database.transactions, this.runs.runs, this.runs.attempts, this.runs.outbox),
+      this.runs.dispatch,
       gateways,
       this.registry.tenants,
     );

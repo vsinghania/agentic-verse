@@ -1,13 +1,21 @@
-import { APIError } from 'el-capitan-sdk';
-import type { TaskClientInterface, TaskExecution } from 'el-capitan-sdk';
+import { createHash } from 'node:crypto';
 
-import type { SubmissionPolicy } from '../../run/run.types.js';
+import { APIError } from 'el-capitan-sdk';
+import type { SuspensionClientInterface, TaskClientInterface, TaskExecution } from 'el-capitan-sdk';
+
+import type { BoundRun, SubmissionPolicy } from '../../run/run.types.js';
 import type { DispatchOutcome } from '../../run/run_dispatch_interface.js';
-import type { TaskGateway, TaskObservation, TaskSubmission } from '../../coordinator/task_gateway_interface.js';
+import type { AdmissionWait, TaskGateway, TaskObservation, TaskSubmission } from '../../coordinator/task_gateway_interface.js';
+import { SessionWait } from './session_wait.js';
 import { ExecuteDefinition } from './execute_definition.js';
 
 export class ElCapitanDispatch implements TaskGateway {
-  constructor(private readonly tasks: TaskClientInterface, private readonly definition_version_id: string) {}
+  constructor(
+    private readonly tasks: TaskClientInterface,
+    private readonly definition_version_id: string,
+    private readonly session_definition_id?: string,
+    private readonly suspensions?: SuspensionClientInterface,
+  ) {}
 
   async submitRun(
     run_id: string,
@@ -31,9 +39,12 @@ export class ElCapitanDispatch implements TaskGateway {
     }
   }
 
-  async observeTask(task_id: string, signal: AbortSignal): Promise<TaskObservation> {
+  async observeTask(task_id: string, signal: AbortSignal, run: BoundRun): Promise<TaskObservation> {
     const task = await this.tasks.get(task_id, { signal });
-    this.verifyTask(task, task_id);
+    this.verifyTask(task, task_id, run);
+    if (task.status === 'suspended') {
+      return this.inspectAdmissionWait(task, run, signal);
+    }
     if (task.status === 'failed' && task.error_code === 'task_timeout') {
       return 'task_timeout';
     }
@@ -41,6 +52,37 @@ export class ElCapitanDispatch implements TaskGateway {
       return task.status;
     }
     return 'nonterminal';
+  }
+
+  private async inspectAdmissionWait(task: TaskExecution, run: BoundRun, signal: AbortSignal): Promise<TaskObservation> {
+    const session_id = run.session_id;
+    if (!session_id || run.source !== 'el_capitan' || !task.suspension || !this.suspensions ||
+        !SessionWait.matches(task.suspension.request, session_id, run.id)) {
+      throw new Error('Unexpected session admission wait');
+    }
+    const wait = await this.suspensions.get(task.id, task.suspension.id, { signal });
+    if (wait.status !== 'waiting') {
+      return 'nonterminal';
+    }
+    if (wait.id !== task.suspension.id || wait.checkpoint_revision !== task.checkpoint_revision ||
+        !SessionWait.matches(wait.request, session_id, run.id) || !SessionWait.matches(wait.checkpoint, session_id, run.id)) {
+      throw new Error('Unexpected persisted session admission wait');
+    }
+    return { suspension_id: wait.id, session_id };
+  }
+
+  async resumeAdmission(run: BoundRun, wait: AdmissionWait, signal: AbortSignal) {
+    if (!this.suspensions || run.session_id !== wait.session_id || run.source !== 'el_capitan') {
+      throw new Error('Invalid session admission resume');
+    }
+    const key = createHash('sha256').update(JSON.stringify([run.id, run.el_capitan_task_id, wait.suspension_id])).digest('hex');
+    const transition = await this.suspensions.resume(run.el_capitan_task_id, wait.suspension_id, {
+      idempotency_key: key,
+      input: SessionWait.marker(wait.session_id, run.id),
+    }, { signal });
+    if (transition.suspension_id !== wait.suspension_id || transition.status !== 'resumed') {
+      throw new Error('Unexpected session admission transition');
+    }
   }
 
   private classifySubmissionError(error: unknown): DispatchOutcome {
@@ -56,10 +98,17 @@ export class ElCapitanDispatch implements TaskGateway {
     return { kind: 'unconfirmed' };
   }
 
-  private verifyTask(task: TaskExecution, expected_id: string): void {
-    if (task.id !== expected_id || task.definition_version_id !== this.definition_version_id ||
-        !ExecuteDefinition.matchesReference(task.definition)) {
+  private verifyTask(task: TaskExecution, expected_id: string, run?: BoundRun): void {
+    const v1 = task.definition_version_id === this.definition_version_id && ExecuteDefinition.matchesReference(task.definition);
+    const v2 = task.definition_version_id === this.session_definition_id && ExecuteDefinition.matchesReference(task.definition, 2n);
+    const session_task = run?.source === 'el_capitan' && run.session_id !== null;
+    if (task.id !== expected_id || !v1 && !v2 || session_task && !v2 || run?.source !== 'el_capitan' && !v1) {
       throw new Error('Unexpected El Capitan task identity');
+    }
+    if (session_task && (!task.input || typeof task.input !== 'object' || Array.isArray(task.input) ||
+        !('kind' in task.input) || task.input.kind !== 'session' ||
+        !('session_id' in task.input) || task.input.session_id !== run.session_id)) {
+      throw new Error('Unexpected El Capitan session identity');
     }
   }
 }

@@ -1,23 +1,27 @@
+import type { SessionAdmission } from '../session/session_service_interface.js';
 import type { InvocationRecorder } from '../runtime/invocation_interface.js';
 import type { Invocation, InvocationKind, InvocationOutcome, InvocationStart, StreamBatch } from '../runtime/invocation.types.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import type { JsonValue } from '../lib/json.types.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import { PermanentRuntimeError } from '../runtime/runtime_error.js';
-import type { RuntimeKind, RuntimeResult } from '../runtime/runtime.types.js';
+import { execution_json } from '../lib/execution_json.schemas.js';
+import { MAX_CONTEXT_BYTES, runtime_context } from '../runtime/runtime.schemas.js';
+import type { CommittedTurn, RuntimeKind, RuntimeResult } from '../runtime/runtime.types.js';
 import type { InvocationRepositoryInterface } from './repositories/invocation_repository_interface.js';
 import type { LockedRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
-import type { AttemptIdentity, AttemptOwner, AttemptView, RunError, RunRecord, RunSource } from './run.types.js';
+import type { AttemptAdmission, AttemptIdentity, AttemptOwner, AttemptView, RunError, RunRecord, RunSource } from './run.types.js';
 import { RunDeliveryRejected, RunOwnershipLost } from './run_execution_error.js';
 
-type Admission = { kind: 'stored'; output: JsonValue } | { kind: 'admitted'; run: RunRecord; owner: AttemptOwner };
+import type { RunAttemptInterface } from './run_attempt_interface.js';
 
-export class RunAttemptService {
+export class RunAttemptService implements RunAttemptInterface {
   constructor(
     private readonly transactions: TransactionManagerInterface,
     private readonly runs: RunRepositoryInterface,
     private readonly attempts: RunAttemptRepositoryInterface,
     private readonly invocations: InvocationRepositoryInterface,
+    private readonly sessions: SessionAdmission,
   ) {}
 
   @Transactional((service: RunAttemptService) => service.transactions)
@@ -27,8 +31,8 @@ export class RunAttemptService {
     source: RunSource,
     identity: AttemptIdentity,
     execution_signal: AbortSignal,
-  ): Promise<Admission> {
-    const run = await this.runs.lockRun(tenant_id, run_id);
+  ): Promise<AttemptAdmission> {
+    const run = await this.runs.lockRunState(tenant_id, run_id);
     execution_signal.throwIfAborted();
     if (!run || run.source !== source || run.el_capitan_task_id && run.el_capitan_task_id !== identity.task_id) {
       throw new RunDeliveryRejected();
@@ -38,9 +42,13 @@ export class RunAttemptService {
       this.checkFence(previous, identity);
     }
     if (run.status === 'SUCCEEDED' && run.el_capitan_task_id === identity.task_id) {
-      return { kind: 'stored', output: run.output };
+      const stored = await this.runs.findRun(tenant_id, run_id);
+      if (!stored) {
+        throw new RunDeliveryRejected();
+      }
+      return { kind: 'stored', output: stored.output };
     }
-    if (run.status === 'FAILED') {
+    if (run.status === 'FAILED' || run.session && run.session.active_run_id !== run.id) {
       throw new RunDeliveryRejected();
     }
     if (previous?.fencing_token === identity.fencing_token) {
@@ -68,9 +76,51 @@ export class RunAttemptService {
     execution_signal.throwIfAborted();
     return {
       kind: 'admitted',
-      run,
+      run: await this.runs.readExecutionRun(run),
       owner: { ...identity, tenant_id, run_id, local_attempt_id: attempt.id, attempt_number: attempt.attempt_number },
     };
+  }
+
+  // Earlier turns are immutable while the current run owns the slot. Page without holding any row locks.
+  async readPriorTurns(run: RunRecord, signal: AbortSignal): Promise<CommittedTurn[]> {
+    if (!run.session_id || !run.session_sequence) {
+      throw new PermanentRuntimeError('invalid_runtime_result');
+    }
+    const before = BigInt(run.session_sequence);
+    const turns: CommittedTurn[] = [];
+    let cursor = 0n;
+    let bytes = 0;
+    while (cursor + 1n < before) {
+      signal.throwIfAborted();
+      const rows = await this.runs.listPriorTurns(run.tenant_id, run.session_id, cursor, before);
+      if (!rows.length) {
+        throw new PermanentRuntimeError('invalid_runtime_result');
+      }
+      for (const row of rows) {
+        if (row.sequence !== cursor + 1n) {
+          throw new PermanentRuntimeError('invalid_runtime_result');
+        }
+        cursor = row.sequence;
+        if (row.status === 'FAILED' && row.context === null) {
+          continue;
+        }
+        if (row.overflow) {
+          throw new PermanentRuntimeError('runtime_limit_exceeded');
+        }
+        const context = runtime_context.safeParse(row.context);
+        const input = execution_json.safeParse(row.input);
+        const output = execution_json.safeParse(row.output);
+        if (row.status !== 'SUCCEEDED' || !context.success || !input.success || !output.success) {
+          throw new PermanentRuntimeError('invalid_runtime_result');
+        }
+        bytes += Buffer.byteLength(JSON.stringify(context.data));
+        if (bytes > MAX_CONTEXT_BYTES) {
+          throw new PermanentRuntimeError('runtime_limit_exceeded');
+        }
+        turns.push({ context: context.data, input: input.data, output: output.data });
+      }
+    }
+    return turns;
   }
 
   @Transactional((service: RunAttemptService) => service.transactions)
@@ -85,7 +135,10 @@ export class RunAttemptService {
     await this.attempts.finishAttempt(run, owner.local_attempt_id, result.usage === undefined
       ? { status: 'SUCCEEDED' }
       : { status: 'SUCCEEDED', usage });
-    await this.runs.succeedRun(run, result.output, result.final_node_id);
+    await this.runs.succeedRun(run, result.output, result.final_node_id, result.runtime_context);
+    if (run.session) {
+      await this.sessions.finishRun(run.session, run.id, result.final_node_id);
+    }
     if (typeof result.output === 'string' && result.streamed) {
       const text = Array.from(result.output).slice(0, 1024).join('');
       await this.runs.appendRunEvent(run, 'text.final', owner.local_attempt_id, undefined, {
@@ -124,6 +177,9 @@ export class RunAttemptService {
     await this.runs.appendRunEvent(run, 'attempt.failed', owner.local_attempt_id, error.code);
     if (permanent) {
       await this.runs.failRun(run, error);
+      if (run.session) {
+        await this.sessions.finishRun(run.session, run.id, null);
+      }
       await this.runs.appendRunEvent(run, 'run.failed', owner.local_attempt_id, error.code);
     } else {
       await this.runs.retryRun(run);
@@ -218,7 +274,7 @@ export class RunAttemptService {
     const run = await this.runs.lockRunState(owner.tenant_id, owner.run_id);
     execution_signal.throwIfAborted();
     if (!run || run.el_capitan_task_id !== owner.task_id || run.status !== 'RUNNING' ||
-        run.active_attempt_id !== owner.local_attempt_id) {
+        run.active_attempt_id !== owner.local_attempt_id || run.session && run.session.active_run_id !== run.id) {
       throw new RunOwnershipLost();
     }
     const current = await this.attempts.findAttempt(run, owner.local_attempt_id);

@@ -14,7 +14,6 @@ import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ValidationError } from '../../src/lib/app_error.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
-import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import type { AttemptIdentity } from '../../src/run/run.types.js';
@@ -149,7 +148,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   });
   const dependencies = new RunDependencies(database, new RegistryDependencies(database));
   const attempts = dependencies.attempt_service;
-  const dispatch = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
+  const dispatch = dependencies.dispatch;
   const first_fixture_call = createGate();
   const hold_first = createGate();
   const runtime = new RuntimeFixture(async (_context, call) => {
@@ -247,8 +246,8 @@ test('dispatch separates expired reservations, prepared submissions, and definit
   };
   const registry = new RegistryDependencies(database);
   const dependencies = new RunDependencies(database, registry);
-  const dispatch_a = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
-  const dispatch_b = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
+  const dispatch_a = dependencies.dispatch;
+  const dispatch_b = dependencies.dispatch;
 
   const rejected = await submitRun('expired-before-preparation');
   const reservations = await Promise.all([dispatch_a.reserve(alpha.tenant_id), dispatch_b.reserve(alpha.tenant_id)]);
@@ -356,7 +355,7 @@ test('terminal engine observations retire only matching current runs and preserv
   const auth = { api_key: alpha.api_key };
   const registry = new RegistryDependencies(database);
   const dependencies = new RunDependencies(database, registry);
-  const dispatch = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
+  const dispatch = dependencies.dispatch;
   const attempts = dependencies.attempt_service;
   const execution = new RunExecution(attempts, new RuntimeFixture());
   const signal = new AbortController().signal;
@@ -412,7 +411,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(diagnostic?.trace_id, failure_span.spanContext().traceId);
   assert.equal(diagnostic?.span_id, failure_span.spanContext().spanId);
   assert.equal((await database.db.select().from(run_events).where(eq(run_events.run_id, completed.id))).length, 4);
-  const restarted = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
+  const restarted = dependencies.dispatch;
   assert.deepEqual(await restarted.scanBoundRuns([alpha.tenant_id], undefined, 1), []);
   for (const key of ['older-confirmed-run', 'another-confirmed-run']) {
     const historical = await createBoundRun(key, 'historical output');

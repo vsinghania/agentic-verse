@@ -103,6 +103,11 @@ test('production imports respect service, repository and plain-model boundaries'
 
 test('architecture import checks distinguish contracts, schemas and concrete dependencies', () => {
   const cases = [
+    ['src/web-server/session/session.controller.ts', "import type { SessionService } from '../../session/session_service.js';"],
+    ['src/session/session_service.ts', "import { SessionRepository } from './repositories/session_repository.js';"],
+    ['src/run/run_service.ts', "import type { SessionService } from '../session/session_service.js';"],
+    ['src/session/session.types.ts', "import type { WorkerTask } from 'el-capitan-sdk';"],
+    ['src/runtime/adapters/openai_history.ts', "import type { RunRecord } from '../../run/run.types.js';"],
     ['src/run/repositories/run_attempt_repository.ts', "import { InvocationRepository } from './invocation_repository.js';"],
     ['src/agent/agent.types.ts', "import type { z } from 'zod';"],
     ['src/agent/agent.types.ts', "import type { AgentGraph } from './agent_graph.js';"],

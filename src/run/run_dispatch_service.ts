@@ -1,3 +1,5 @@
+import type { SessionAdmission } from '../session/session_service_interface.js';
+import type { SessionRunAdmission } from './run_service_interface.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
@@ -13,6 +15,8 @@ export class RunDispatchService implements RunDispatchInterface {
     private readonly runs: RunRepositoryInterface,
     private readonly attempts: RunAttemptRepositoryInterface,
     private readonly outbox: DispatchRepositoryInterface,
+    private readonly sessions: SessionAdmission,
+    private readonly admission: SessionRunAdmission,
   ) {}
 
   @Transactional((service: RunDispatchService) => service.transactions)
@@ -67,7 +71,7 @@ export class RunDispatchService implements RunDispatchInterface {
           ? 'El Capitan already assigned the run idempotency key to different content'
           : 'El Capitan rejected the run submission',
       };
-      await this.runs.failRun(run, error);
+      await this.failRun(run, error);
       await this.runs.appendRunEvent(run, 'run.failed', undefined, error.code);
       await this.outbox.markRejected(reservation, reason);
       return reason;
@@ -111,9 +115,28 @@ export class RunDispatchService implements RunDispatchInterface {
       await this.runs.appendRunEvent(run, 'attempt.abandoned', attempt.id);
     }
     const error = this.terminalFailure(observation);
-    await this.runs.failRun(run, error);
+    await this.failRun(run, error);
     await this.runs.appendRunEvent(run, 'run.failed', attempt?.id, error.code);
     return undefined;
+  }
+
+  async admitApiBatch(tenant_id: string, after: string | undefined, limit: number) {
+    const rows = await this.runs.listEligibleApiRuns(tenant_id, after, limit);
+    for (const run of rows) {
+      await this.admission.reserveSessionRun(tenant_id, run.id);
+    }
+    return rows.length === limit ? rows.at(-1)?.id : undefined;
+  }
+
+  reserveWaitingRun(run: BoundRun) {
+    return this.admission.reserveSessionRun(run.tenant_id, run.id, run.el_capitan_task_id);
+  }
+
+  private async failRun(run: LockedRun, error: RunError) {
+    await this.runs.failRun(run, error);
+    if (run.session?.active_run_id === run.id) {
+      await this.sessions.finishRun(run.session, run.id, null);
+    }
   }
 
   private async lockReservedRun(

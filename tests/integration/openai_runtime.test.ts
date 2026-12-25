@@ -11,9 +11,8 @@ import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
 import { Config } from '../../src/platform/config/config.js';
 import { model_invocations } from '../../src/run/repositories/invocation.schema.js';
-import { raw_run_events } from '../../src/run/repositories/run.schema.js';
+import { raw_run_events, runs } from '../../src/run/repositories/run.schema.js';
 import { RunExecution } from '../../src/run/run_execution.js';
-import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -37,7 +36,7 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
   const auth = { api_key: alpha.api_key };
   const dependencies = new RunDependencies(database, new RegistryDependencies(database));
   const attempts = dependencies.attempt_service;
-  const dispatch = new RunDispatchService(database.transactions, dependencies.runs, dependencies.attempts, dependencies.outbox);
+  const dispatch = dependencies.dispatch;
   async function submit(settings: object, subject_external_ref?: string) {
     return request('/v1/runs', 202, {
       ...auth,
@@ -474,7 +473,7 @@ test('a cancelled provider request stops before result commit and disconnect lea
 
 test('subject credentials, live catalogue checks and MCP errors are enforced at dispatch', async (context) => {
   const remote = await startMockMcp(context);
-  const { submit, execute, request, auth, output } = await setup(context, {
+  const { submit, execute, request, auth, output, alpha, dispatch } = await setup(context, {
     MCP_ALLOW_LOOPBACK: 'true',
     MCP_ALLOWED_ORIGINS: remote.origin,
     MCP_TOOL_TIMEOUT_MS: '500',
@@ -515,7 +514,20 @@ test('subject credentials, live catalogue checks and MCP errors are enforced at 
     }
     return null;
   });
-  const run = await submit(settings, 'worker');
+  const session = await request('/v1/sessions', 201, {
+    ...auth,
+    body: { agent: { kind: 'inline', config: { ...config, ...settings } }, subject_external_ref: 'worker' },
+  });
+  async function submitTurn(input: string) {
+    const turn = await request('/v1/runs', 202, {
+      ...auth,
+      headers: { 'Idempotency-Key': randomUUID() },
+      body: { session_id: session.id, input },
+    });
+    await dispatch.admitApiBatch(alpha.tenant_id, undefined, 8);
+    return turn;
+  }
+  const run = await submitTurn('First turn');
   const provider = new OpenAiFixture([
     { calls },
     { calls: [{ ...calls[0]!, call_id: 'two' }] },
@@ -528,7 +540,7 @@ test('subject credentials, live catalogue checks and MCP errors are enforced at 
   assert.equal(count, 3);
   assert.ok(!JSON.stringify([provider.requests, rows, output()]).includes(subject_secret));
   for (const identity of ['missing', 'worker']) {
-    const denied = await submit(settings, identity);
+    const denied = identity === 'worker' ? await submitTurn('Second turn') : await submit(settings, identity);
     const fixture = new OpenAiFixture([{
       calls,
       before: async () => {
@@ -541,6 +553,13 @@ test('subject credentials, live catalogue checks and MCP errors are enforced at 
     assert.match(JSON.stringify(fixture.requests[1]?.input), /tool_unavailable/);
   }
   assert.equal(count, 3);
+  await request('/v1/tools/' + tool.id, 200, { ...auth, method: 'PATCH', body: { enabled: false } });
+  const disabled_turn = await submitTurn('Disabled tool');
+  const unavailable = new OpenAiFixture([]);
+  await assert.rejects(execute(disabled_turn.id, unavailable), RunDeliveryRejected);
+  assert.equal(unavailable.requests.length, 0);
+  assert.equal((await request('/v1/runs/' + disabled_turn.id, 200, auth)).error.code, 'unsupported_graph');
+  await request('/v1/tools/' + tool.id, 200, { ...auth, method: 'PATCH', body: { enabled: true } });
   const stale = await submit(settings, 'discovery');
   const changed = new OpenAiFixture([{
     calls,
@@ -599,4 +618,110 @@ test('API policy pins the optional task deadline and preserves the legacy per-at
     ...auth,
     body: { name: 'invalid', config: { ...config, output_schema: { ...schema, required: [] } } },
   });
+});
+
+test('session turns restore native child results and structured output across workers and retries', async (context) => {
+  const { alpha, auth, request, dispatch, execute, database } = await setup(context);
+  const session = await request('/v1/sessions', 201, {
+    ...auth,
+    body: {
+      agent: {
+        kind: 'inline',
+        config: {
+          ...config,
+          output_schema: schema,
+          edges: [{
+            kind: 'delegation',
+            placement: 'child',
+            description: 'Count the items',
+            agent: { kind: 'inline', config: { ...config, instructions: 'Private child instruction' } },
+          }],
+        },
+      },
+    },
+  });
+  async function submit(input: unknown) {
+    const run = await request('/v1/runs', 202, {
+      ...auth,
+      body: { session_id: session.id, input },
+      headers: { 'Idempotency-Key': randomUUID() },
+    });
+    await dispatch.admitApiBatch(alpha.tenant_id, undefined, 8);
+    return run.id;
+  }
+
+  const first = await submit('First question');
+  const initial = new OpenAiFixture([
+    { calls: [{ name: 'child', arguments: '{"input":"count"}', call_id: 'call_child' }] },
+    { text: 'Child answer' },
+    { text: '{"count":2}' },
+  ]);
+  assert.deepEqual((await execute(first, initial)).output, { count: 2 });
+  const second = await submit({ question: 'Second question' });
+  const failed = new OpenAiFixture([{ before: async () => { throw new Error('Lost response'); } }]);
+  await assert.rejects(execute(second, failed));
+  assert.equal((await request('/v1/sessions/' + session.id, 200, auth)).active_run_id, second);
+  const retried = new OpenAiFixture([{ text: '{"count":3}' }]);
+  await execute(second, retried, 2n);
+  const third = await submit('Third question');
+  const next = new OpenAiFixture([{ text: '{"count":4}' }]);
+  await execute(third, next);
+  const history = next.requests[0]?.input;
+  assert.ok(Array.isArray(history));
+  assert.equal(history[0].content, 'First question');
+  assert.equal(history[1].arguments, '{"input":"count"}');
+  assert.equal(history[3].content[0].text, '{"count":2}');
+  assert.deepEqual(history.map((item) => item.role ?? item.type), [
+    'user', 'function_call', 'function_call_output', 'assistant', 'user', 'assistant', 'user',
+  ]);
+  assert.equal(history[1].call_id, history[2].call_id);
+  assert.match(JSON.stringify(history[2]), /Child answer/);
+  assert.equal(history[4].content, '{"question":"Second question"}');
+  const retry_input = retried.requests[0]?.input;
+  assert.ok(Array.isArray(retry_input));
+  assert.deepEqual(retry_input.slice(0, 4), history.slice(0, 4));
+  assert.match(JSON.stringify(retried.requests[0]?.input), /recovery_facts/);
+  assert.doesNotMatch(JSON.stringify(history), /Private child instruction|private-fixture-metadata|recovery_facts/);
+  assert.equal(next.requests[0]?.store, false);
+  const stored = await database.db.select().from(runs).where(eq(runs.session_id, session.id)).orderBy(runs.session_sequence);
+  assert.equal(stored.length, 3);
+  assert.doesNotMatch(JSON.stringify(stored[1]?.runtime_context), /First question|Child answer|recovery_facts/);
+  assert.doesNotMatch(JSON.stringify(stored[2]?.runtime_context), /First question|Second question|Child answer/);
+  assert.equal(initial.requests.length, 3);
+  assert.equal(next.requests.length, 1);
+});
+
+test('complete history must fit before provider dispatch and corrupt turns fail closed', async (context) => {
+  const { alpha, auth, request, dispatch, execute, database } = await setup(context);
+  const session = await request('/v1/sessions', 201, {
+    ...auth,
+    body: { agent: { kind: 'inline', config: { ...config, limits: { max_input_tokens: 1600 } } } },
+  });
+  const path = '/v1/sessions/' + session.id;
+  async function submit(input: string) {
+    const run = await request('/v1/runs', 202, {
+      ...auth,
+      headers: { 'Idempotency-Key': randomUUID() },
+      body: { session_id: session.id, input },
+    });
+    await dispatch.admitApiBatch(alpha.tenant_id, undefined, 8);
+    return run.id;
+  }
+  const first = await submit('first');
+  await execute(first, new OpenAiFixture([{ text: 'x'.repeat(1400) }]));
+  const [committed] = await database.db.select().from(runs).where(eq(runs.id, first));
+  const blocked = await submit('second');
+  const fixture = new OpenAiFixture([]);
+  await assert.rejects(execute(blocked, fixture), RunDeliveryRejected);
+  assert.equal(fixture.requests.length, 0);
+  assert.equal((await request('/v1/runs/' + blocked, 200, auth)).error.code, 'runtime_limit_exceeded');
+  const [after] = await database.db.select().from(runs).where(eq(runs.id, first));
+  assert.deepEqual(after?.runtime_context, committed?.runtime_context);
+  await request(path + '/resume', 200, { ...auth, method: 'POST' });
+  await database.db.update(runs).set({ runtime_context: { format: 'unsupported' } }).where(eq(runs.id, first));
+  const corrupt = await submit('third');
+  await assert.rejects(execute(corrupt, fixture), RunDeliveryRejected);
+  assert.equal(fixture.requests.length, 0);
+  assert.equal((await request('/v1/runs/' + corrupt, 200, auth)).error.code, 'invalid_runtime_result');
+  assert.equal((await request(path, 200, auth)).paused_by_run_id, corrupt);
 });

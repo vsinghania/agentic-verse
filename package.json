@@ -21,7 +21,7 @@
     "start:worker": "node --enable-source-maps dist/worker/main.js",
     "el-capitan:provision": "node --import tsx scripts/provision_execute_definition.ts",
     "test:openai": "node --import tsx --test tests/real-openai/*.test.ts",
-    "test:el-capitan": "node --import tsx --test tests/real-el-capitan/*.test.ts"
+    "test:el-capitan": "node --import tsx --test --test-concurrency=1 tests/real-el-capitan/*.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

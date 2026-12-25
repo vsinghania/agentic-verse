@@ -1,3 +1,6 @@
+import { SessionRepository } from '../session/repositories/session_repository.js';
+import { SessionService } from '../session/session_service.js';
+import { RunDispatchService } from '../run/run_dispatch_service.js';
 import type { Database } from '../platform/database/database.js';
 import { DispatchRepository } from '../run/repositories/dispatch_repository.js';
 import { InvocationRepository } from '../run/repositories/invocation_repository.js';
@@ -8,6 +11,8 @@ import { RunService } from '../run/run_service.js';
 import type { RegistryDependencies } from './registry_dependencies.js';
 
 export class RunDependencies {
+  readonly sessions: SessionService;
+  readonly dispatch: RunDispatchService;
   readonly runs: RunRepository;
   readonly attempts: RunAttemptRepository;
   readonly attempt_service: RunAttemptService;
@@ -16,10 +21,17 @@ export class RunDependencies {
 
   constructor(database: Database, registry: RegistryDependencies) {
     const transactions = database.transactions;
+    this.sessions = new SessionService(
+      transactions,
+      registry.tenants,
+      registry.subjects,
+      registry.agents,
+      new SessionRepository(transactions),
+    );
     this.runs = new RunRepository(transactions);
     const invocations = new InvocationRepository(transactions);
     this.attempts = new RunAttemptRepository(transactions, this.runs, invocations);
-    this.attempt_service = new RunAttemptService(transactions, this.runs, this.attempts, invocations);
+    this.attempt_service = new RunAttemptService(transactions, this.runs, this.attempts, invocations, this.sessions);
     this.outbox = new DispatchRepository(transactions);
     this.admission = new RunService(
       transactions,
@@ -30,6 +42,15 @@ export class RunDependencies {
       this.attempts,
       invocations,
       this.outbox,
+      this.sessions,
+    );
+    this.dispatch = new RunDispatchService(
+      transactions,
+      this.runs,
+      this.attempts,
+      this.outbox,
+      this.sessions,
+      this.admission,
     );
   }
 }

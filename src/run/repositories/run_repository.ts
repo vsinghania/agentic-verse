@@ -1,7 +1,9 @@
-import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import type { SessionView } from '../../session/session.types.js';
+import { sessions } from '../../session/repositories/session.schema.js';
 import { AgentManifest } from '../../agent/agent.schemas.js';
 import type { PinnedGraph } from '../../agent/agent.types.js';
 import { ConflictError } from '../../lib/app_error.js';
@@ -10,6 +12,7 @@ import type { JsonValue } from '../../lib/json.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import { PostgresError } from '../../platform/database/postgres_error.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
+import { MAX_CONTEXT_BYTES } from '../../runtime/runtime.schemas.js';
 import { run_error } from '../run.schemas.js';
 import type { BoundRun, RunDetail, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus } from '../run.types.js';
 import { dispatch_outbox, run_events, runs } from './run.schema.js';
@@ -18,6 +21,8 @@ import type { LockedRun, NewRun, RunIdentity, RunRepositoryInterface } from './r
 const run_projection = {
   id: runs.id,
   subject_id: runs.subject_id,
+  session_id: runs.session_id,
+  session_sequence: runs.session_sequence,
   source: runs.source,
   status: runs.status,
   entry_node_id: runs.entry_node_id,
@@ -32,6 +37,24 @@ const run_projection = {
   completed_at: runs.completed_at,
 };
 
+const run_detail = {
+  ...run_projection,
+  input: runs.input,
+  el_capitan_terminal_status: runs.el_capitan_terminal_status,
+};
+
+const detail_projection = {
+  ...run_detail,
+  pinned_graph: sql<unknown>`coalesce(${runs.pinned_graph}, ${sessions.pinned_graph})`,
+  session_subject: sessions.subject_id,
+};
+
+type RunDetailRow = Pick<typeof runs.$inferSelect, keyof typeof run_projection | 'input' | 'pinned_graph' | 'el_capitan_terminal_status'> & {
+  session_subject: string | null;
+};
+
+const session_owner = and(eq(runs.tenant_id, sessions.tenant_id), eq(runs.session_id, sessions.id));
+
 export class RunRepository implements RunRepositoryInterface {
   constructor(private readonly connections: ConnectionProviderInterface<NodePgDatabase>) {}
 
@@ -42,29 +65,82 @@ export class RunRepository implements RunRepositoryInterface {
   }
 
   async findRunDetail(tenant_id: string, id: string): Promise<RunDetail | undefined> {
-    const [row] = await this.connections.getConnection().select({
-      ...run_projection,
-      pinned_graph: runs.pinned_graph,
-      input: runs.input,
-      el_capitan_terminal_status: runs.el_capitan_terminal_status,
-    }).from(runs).where(this.ownedRun({ tenant_id, id }));
-    if (!row) {
-      return undefined;
+    const [row] = await this.connections.getConnection().select(detail_projection).from(runs)
+      .leftJoin(sessions, session_owner).where(this.ownedRun({ tenant_id, id }));
+    return row && this.decodeDetail(row);
+  }
+
+  async listSessionRuns(tenant_id: string, session: SessionView, page: PageQuery) {
+    // Both continuation policies select the root. Read its identity once for the entire page.
+    const rows = await this.connections.getConnection().select(run_detail).from(runs).where(and(
+      eq(runs.tenant_id, tenant_id),
+      eq(runs.session_id, session.id),
+      page.after ? gt(runs.session_sequence, BigInt(page.after)) : undefined,
+    )).orderBy(runs.session_sequence).limit(page.limit + 1);
+    return rows.map((row) => {
+      const { input, el_capitan_terminal_status, ...run } = row;
+      if (run.subject_id !== session.subject_id || run.entry_node_id !== null && run.entry_node_id !== session.entry_node_id) {
+        throw new Error('Invalid session run identity');
+      }
+      return {
+        ...this.decodeView(run),
+        input: execution_json.parse(input),
+        entry_agent_id: run.entry_node_id ? session.entry_agent_id : null,
+        entry_agent_version_id: run.entry_node_id ? session.entry_agent_version_id : null,
+        entry_agent_version: run.entry_node_id ? session.entry_agent_version : null,
+        el_capitan_terminal_status,
+      };
+    });
+  }
+
+  async listEligibleApiRuns(tenant_id: string, after: string | undefined, limit: number) {
+    // The partial queue index excludes completed history. Recheck the head under the session lock.
+    return this.connections.getConnection().select({ tenant_id: runs.tenant_id, id: runs.id }).from(runs)
+      .innerJoin(sessions, session_owner).where(and(
+        eq(runs.tenant_id, tenant_id),
+        eq(runs.source, 'api'),
+        eq(runs.status, 'QUEUED'),
+        isNull(runs.entry_node_id),
+        eq(sessions.status, 'OPEN'),
+        isNull(sessions.active_run_id),
+        after ? gt(runs.id, after) : undefined,
+        sql`${runs.session_sequence} = (
+          SELECT min(q.session_sequence) FROM runs q
+          WHERE q.tenant_id = ${runs.tenant_id} AND q.session_id = ${runs.session_id}
+            AND q.status = 'QUEUED' AND q.entry_node_id IS NULL
+        )`,
+      )).orderBy(runs.id).limit(limit);
+  }
+
+  async findQueueHead(tenant_id: string, session_id: string) {
+    const [head] = await this.connections.requireTransaction().select({ id: runs.id }).from(runs)
+      .where(and(eq(runs.tenant_id, tenant_id), eq(runs.session_id, session_id), eq(runs.status, 'QUEUED'),
+        isNull(runs.entry_node_id))).orderBy(runs.session_sequence).limit(1);
+    return head?.id;
+  }
+
+  async setEntryNode(run: LockedRun, entry_node_id: string) {
+    if (run.entry_node_id !== null || run.status !== 'QUEUED') {
+      throw new Error('Run entry is already fixed');
     }
-    const { pinned_graph, input, el_capitan_terminal_status, ...run } = row;
-    const graph = this.decodeGraph(pinned_graph, run);
-    const entry = graph.nodes.find((node) => node.node_id === graph.entry_node_id);
-    if (!entry) {
-      throw new Error('Missing stored entry node');
-    }
-    return {
-      ...this.decodeView(run),
-      input: execution_json.parse(input),
-      entry_agent_id: entry.agent_id,
-      entry_agent_version_id: entry.agent_version_id,
-      entry_agent_version: entry.version,
-      el_capitan_terminal_status,
-    };
+    await this.updateRun(run, { entry_node_id });
+  }
+
+  async listPriorTurns(tenant_id: string, session_id: string, after: bigint, before: bigint) {
+    return this.connections.getConnection().select({
+      sequence: sql<bigint>`${runs.session_sequence}`.mapWith(runs.session_sequence),
+      status: runs.status,
+      input: sql<unknown>`CASE WHEN ${runs.status} = 'SUCCEEDED' THEN ${runs.input} END`,
+      overflow: sql<boolean>`octet_length(${runs.runtime_context}::text) > ${MAX_CONTEXT_BYTES * 2}`.mapWith(Boolean),
+      context: sql<unknown>`CASE WHEN octet_length(${runs.runtime_context}::text) <= ${MAX_CONTEXT_BYTES * 2}
+        THEN ${runs.runtime_context} END`,
+      output: runs.output,
+    }).from(runs).where(and(
+      eq(runs.tenant_id, tenant_id),
+      eq(runs.session_id, session_id),
+      gt(runs.session_sequence, after),
+      lt(runs.session_sequence, before),
+    )).orderBy(runs.session_sequence).limit(8);
   }
 
   async findRunByKey(tenant_id: string, key: string) {
@@ -78,9 +154,13 @@ export class RunRepository implements RunRepositoryInterface {
   }
 
   async findRunByTask(tenant_id: string, task_id: string) {
-    const [row] = await this.connections.getConnection().select(run_projection).from(runs)
+    const [row] = await this.connections.getConnection().select({ ...run_projection, input: runs.input }).from(runs)
       .where(and(eq(runs.tenant_id, tenant_id), eq(runs.el_capitan_task_id, task_id)));
-    return row && this.decodeView(row);
+    if (!row) {
+      return undefined;
+    }
+    const { input, ...run } = row;
+    return { run: this.decodeView(run), input: execution_json.parse(input) };
   }
 
   async listRuns(tenant_id: string, page: PageQuery) {
@@ -95,6 +175,8 @@ export class RunRepository implements RunRepositoryInterface {
     const rows = await this.connections.getConnection().select({
       id: runs.id,
       tenant_id: runs.tenant_id,
+      source: runs.source,
+      session_id: runs.session_id,
       el_capitan_task_id: runs.el_capitan_task_id,
       status: runs.status,
       active_attempt_id: runs.active_attempt_id,
@@ -118,7 +200,12 @@ export class RunRepository implements RunRepositoryInterface {
   }
 
   async lockRunState(tenant_id: string, id: string): Promise<LockedRun | undefined> {
-    const [run] = await this.connections.requireTransaction().select({
+    const transaction = this.connections.requireTransaction();
+    const { pinned_graph: _graph, ...state } = getTableColumns(sessions);
+    const [session] = await transaction.select(state).from(sessions).innerJoin(runs, session_owner)
+      .where(this.ownedRun({ tenant_id, id })).for('no key update', { of: sessions });
+    const [run] = await transaction.select({
+      entry_node_id: runs.entry_node_id,
       id: runs.id,
       tenant_id: runs.tenant_id,
       status: runs.status,
@@ -127,30 +214,29 @@ export class RunRepository implements RunRepositoryInterface {
       el_capitan_task_id: runs.el_capitan_task_id,
       el_capitan_terminal_status: runs.el_capitan_terminal_status,
     }).from(runs).where(this.ownedRun({ tenant_id, id })).for('no key update');
-    return run;
+    return run && { ...run, session };
   }
 
-  async lockRun(tenant_id: string, id: string): Promise<RunRecord | undefined> {
+  async readExecutionRun(locked: LockedRun): Promise<RunRecord> {
     const [row] = await this.connections.requireTransaction().select({
-      ...run_projection,
+      ...detail_projection,
       tenant_id: runs.tenant_id,
-      pinned_graph: runs.pinned_graph,
-      input: runs.input,
       active_attempt_id: runs.active_attempt_id,
       request_hash: runs.request_hash,
-    }).from(runs).where(this.ownedRun({ tenant_id, id })).for('no key update');
-    if (!row) {
-      return undefined;
+    }).from(runs).leftJoin(sessions, session_owner).where(this.ownedRun(locked));
+    if (!row?.entry_node_id) {
+      throw new Error('Missing admitted run');
     }
-    const { pinned_graph, input, active_attempt_id, request_hash, tenant_id: owner, ...run } = row;
-    const graph = this.decodeGraph(pinned_graph, run);
+    const { tenant_id, active_attempt_id, request_hash, input, pinned_graph, session_subject, el_capitan_terminal_status: _, ...run } = row;
+    const graph = this.decodeGraph(pinned_graph, run, session_subject);
     return {
       ...this.decodeView(run),
       graph,
+      entry_node_id: row.entry_node_id,
       input: execution_json.parse(input),
       active_attempt_id,
       request_hash,
-      tenant_id: owner,
+      tenant_id,
     };
   }
 
@@ -158,8 +244,8 @@ export class RunRepository implements RunRepositoryInterface {
     const { graph, ...record } = input;
     const [row] = await this.connections.requireTransaction().insert(runs).values({
       ...record,
-      pinned_graph: graph,
-      entry_node_id: graph.entry_node_id,
+      pinned_graph: graph ?? null,
+      entry_node_id: graph?.entry_node_id ?? null,
       input: sql`${JSON.stringify(input.input)}::jsonb`,
     }).returning(run_projection);
     if (!row) {
@@ -217,9 +303,10 @@ export class RunRepository implements RunRepositoryInterface {
     await this.updateRun(run, { status: 'FAILED', error, completed_at: sql`now()` });
   }
 
-  async succeedRun(run: RunIdentity, output: JsonValue, final_node_id: string): Promise<void> {
+  async succeedRun(run: RunIdentity, output: JsonValue, final_node_id: string, runtime_context?: JsonValue): Promise<void> {
     await this.updateRun(run, {
       status: 'SUCCEEDED',
+      runtime_context,
       output: sql`${JSON.stringify(output)}::jsonb`,
       final_node_id,
       completed_at: sql`now()`,
@@ -279,16 +366,47 @@ export class RunRepository implements RunRepositoryInterface {
     return and(eq(runs.tenant_id, run.tenant_id), eq(runs.id, run.id));
   }
 
-  private decodeGraph(input: unknown, run: Pick<RunView, 'entry_node_id' | 'final_node_id'>): PinnedGraph {
+  private decodeDetail(row: RunDetailRow): RunDetail {
+    const { pinned_graph, input, el_capitan_terminal_status, session_subject, ...run } = row;
+    const graph = this.decodeGraph(pinned_graph, run, session_subject);
+    const entry = graph.nodes.find((node) => node.node_id === run.entry_node_id);
+    return {
+      ...this.decodeView(run),
+      input: execution_json.parse(input),
+      entry_agent_id: entry?.agent_id ?? null,
+      entry_agent_version_id: entry?.agent_version_id ?? null,
+      entry_agent_version: entry?.version ?? null,
+      el_capitan_terminal_status,
+    };
+  }
+
+  private decodeGraph(
+    input: unknown,
+    run: Pick<RunView, 'entry_node_id' | 'final_node_id' | 'subject_id' | 'session_id'>,
+    session_subject: string | null,
+  ): PinnedGraph {
     const graph = AgentManifest.decodePinnedGraph(input);
-    if (graph.entry_node_id !== run.entry_node_id ||
-        run.final_node_id !== null && !graph.nodes.some((node) => node.node_id === run.final_node_id)) {
-      throw new Error('Invalid stored run node references');
+    if (run.session_id ? session_subject !== run.subject_id : graph.entry_node_id !== run.entry_node_id) {
+      throw new Error('Invalid stored run ownership');
+    }
+    for (const id of [run.entry_node_id, run.final_node_id]) {
+      if (id !== null && !graph.nodes.some((node) => node.node_id === id)) {
+        throw new Error('Invalid stored run node references');
+      }
     }
     return graph;
   }
 
-  private decodeView(row: Omit<RunView, 'error' | 'output'> & { error: unknown; output: unknown }): RunView {
-    return { ...row, output: execution_json.parse(row.output), error: run_error.nullable().parse(row.error) };
+  private decodeView(row: Omit<RunView, 'error' | 'output' | 'session_sequence'> & {
+    error: unknown;
+    output: unknown;
+    session_sequence: bigint | null;
+  }): RunView {
+    return {
+      ...row,
+      session_sequence: row.session_sequence?.toString() ?? null,
+      output: execution_json.parse(row.output),
+      error: run_error.nullable().parse(row.error),
+    };
   }
 }

@@ -10,7 +10,6 @@ import { z } from 'zod';
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
-import { RunDispatchService } from '../../src/run/run_dispatch_service.js';
 import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { createGate } from '../support/gate.js';
@@ -24,29 +23,12 @@ import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
 import { OpenAiFixture } from '../support/openai.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
-const fixture_schema = z.array(z.strictObject({
-  el_capitan_tenant_id: z.string(),
-  credentials: z.strictObject({ endpoint: z.string(), api_key: z.string() }),
-  broker_url: z.string(),
-  definition_version_id: z.string(),
-  content_hash: z.string(),
-})).length(2);
+import { fixture_schema, until } from '../support/el_capitan.js';
+
 const agent = {
   kind: 'inline',
   config: { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Real transport fixture' },
 } as const;
-
-async function until<Result>(read: () => Promise<Result>, done: (result: Result) => boolean, timeout_ms = 30_000): Promise<Result> {
-  const deadline = performance.now() + timeout_ms;
-  while (performance.now() < deadline) {
-    const result = await read();
-    if (done(result)) {
-      return result;
-    }
-    await delay(80);
-  }
-  throw new Error('Expected durable state did not become visible');
-}
 
 test('real El Capitan transports both run origins across isolated tenants, retries and workflow steps', {
   timeout: 90_000,
@@ -103,7 +85,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const coordinator = await roles.createCoordinator(mappings, shutdown.signal);
   const auth = { api_key: alpha.api_key };
   const local = new RunDependencies(database, new RegistryDependencies(database));
-  const dispatch = new RunDispatchService(database.transactions, local.runs, local.attempts, local.outbox);
+  const dispatch = local.dispatch;
 
   const retry_admission = await request('/v1/runs', 202, {
     ...auth,
@@ -347,7 +329,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.equal(step_task.attempt_count, 2);
   assert.equal(step_task.error_code, 'permanent_failure');
   const external_budget = await local.runs.findRunByTask(alpha.tenant_id, step_task.id);
-  assert.equal(external_budget?.error?.code, 'runtime_limit_exceeded');
+  assert.equal(external_budget?.run.error?.code, 'runtime_limit_exceeded');
   assert.equal(provider.requests.length, 5);
 
   for (const [input, attempts, code] of [['permanent', 1, 'runtime_failed'], ['exhaust', 3, 'execution_exhausted']] as const) {

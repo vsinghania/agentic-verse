@@ -12,6 +12,7 @@ import type { TaskGateway } from './task_gateway_interface.js';
 const RECONCILE_BATCH_SIZE = 8;
 
 export class Coordinator {
+  private readonly after_queued = new Map<string, string | undefined>();
   private after_run: string | undefined;
   private readonly tenant_ids: string[];
   private next_tenant = 0;
@@ -62,6 +63,8 @@ export class Coordinator {
       logger.warn({ tenant_id }, 'Mapped tenant was unavailable for dispatch');
       return;
     }
+    const cursor = await this.dispatch.admitApiBatch(tenant_id, this.after_queued.get(tenant_id), RECONCILE_BATCH_SIZE);
+    this.after_queued.set(tenant_id, cursor);
     const reservation = await this.dispatch.reserve(tenant_id);
     if (!reservation || signal.aborted || !await this.dispatch.prepare(reservation) || signal.aborted) {
       return;
@@ -127,7 +130,15 @@ export class Coordinator {
   ): Promise<void> {
     const fields = { run_id: run.id, tenant_id: run.tenant_id, task_id: run.el_capitan_task_id };
     try {
-      const state = await gateway.observeTask(run.el_capitan_task_id, signal);
+      const state = await gateway.observeTask(run.el_capitan_task_id, signal, run);
+      if (typeof state === 'object') {
+        span.setAttribute('reconciliation.observed', 'suspended');
+        if (!signal.aborted && gateway.resumeAdmission && await this.dispatch.reserveWaitingRun(run)) {
+          signal.throwIfAborted();
+          await gateway.resumeAdmission(run, state, signal);
+        }
+        return;
+      }
       span.setAttribute('reconciliation.observed', state);
       if (state === 'nonterminal' || signal.aborted) {
         return;

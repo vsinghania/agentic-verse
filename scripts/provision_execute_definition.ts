@@ -7,7 +7,11 @@ import { ElCapitanConfig } from '../src/el_capitan/el_capitan.schemas.js';
 try {
   dotenv.config({ quiet: true });
   const client = ElCapitanClient.create(ElCapitanConfig.parseSetup(process.env));
-  const version = await ExecuteDefinition.provision(client.task_definitions);
+  const session = process.argv[2] === '--sessions';
+  if (process.argv.length > 2 && (!session || process.argv.length > 3)) {
+    throw new Error('Expected --sessions or no arguments');
+  }
+  const version = await ExecuteDefinition.provision(client.task_definitions, session ? 2n : 1n);
   process.stdout.write(JSON.stringify({
     definition_version_id: version.id,
     content_hash: version.content_hash,

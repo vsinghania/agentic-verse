@@ -13,11 +13,18 @@ export type TaskTerminalStatus = typeof TASK_TERMINAL_STATUSES[number];
 export type TaskTerminalObservation = TaskTerminalStatus | 'task_timeout';
 export type RunSource = typeof RUN_SOURCES[number];
 
-export interface RunCreate {
+export interface StandaloneRunCreate {
   agent: AgentSelector;
   subject_external_ref?: string | undefined;
   input: JsonValue;
 }
+
+export interface SessionRunCreate {
+  session_id: string;
+  input: JsonValue;
+}
+
+export type RunCreate = StandaloneRunCreate | SessionRunCreate;
 
 export interface RunError {
   code: 'runtime_unavailable' | 'runtime_limit_exceeded' | 'unsupported_graph' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
@@ -30,7 +37,9 @@ export interface RunView {
   subject_id: string | null;
   source: RunSource;
   status: RunStatus;
-  entry_node_id: string;
+  session_id: string | null;
+  session_sequence: string | null;
+  entry_node_id: string | null;
   final_node_id: string | null;
   output: JsonValue;
   el_capitan_task_id: string | null;
@@ -53,10 +62,15 @@ export interface RunDetail extends RunView {
 export interface RunRecord extends RunView {
   tenant_id: string;
   graph: PinnedGraph;
+  entry_node_id: string;
   input: JsonValue;
   active_attempt_id: string | null;
   request_hash: string | null;
 }
+
+export type AttemptAdmission =
+  | { kind: 'stored'; output: JsonValue }
+  | { kind: 'admitted'; run: RunRecord; owner: AttemptOwner };
 
 export interface AttemptView {
   id: string;
@@ -85,7 +99,8 @@ export interface AttemptOwner extends AttemptIdentity {
   attempt_number: number;
 }
 
-export type RunTaskInput = { kind: 'existing_run'; run_id: string } | ({ kind: 'agent' } & RunCreate);
+export type RunTaskInput = { kind: 'existing_run'; run_id: string } | ({ kind: 'agent' } & StandaloneRunCreate) |
+  ({ kind: 'session' } & SessionRunCreate);
 export type AttemptPage = VersionPage;
 export type RunEventType = 'run.queued' | 'attempt.started' | 'attempt.failed' | 'attempt.abandoned' |
   'text.delta' | 'text.final' | `${'agent' | 'model' | 'tool'}.${'started' | 'completed' | 'failed' | 'unknown'}` |
@@ -121,6 +136,8 @@ export interface DispatchReservation {
 }
 
 export interface BoundRun {
+  source: RunSource;
+  session_id: string | null;
   id: string;
   tenant_id: string;
   el_capitan_task_id: string;

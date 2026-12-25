@@ -5,21 +5,30 @@ import { execution_json } from '../lib/execution_json.schemas.js';
 import { subject_external_ref } from '../subject/subject.schemas.js';
 import type { RunCreate, RunError, RunTaskInput } from './run.types.js';
 
-export const run_create = z.strictObject({
+const standalone_run = z.strictObject({
   agent: agent_selector,
   subject_external_ref: subject_external_ref.optional(),
   input: execution_json,
-}) satisfies z.ZodType<RunCreate>;
+});
+
+const session_run = z.strictObject({ session_id: z.uuid(), input: execution_json });
+export const run_create = z.union([standalone_run, session_run]) satisfies z.ZodType<RunCreate>;
 
 const existing_run = z.strictObject({ kind: z.literal('existing_run'), run_id: z.uuid() });
-const external_run = run_create.extend({ kind: z.literal('agent') });
+const external_run = standalone_run.extend({ kind: z.literal('agent') });
 
-export const run_task_input = z.discriminatedUnion('kind', [existing_run, external_run]) satisfies z.ZodType<RunTaskInput>;
+const external_session = session_run.extend({ kind: z.literal('session') });
+export const run_task_input = z.discriminatedUnion('kind', [existing_run, external_run, external_session]) satisfies z.ZodType<RunTaskInput>;
 
 // The registry schema describes the structural contract. Runtime bounds remain at the worker boundary.
 export const run_task_contract = z.discriminatedUnion('kind', [
   existing_run,
   external_run.extend({ agent: legacy_selector_shape }),
+]);
+
+export const session_task_contract = z.discriminatedUnion('kind', [
+  ...run_task_contract.options,
+  external_session,
 ]);
 
 export const submission_policy = z.strictObject({

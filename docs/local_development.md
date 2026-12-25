@@ -49,9 +49,9 @@ Use `docker compose stop` to stop the local database while retaining data and `d
 
 The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption and MCP egress settings. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
 
-## Standalone execution
+## Execution
 
-The API can admit standalone runs with only PostgreSQL. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
+The API can register standalone runs and session turns with only PostgreSQL. See the [M4 guide](m4_sessions.md) for session routes and execute v2 setup. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
 
 ## HTTP tracing
 
@@ -78,4 +78,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0 and M1 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0, M1 and M3 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.

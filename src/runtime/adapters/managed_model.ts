@@ -93,11 +93,15 @@ export class ManagedModel implements Model {
     }
     const id = Id.generate();
     try {
-      const input = this.snapshot({
+      const snapshot = {
         ...projection,
         estimated_input_tokens,
         max_output_tokens: reserved.output_tokens,
-      }, 128 * 1024);
+      };
+      if (Buffer.byteLength(JSON.stringify(snapshot)) > 128 * 1024) {
+        throw new PermanentRuntimeError('runtime_limit_exceeded');
+      }
+      const input = this.snapshot(snapshot, 128 * 1024);
       await recorder.start(id, {
         kind: 'model',
         node_id: this.node.node_id,

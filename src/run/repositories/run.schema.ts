@@ -4,6 +4,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { PgTableExtraConfigValue } from 'drizzle-orm/pg-core';
 
+import { sessions } from '../../session/repositories/session.schema.js';
 import { subjects } from '../../subject/repositories/subject.schema.js';
 import { tenants } from '../../tenant/repositories/tenant.schema.js';
 import type { SubmissionPolicy } from '../run.types.js';
@@ -15,8 +16,11 @@ export const runs = pgTable('runs', {
   subject_id: uuid('subject_id'),
   source: text('source', { enum: RUN_SOURCES }).notNull(),
   status: text('status', { enum: RUN_STATUSES }).notNull().default('QUEUED'),
-  pinned_graph: jsonb('pinned_graph').notNull(),
-  entry_node_id: text('entry_node_id').notNull(),
+  session_id: uuid('session_id'),
+  session_sequence: bigint('session_sequence', { mode: 'bigint' }),
+  runtime_context: jsonb('runtime_context'),
+  pinned_graph: jsonb('pinned_graph'),
+  entry_node_id: text('entry_node_id'),
   final_node_id: text('final_node_id'),
   input: jsonb('input').notNull(),
   output: jsonb('output'),
@@ -34,6 +38,25 @@ export const runs = pgTable('runs', {
   completed_at: timestamp('completed_at', { withTimezone: true }),
 }, (table): PgTableExtraConfigValue[] => [
   unique('runs_tenant_identity').on(table.tenant_id, table.id),
+  unique('runs_session_identity').on(table.tenant_id, table.session_id, table.id),
+  unique('runs_session_sequence').on(table.tenant_id, table.session_id, table.session_sequence),
+  foreignKey({
+    name: 'runs_owned_session',
+    columns: [table.tenant_id, table.session_id],
+    foreignColumns: [sessions.tenant_id, sessions.id],
+  }),
+  check('runs_graph_owner', sql`
+    (${table.session_id} IS NULL AND ${table.session_sequence} IS NULL
+      AND ${table.pinned_graph} IS NOT NULL AND ${table.entry_node_id} IS NOT NULL)
+    OR (${table.session_id} IS NOT NULL AND ${table.session_sequence} IS NOT NULL AND ${table.session_sequence} > 0
+      AND ${table.pinned_graph} IS NULL AND (${table.entry_node_id} IS NOT NULL OR ${table.status} IN ('QUEUED','FAILED')))
+  `),
+  check('runs_context_shape', sql`
+    (${table.session_id} IS NOT NULL AND ${table.status} = 'SUCCEEDED') = (${table.runtime_context} IS NOT NULL)
+    AND (${table.runtime_context} IS NULL OR jsonb_typeof(${table.runtime_context}) = 'object')
+  `),
+  index('runs_session_queue').on(table.tenant_id, table.session_id, table.session_sequence)
+    .where(sql`${table.session_id} IS NOT NULL AND ${table.status} = 'QUEUED' AND ${table.entry_node_id} IS NULL`),
   unique('runs_tenant_key').on(table.tenant_id, table.idempotency_key),
   unique('runs_tenant_task').on(table.tenant_id, table.el_capitan_task_id),
   foreignKey({
