@@ -134,6 +134,7 @@ test('applies and reapplies the tenant migration and preserves data across API r
     `, [tenant_id, run_id]);
 
     await migrateThrough(client, '0008_m2_terminal_observation');
+    await migrateThrough(client, '0009_m3_invocations');
     await migrate(database_url);
     await migrate(database_url);
     const run = await client.query(`
@@ -154,14 +155,14 @@ test('applies and reapplies the tenant migration and preserves data across API r
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
     assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 10 }]);
+    assert.deepEqual(history.rows, [{ count: 11 }]);
     const tables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );
     assert.deepEqual(tables.rows.map((row) => row.tablename), [
       'agent_invocations', 'agent_versions', 'agents', 'credentials', 'dispatch_outbox', 'instruction_policies',
       'mcp_servers', 'model_invocations',
-      'raw_run_events', 'run_attempts', 'run_events', 'runs', 'subjects', 'tenant_api_keys', 'tenants', 'tool_invocations', 'tools',
+      'raw_run_events', 'run_attempts', 'run_events', 'runs', 'sessions', 'subjects', 'tenant_api_keys', 'tenants', 'tool_invocations', 'tools',
     ]);
     await stopApi(restarted);
   } finally {

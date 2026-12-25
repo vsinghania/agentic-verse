@@ -6,6 +6,8 @@ export type DispatchDiagnostic = 'association_conflict' | 'idempotency_conflict'
   'submission_rejected' | 'submission_unconfirmed';
 
 export interface RunDispatchInterface {
+  admitApiBatch(tenant_id: string, after: string | undefined, limit: number): Promise<string | undefined>;
+  reserveWaitingRun(run: BoundRun): Promise<boolean>;
   reserve(tenant_id: string): Promise<DispatchReservation | undefined>;
   prepare(reservation: DispatchReservation): Promise<boolean>;
   finish(reservation: DispatchReservation, outcome: DispatchOutcome): Promise<DispatchDiagnostic | undefined>;

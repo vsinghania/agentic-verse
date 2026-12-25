@@ -1,0 +1,98 @@
+# M4 sessions
+
+A session fixes a tenant, an optional subject and the complete transitive agent graph. Registered versions, inline placements and implicit global imports resolve at creation. Tools retain stable IDs. Each execution checks current availability, schemas, permissions and credentials. A session can span workflows and interactive requests. Each turn retains its own origin.
+
+## API
+
+Use the tenant Bearer key on every request. Create a session with an [agent selector](m1_control_plane.md) and optional `subject_external_ref`. Creation returns 201 and starts no run or task.
+
+```http
+POST /v1/sessions
+Content-Type: application/json
+
+{"agent":{"kind":"registered","id":"01954bfd-4089-79f8-9a47-0bd39ca77b31"},"subject_external_ref":"customer-1","continuation_policy":"last_active"}
+```
+
+The default `entry_agent` uses the pinned entry. `last_active` uses the last successful controlling placement, falling back to entry. Native delegation returns to the root in M4, so both policies select the same node.
+
+Use the returned session ID in a separate request. A session turn accepts only `session_id` and `input`. The [standalone body](m3_execution.md) remains available.
+
+```http
+POST /v1/runs
+Idempotency-Key: customer-1-question-1
+Content-Type: application/json
+
+{"session_id":"01954bfd-4089-79f8-9a47-0bd39ca77b32","input":"Which items are available?"}
+```
+
+Registration returns 202. An exact key replay returns 200 with the existing run. Reusing the key with changed input or session returns 409. A foreign session returns 404. The session subject and graph cannot be overridden.
+
+- `GET /v1/sessions?limit=25&after=<uuid>` lists sessions. `GET /v1/sessions/:id` returns the entry agent identity, continuation policy, last active node, status, active and pausing run IDs and timestamps.
+- `GET /v1/sessions/:id/runs?limit=25&after=1` returns ordered run details with input and output, including failed and queued turns. Use the decimal string `next_cursor` for the next page. Run views expose `session_id` and `session_sequence`, both null for standalone runs. Entry identity can be null before admission.
+- `POST /v1/sessions/:id/resume` reopens a paused session. Repeating it on an open session returns the current state. It clears the pause marker and leaves the failed turn terminal.
+- Existing run detail, attempt, invocation and SSE routes work for both origins. Pinned instructions and runtime context stay private to execution.
+
+## Admission and recovery
+
+Migration `0010_m4_sessions` adds one table. Session runs reference its graph. Each successful session run owns one incremental `runs.runtime_context` contribution. The database constrains sequence, graph ownership, terminal context and active and pausing run references by tenant and session.
+
+Registration allocates one sequence under the session lock with the run and initial event. FIFO follows local registration order. Lock session, then run, then attempt or outbox. Transactions end before network calls. An `OPEN` session may have an active run. The oldest queued turn acquires the slot only when the session is open and idle. A reserved run can still be `QUEUED`. Retries retain the slot and fixed entry.
+
+The coordinator admits API turns and writes the outbox in one transaction. The pinned entry supplies the scheduling policy. All API submissions use execute v1 and the original run ID key, including uncertain replays. A worker cannot bind an unadmitted API turn.
+
+External tasks register once by tenant and task ID. The worker can admit the head immediately. A busy or paused session returns a durable suspension without starting a local attempt. The checkpoint, request and resume input carry the same `session_admission` marker with session and run IDs. The coordinator verifies the exact persisted wait before reserving the slot, then resumes outside the transaction. Its stable key derives from run, task and suspension IDs. A replacement can rediscover the wait after reservation. If the engine already resumed, the coordinator observes the new task state. The worker verifies the marker and slot and acknowledges pending input with a fenced checkpoint. This checkpoint carries no reasoning state.
+
+Success atomically commits output, context, attempt, terminal event, controlling node and slot release before the worker reports success. Duplicate delivery returns the stored output. A terminal active failure, including definitive submission rejection or exhausted retries, clears the slot and pauses admission. A pre-admission failure retires only that queued turn. New work can queue while paused. Late observations preserve committed results and subsequent owners.
+
+If El Capitan confirms success for a nonterminal session run with no committed result, reconciliation records engine success and fails the run with `missing_local_result`. It abandons a running attempt and applies the same slot ownership rule in the terminal transaction. Earlier context remains available after explicit resume. External effects may already have occurred. Standalone runs retain the diagnostic-only behavior.
+
+## Conversation limits
+
+The OpenAI Agents adapter stores the original user message and current root-visible SDK output items. These include assistant text, function calls, matching results and the final reply. Delegation contributes the parent-visible result. Child dialogue, provider metadata, static instructions and recovery facts stay outside the contribution. Structured replies retain the SDK text and validated run output. The worker uses `store: false`.
+
+For session reasoning, the root requests `reasoning.encrypted_content` and the SDK omits reasoning IDs. The Responses API can use the opaque value to continue a tool exchange with storage disabled. The existing `openai_agents.v1` format supports these ordered items and text arrays returned by MCP tools. Only the bounded encrypted value is retained for reasoning, with an empty summary. Model inspection and recovery records retain only the item type. Private reasoning text, summaries and unrelated provider fields stay out of persisted history and diagnostics. Missing or malformed encrypted continuation fails validation.
+
+Each attempt loads every earlier successful turn in sequence and checks the stored format, correlations and input/output consistency. Empty history is valid for a first successful turn. A missing turn, unsupported format or inconsistent history fails with `invalid_runtime_result`. Failed turns remain visible to clients. Retries restore the same committed history and add scoped recovery facts from the current run.
+
+History is read in pages of eight. Each contribution and the combined serialized history are bounded at 128 KiB. The actual model input snapshot also has a 128 KiB limit including instructions, tools, output schema, new input and recovery data. The [M3 budgets](m3_execution.md) apply per run across attempts and descendants. The conservative token estimate and snapshot bound can reject a request before dispatch with `runtime_limit_exceeded`. There is no lifetime turn count cap or automatic trimming. Compaction is deferred.
+
+## Provisioning and rollout
+
+Drain older roles before applying `npm run db:migrate`. Deploy the new coordinator and workers before permitting session traffic. Use the [M2 tenant setup](m2_execution.md) and [M3 worker configuration](m3_execution.md). Keep the existing v1 mapping. With the same tenant credentials, provision the exact versions in order.
+
+```sh
+npm run el-capitan:provision
+npm run el-capitan:provision -- --sessions
+```
+
+The second command registers or replays execute v2 under the same name. Add the returned v2 identity to each participating mapping in `EL_CAPITAN_TENANTS`.
+
+```json
+{
+  "session_definition": {
+    "definition_version_id": "<tenant v2 ID>",
+    "content_hash": "<v2 hash>"
+  }
+}
+```
+
+Both roles verify the configured IDs, hashes, references, schemas and defaults. A worker registers both handlers. Version 1 remains the API submission contract with zero suspensions. Version 2 retains the v1 input shapes and adds the external session variant with one default suspension. Existing-run execution requires v1. Use the exact tenant-scoped v2 reference for the following task or workflow node input.
+
+```json
+{"kind":"session","session_id":"01954bfd-4089-79f8-9a47-0bd39ca77b32","input":"Continue the conversation"}
+```
+
+The task policy controls external retries and timeouts. A busy turn with no suspension allowance fails permanently. Optional `session_definition.suspension_timeout_ms` sets a separate wait expiry in milliseconds from 1 through 9,223,372,036,854. Omission leaves the wait indefinite. API queue time precedes task submission. For external tasks, El Capitan schema 13 counts ordinary queue time, admission work, execution and backoff. Committed suspension pauses the budget. Resume continues the remaining time. AgenticVerse adds no deadline timer.
+
+## Verification
+
+Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.2.0 and an independently built engine with isolated PostgreSQL and RabbitMQ.
+
+```sh
+npm run test:el-capitan
+EL_CAPITAN_SUSPENSION_DEADLINE=1 npm run test:el-capitan
+```
+
+The second command passed all six tests with no skips on independently built [El Capitan PR #37](https://github.com/vsinghania/el-capitan/pull/37), commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, schema 13, PostgreSQL 18.7 and RabbitMQ 4.4.1. Both mapped tenants used SDK 0.2.0 with lockfile integrity `sha512-SfEq2eHHYhHYOp+Wn8rTxQosDCDLaUit4UawSpWYBrmdqm+Vse3MKDJyhbd7CYYd4345c6/LNFcoA+LaczWrzg==`.
+
+The 2,500 ms task remained suspended for 3,163 ms without a local reasoning attempt. Its deadline shifted by 3,162 ms at millisecond timestamp precision. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.

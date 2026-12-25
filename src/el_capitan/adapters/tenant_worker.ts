@@ -32,13 +32,23 @@ export class TenantWorker {
     while (!shutdown_signal.aborted) {
       try {
         await ExecuteDefinition.verify(client.task_definitions, mapping.definition_version_id, mapping.content_hash, shutdown_signal);
+        const session = mapping.session_definition;
+        if (session) {
+          await ExecuteDefinition.verify(
+            client.task_definitions,
+            session.definition_version_id,
+            session.content_hash,
+            shutdown_signal,
+            2n,
+          );
+        }
         if (shutdown_signal.aborted) {
           return;
         }
         const worker_id = `av-${Id.generate()}`;
         const handler = new ExecuteHandler(
           mapping.tenant_id, worker_id, mapping.definition_version_id, this.tenants,
-          client.tasks, this.admission, this.execution,
+          client.tasks, this.admission, this.execution, session,
         );
         const worker = WorkflowWorker.create({
           ...mapping.credentials,
@@ -50,7 +60,11 @@ export class TenantWorker {
             definition: ExecuteDefinition.reference,
             expected_content_hash: mapping.content_hash,
             handler: handler.handle.bind(handler),
-          }],
+          }, ...(session ? [{
+            definition: ExecuteDefinition.session_reference,
+            expected_content_hash: session.content_hash,
+            handler: handler.handle.bind(handler),
+          }] : [])],
           logger: {
             info: (fields, event) => logger.info(fields, event),
             warn: (fields, event) => logger.warn({

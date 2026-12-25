@@ -1,6 +1,6 @@
 # M2 standalone execution
 
-This guide describes the M2 baseline. See the [M3 guide](m3_execution.md) for the current worker and migration. Apply the explicit migrations before starting any role. Migration `0007_m2_execution` adds five tables to the nine-table control plane. Migration `0008_m2_terminal_observation` adds a nullable engine terminal observation and a partial index for unconfirmed bound runs. Existing run identities, associations and counts are retained.
+This guide describes the M2 baseline. See the [M3 guide](m3_execution.md) for the worker and [M4 guide](m4_sessions.md) for sessions and execute v2. Apply the explicit migrations before starting any role. Migration `0007_m2_execution` adds five tables to the nine-table control plane. Migration `0008_m2_terminal_observation` adds a nullable engine terminal observation and a partial index for unconfirmed bound runs. Existing run identities, associations and counts are retained.
 
 | Table | Responsibility |
 | --- | --- |
@@ -63,11 +63,11 @@ Run states are `QUEUED`, `RUNNING`, `RETRYING`, `SUCCEEDED` and `FAILED`. Attemp
 
 Run detail exposes `el_capitan_terminal_status`. Null means AgenticVerse has yet to confirm an engine terminal status, including runs without a bound task. The coordinator records `succeeded`, `failed` or `skipped` once under the bound run lock. Transient responses and stale observations leave the run eligible. Confirmed runs leave the scan, including locally failed runs awaiting engine acknowledgement. Local run status remains authoritative for the application. An engine failure preserves a locally committed success and its output. Engine success against a failed or nonterminal local run records a discrepancy for operator investigation without fabricating a result. Mismatches log once when the observation commits.
 
-Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Logs carry trace and span IDs when active and serialize errors through the shared safe formatter. These background spans stay within the originating process. Runtime adapters own their error codes, and execution translates them into safe run errors. Events are private in M2. Cancellation, session admission, SSE and provider/tool execution remain deferred.
+Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Logs carry trace and span IDs when active and serialize errors through the shared safe formatter. These background spans stay within the originating process. Runtime adapters own their error codes, and execution translates them into safe run errors. M3 adds SSE and managed execution. M4 adds session admission.
 
 ## Verification
 
-Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with two mapping objects in the format above, omitting `tenant_id` and `concurrency`. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
+Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with two mapping objects in the format above, omitting `tenant_id` and `concurrency`. Include the [v2 mapping](m4_sessions.md) for session tests. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
 
 ```sh
 npm run test:el-capitan

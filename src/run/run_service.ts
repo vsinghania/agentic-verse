@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { PinnedGraph } from '../agent/agent.types.js';
 import type { AgentGraphPinning } from '../agent/agent_service_interface.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/app_error.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
@@ -10,16 +11,17 @@ import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { InvocationKind } from '../runtime/invocation.types.js';
+import type { SessionAdmission } from '../session/session_service_interface.js';
 import type { SubjectServiceInterface } from '../subject/subject_service_interface.js';
 import type { TenantIdentity } from '../tenant/tenant.types.js';
 import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
 import type { InvocationRepositoryInterface } from './repositories/invocation_repository_interface.js';
 import type { NewRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
-import type { AttemptPage, RunCreate } from './run.types.js';
-import type { ExternalRunAdmission, RunServiceInterface } from './run_service_interface.js';
+import type { AttemptPage, RunCreate, RunView } from './run.types.js';
+import type { ExternalRunAdmission, RunServiceInterface, SessionRunAdmission } from './run_service_interface.js';
 
-export class RunService implements RunServiceInterface, ExternalRunAdmission {
+export class RunService implements RunServiceInterface, ExternalRunAdmission, SessionRunAdmission {
   constructor(
     private readonly transactions: TransactionManagerInterface,
     private readonly tenant_lock: TenantLockInterface,
@@ -29,6 +31,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
     private readonly attempts: RunAttemptRepositoryInterface,
     private readonly invocations: InvocationRepositoryInterface,
     private readonly outbox: DispatchRepositoryInterface,
+    private readonly sessions: SessionAdmission,
   ) {}
 
   @Transactional((service: RunService) => service.transactions)
@@ -53,21 +56,77 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
     input: RunCreate,
     task_id: string,
     workflow_run_id: string | undefined,
+    resumed_run_id?: string,
   ) {
     this.requireCustomerTenant(context);
     await this.tenant_lock.acquire(context.tenant_id);
-    const existing = await this.runs.findRunByTask(context.tenant_id, task_id);
-    if (existing) {
+    const registered = await this.runs.findRunByTask(context.tenant_id, task_id);
+    if (resumed_run_id !== undefined && registered?.run.id !== resumed_run_id) {
+      throw new ConflictError('Resume does not identify a registered run');
+    }
+    if (registered) {
+      const existing = registered.run;
       if (existing.source !== 'el_capitan' || existing.el_capitan_workflow_run_id !== (workflow_run_id ?? null)) {
         throw new ConflictError('Task is already associated with a different run origin');
       }
-      return existing;
+      if (existing.session_id !== ('session_id' in input ? input.session_id : null)) {
+        throw new ConflictError('Task is already associated with a different session');
+      }
+      if (existing.session_id && JsonData.canonical(registered.input) !== JsonData.canonical(input.input)) {
+        throw new ConflictError('Task input differs from the registered turn');
+      }
+      if (resumed_run_id !== undefined && existing.entry_node_id === null) {
+        throw new ConflictError('Session admission has not been reserved');
+      }
+      return this.admitExternalTurn(context.tenant_id, existing);
     }
-    return this.persistRun(context, input, {
+    const run = await this.persistRun(context, input, {
       source: 'el_capitan',
       el_capitan_task_id: task_id,
       el_capitan_workflow_run_id: workflow_run_id,
     });
+    return this.admitExternalTurn(context.tenant_id, run);
+  }
+
+  private async admitExternalTurn(tenant_id: string, run: RunView) {
+    if (!run.session_id || run.status !== 'QUEUED') {
+      return { run, waiting: false };
+    }
+    const admitted = await this.reserveSessionRun(tenant_id, run.id, run.el_capitan_task_id ?? undefined);
+    return { run, waiting: !admitted };
+  }
+
+  @Transactional((service: RunService) => service.transactions)
+  async reserveSessionRun(tenant_id: string, run_id: string, task_id?: string) {
+    const run = await this.runs.lockRunState(tenant_id, run_id);
+    const session = run?.session;
+    if (!run || !session || run.status !== 'QUEUED' || run.el_capitan_terminal_status !== null) {
+      return false;
+    }
+    const expected_source = task_id === undefined ? 'api' : 'el_capitan';
+    if (run.source !== expected_source || task_id !== undefined && run.el_capitan_task_id !== task_id) {
+      return false;
+    }
+    if (session.active_run_id === run.id) {
+      return true;
+    }
+    if (session.status !== 'OPEN' || session.active_run_id !== null || run.entry_node_id !== null ||
+        await this.runs.findQueueHead(tenant_id, session.id) !== run.id) {
+      return false;
+    }
+    const { graph, entry_node_id } = await this.sessions.activateRun(session, run.id);
+    await this.runs.setEntryNode(run, entry_node_id);
+    if (run.source === 'api') {
+      await this.enqueueRun(tenant_id, run.id, graph, entry_node_id);
+    }
+    return true;
+  }
+
+  async listSessionRuns(context: TenantIdentity, id: string, page: PageQuery) {
+    const session = await this.sessions.getSession(context, id);
+    const rows = await this.runs.listSessionRuns(context.tenant_id, session, page);
+    const items = rows.slice(0, page.limit);
+    return { items, next_cursor: rows.length > page.limit ? items.at(-1)?.session_sequence ?? null : null };
   }
 
   async getRun(context: TenantIdentity, id: string) {
@@ -119,7 +178,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
 
   private requireCustomerTenant(context: TenantIdentity): void {
     if (context.kind !== 'customer') {
-      throw new ForbiddenError('Standalone execution requires a customer tenant');
+      throw new ForbiddenError('Execution requires a customer tenant');
     }
   }
 
@@ -128,44 +187,51 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission {
     input: RunCreate,
     origin: Pick<NewRun, 'source' | 'idempotency_key' | 'request_hash' | 'el_capitan_task_id' | 'el_capitan_workflow_run_id'>,
   ) {
-    const subject = input.subject_external_ref === undefined
-      ? undefined
-      : await this.subjects.resolveSubject(context, input.subject_external_ref);
-    const graph = await this.graphs.pinAgentGraph(context, input.agent);
-    const entry = graph.nodes.find((node) => node.node_id === graph.entry_node_id);
-    if (!entry) {
-      throw new Error('Missing entry node');
-    }
     const identity = { tenant_id: context.tenant_id, id: Id.generate() };
-    const run = await this.runs.createRun({
-      ...identity,
-      ...origin,
-      graph,
-      subject_id: subject?.id ?? null,
-      input: input.input,
-    });
-    if (origin.source === 'api') {
-      const limits = entry.limits;
-      await this.outbox.enqueue(context.tenant_id, run.id, {
-        max_attempts: limits.max_attempts ?? 3,
-        max_suspensions: 0,
-        attempt_timeout_ms: limits.attempt_timeout_ms ?? limits.timeout_ms ?? 30_000,
-        ...(limits.run_timeout_ms === undefined ? {} : { task_timeout_ms: limits.run_timeout_ms }),
-        retry_base_ms: 250,
-        retry_cap_ms: 2000,
+    const record = { ...identity, ...origin, input: input.input };
+    let run: RunView;
+    if ('session_id' in input) {
+      const session = await this.sessions.lockSession({ tenant_id: context.tenant_id, id: input.session_id });
+      const session_sequence = await this.sessions.allocateSequence(session);
+      run = await this.runs.createRun({
+        ...record,
+        session_id: session.id,
+        session_sequence,
+        subject_id: session.subject_id,
       });
+    } else {
+      const subject = input.subject_external_ref === undefined
+        ? undefined
+        : await this.subjects.resolveSubject(context, input.subject_external_ref);
+      const graph = await this.graphs.pinAgentGraph(context, input.agent);
+      run = await this.runs.createRun({ ...record, graph, subject_id: subject?.id ?? null });
+      if (origin.source === 'api') {
+        await this.enqueueRun(context.tenant_id, run.id, graph, graph.entry_node_id);
+      }
     }
     await this.runs.appendRunEvent(identity, 'run.queued');
     return run;
   }
 
+  private async enqueueRun(tenant_id: string, run_id: string, graph: PinnedGraph, entry_node_id: string) {
+    const entry = graph.nodes.find((node) => node.node_id === entry_node_id);
+    if (!entry) {
+      throw new Error('Missing entry node');
+    }
+    const limits = entry.limits;
+    await this.outbox.enqueue(tenant_id, run_id, {
+      max_attempts: limits.max_attempts ?? 3,
+      max_suspensions: 0,
+      attempt_timeout_ms: limits.attempt_timeout_ms ?? limits.timeout_ms ?? 30_000,
+      ...(limits.run_timeout_ms === undefined ? {} : { task_timeout_ms: limits.run_timeout_ms }),
+      retry_base_ms: 250,
+      retry_cap_ms: 2000,
+    });
+  }
+
   private hashRequest(input: RunCreate): string {
     // Selector defaults have already been applied at ingress. Omit undefined optionals as JSON does.
-    const normalized: unknown = JSON.parse(JSON.stringify({
-      agent: input.agent,
-      subject_external_ref: input.subject_external_ref,
-      input: input.input,
-    }));
+    const normalized: unknown = JSON.parse(JSON.stringify(input));
     if (!JsonData.isBounded(normalized, 256 * 1024, 64)) {
       throw new ValidationError();
     }

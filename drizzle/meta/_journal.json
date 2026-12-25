@@ -71,6 +71,13 @@
       "when": 1798118850162,
       "tag": "0009_m3_invocations",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798197110517,
+      "tag": "0010_m4_sessions",
+      "breakpoints": true
     }
   ]
 }

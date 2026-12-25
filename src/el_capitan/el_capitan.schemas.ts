@@ -16,11 +16,18 @@ const broker_url = z.string().max(2048).refine((value) => {
     (url.protocol === 'amqps:' || url.protocol === 'amqp:' &&
       ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
 });
-const mapping = z.strictObject({
-  tenant_id: z.uuid(),
-  el_capitan_tenant_id: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/),
+const definition = {
   definition_version_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   content_hash: z.string().regex(/^[a-f0-9]{64}$/),
+};
+const mapping = z.strictObject({
+  session_definition: z.strictObject({
+    ...definition,
+    suspension_timeout_ms: z.int().min(1).max(9_223_372_036_854).optional(),
+  }).optional(),
+  tenant_id: z.uuid(),
+  el_capitan_tenant_id: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/),
+  ...definition,
   credentials,
   broker_url: broker_url.optional(),
   concurrency: z.int().min(1).max(8).default(1),
@@ -58,6 +65,12 @@ export class ElCapitanConfig {
       av_ids.add(entry.tenant_id);
       ec_ids.add(entry.el_capitan_tenant_id);
       version_ids.add(entry.definition_version_id);
+      if (entry.session_definition) {
+        if (version_ids.has(entry.session_definition.definition_version_id)) {
+          return false;
+        }
+        version_ids.add(entry.session_definition.definition_version_id);
+      }
       keys.add(entry.credentials.api_key);
       aggregate_concurrency += entry.concurrency;
       if (role === 'worker') {

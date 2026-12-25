@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 
 type Step = {
   text?: string;
+  reasoning?: string;
   calls?: { name: string; arguments: string; call_id: string }[];
   missing_usage?: boolean;
   interrupted?: boolean;
@@ -41,11 +42,19 @@ export class OpenAiFixture {
       status: 'completed',
       content: [{ type: 'output_text', text: step.text, annotations: [] }],
     }];
+    const reasoning = step.reasoning ? [{
+      type: 'reasoning',
+      id: id + '_reasoning',
+      summary: [{ type: 'summary_text', text: 'private-reasoning-summary' }],
+      content: [{ type: 'reasoning_text', text: 'private-reasoning-content' }],
+      encrypted_content: step.reasoning,
+      metadata: { internal: 'private-reasoning-metadata' },
+    }] : [];
     const response = {
       id,
       status: 'completed',
       metadata: { authorization: 'private-fixture-metadata' },
-      output,
+      output: [...reasoning, ...output],
       usage: step.missing_usage ? null : step.usage ?? { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
     };
     if (!body.stream) {
@@ -56,7 +65,7 @@ export class OpenAiFixture {
       events.push({
         type: 'response.output_text.delta',
         item_id: id + '_message',
-        output_index: 0,
+        output_index: reasoning.length,
         content_index: 0,
         sequence_number: 1,
         delta: step.text,

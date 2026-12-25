@@ -8,7 +8,7 @@ This is the roadmap, not a request to implement all milestones at once. Read the
 | M1 — Control plane | Tenant API keys/subjects/credentials, instruction policies, first-class tools, MCP registration/explicit refresh, local/global agents and immutable versions. Implicit import, explicit upgrade; tenant isolation and graph validation. |
 | M2 — Execution foundation | Short transaction scopes, runs/attempts, coordinator/outbox, standalone El Capitan task submission, result idempotency, and a deterministic runtime injected in tests. Canonical/raw event infrastructure incrementally. Prove El Capitan identity and tenancy contracts before wiring. |
 | M3 — OpenAI Agents runtime | OpenAI Agents SDK, same-runtime delegation, managed MCP tools, structured output, fenced invocation history, bounded recovery and tool-specific idempotency, cumulative limits and committed SSE replay. Overall timeout uses El Capitan SDK 0.2.0 and engine schema 12. Native handoffs are parked. |
-| M4 — Sessions | Graph pinning, conversation history, runtime state, entry vs last-active policy, FIFO admission, interruption pause, El Capitan durable admission wait, recovery and isolation across workers. |
+| M4 — Sessions | Graph pinning, incremental conversation history, entry vs last-active policy, FIFO admission, pause after active failure, El Capitan durable admission wait, recovery and isolation across workers. |
 | M5 — Codex runtime | Thread/sandbox lifecycle, cross-worker restoration, capability validation, observable native tools, cross-runtime agent-as-tool delegation. No cross-runtime handoff or separately scheduled child in V1. |
 | M6 — Shared integrations | Knowledge Park hybrid retrieval and explicit memory writes, shared Artifact Store, MCP OAuth connection/refresh before execution. Narrow contracts where other products aren't ready; label fakes honestly. |
 | M7 — Production hardening | Sustained load, retention/cleanup, reconciliation, failure injection, telemetry, deployment/release docs. Recovery, isolation and validation tested incrementally before M7. |
@@ -34,6 +34,10 @@ The [M2 execution guide](m2_execution.md) covers standalone admission, the pinne
 ## M3 implementation and verification
 
 The [execution guide](m3_execution.md) covers the worker, SDK evidence, migration, API and limits. The isolated El Capitan suite verified overall deadlines, replay, cancellation and terminal reconciliation with SDK 0.2.0 and engine schema 12. The execute v1 definition retains its original defaults.
+
+## M4 implementation and verification
+
+The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. Timed external session waits require El Capitan schema 13. The companion test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
 
 ## Early integration risk checks
 

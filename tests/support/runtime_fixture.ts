@@ -18,6 +18,11 @@ export class RuntimeFixture implements RuntimeAdapter {
     if (request.input === 'exhaust') {
       throw new Error('retryable fixture error');
     }
-    return { output: request.input, final_node_id: request.entry_node_id, usage: { total_tokens: 2 } };
+    return {
+      output: request.input,
+      final_node_id: request.entry_node_id,
+      usage: { total_tokens: 2 },
+      ...(request.history ? { runtime_context: { fixture: request.input } } : {}),
+    };
   }
 }

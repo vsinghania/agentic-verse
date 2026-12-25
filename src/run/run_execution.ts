@@ -5,12 +5,12 @@ import { runtime_observation, runtime_result } from '../runtime/runtime.schemas.
 import type { RuntimeKind, RuntimeObservation, RuntimeResult } from '../runtime/runtime.types.js';
 import type { TenantIdentity } from '../tenant/tenant.types.js';
 import type { AttemptIdentity, AttemptOwner, RunError, RunRecord, RunSource } from './run.types.js';
-import { RunAttemptService } from './run_attempt_service.js';
+import type { RunAttemptInterface } from './run_attempt_interface.js';
 import { RunDeliveryRejected, RunOwnershipLost } from './run_execution_error.js';
 import type { RunExecutionInterface } from './run_execution_interface.js';
 
 export class RunExecution implements RunExecutionInterface {
-  constructor(private readonly attempts: RunAttemptService, private readonly runtime: RuntimeAdapter) {}
+  constructor(private readonly attempts: RunAttemptInterface, private readonly runtime: RuntimeAdapter) {}
 
   async executeRun(
     context: TenantIdentity,
@@ -66,8 +66,15 @@ export class RunExecution implements RunExecutionInterface {
     if (!entry) {
       throw new Error('Pinned entry node is missing');
     }
+    const history = run.session_id ? await this.attempts.readPriorTurns(run, execution_signal) : undefined;
+    execution_signal.throwIfAborted();
     const result = await this.runtime.execute(
-      { graph: run.graph, entry_node_id: run.entry_node_id, input: run.input },
+      {
+        graph: run.graph,
+        entry_node_id: run.entry_node_id,
+        input: run.input,
+        ...(history ? { history } : {}),
+      },
       {
         tenant,
         tenant_id: run.tenant_id,
@@ -83,6 +90,10 @@ export class RunExecution implements RunExecutionInterface {
     const parsed = runtime_result.safeParse(result);
     if (!parsed.success) {
       throw new PermanentRuntimeError('invalid_runtime_result', { cause: parsed.error });
+    }
+    if ((run.session_id !== null) !== (parsed.data.runtime_context !== undefined) ||
+        run.session_id && parsed.data.final_node_id !== run.entry_node_id) {
+      throw new PermanentRuntimeError('invalid_runtime_result');
     }
     if (!run.graph.nodes.some((node) => node.node_id === parsed.data.final_node_id)) {
       throw new PermanentRuntimeError('invalid_runtime_result');

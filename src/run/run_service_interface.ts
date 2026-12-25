@@ -4,6 +4,7 @@ import type { InvocationKind } from '../runtime/invocation.types.js';
 import type { AttemptPage, AttemptView, InvocationView, RunCreate, RunDetail, RunEvent, RunView } from './run.types.js';
 
 export interface RunServiceInterface {
+  listSessionRuns(context: TenantIdentity, id: string, page: PageQuery): Promise<Page<RunDetail>>;
   createRun(context: TenantIdentity, input: RunCreate, key: string): Promise<{ run: RunView; created: boolean }>;
   getRun(context: TenantIdentity, id: string): Promise<RunDetail>;
   listRuns(context: TenantIdentity, page: PageQuery): Promise<Page<RunView>>;
@@ -23,5 +24,10 @@ export interface ExternalRunAdmission {
     input: RunCreate,
     task_id: string,
     workflow_run_id: string | undefined,
-  ): Promise<RunView>;
+    resumed_run_id?: string,
+  ): Promise<{ run: RunView; waiting: boolean }>;
+}
+
+export interface SessionRunAdmission {
+  reserveSessionRun(tenant_id: string, run_id: string, task_id?: string): Promise<boolean>;
 }

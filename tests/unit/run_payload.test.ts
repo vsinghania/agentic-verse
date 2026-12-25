@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 
 import { ExactJson, LosslessNumber } from 'el-capitan-sdk';
 
 import { JsonData } from '../../src/lib/json_data.js';
 import { execution_json } from '../../src/lib/execution_json.schemas.js';
-import { run_task_input } from '../../src/run/run.schemas.js';
+import { run_create, run_task_input } from '../../src/run/run.schemas.js';
 
 test('the execute input keeps ordinary JSON numbers separate from SDK exact numeric values', () => {
   assert.deepEqual(execution_json.parse({ fractional: 0.125, items: [null, false, 12] }), {
@@ -36,4 +37,15 @@ test('the execute payload normalizes selectors and rejects caller-supplied autho
     subject_external_ref: 'user-123',
     input: null,
   });
+});
+
+test('session payloads require an explicit session and reject authority overrides', () => {
+  const session_id = randomUUID();
+  const body = { session_id, input: null };
+  assert.deepEqual(run_create.parse(body), body);
+  assert.deepEqual(run_task_input.parse({ kind: 'session', ...body }), { kind: 'session', ...body });
+  for (const extra of [{ agent: {} }, { tenant_id: session_id }, { subject_external_ref: 'user' }, { sequence: 1 }]) {
+    assert.equal(run_create.safeParse({ ...body, ...extra }).success, false);
+    assert.equal(run_task_input.safeParse({ kind: 'session', ...body, ...extra }).success, false);
+  }
 });
