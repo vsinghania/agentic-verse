@@ -101,7 +101,7 @@ export class ManagedModel implements Model {
       if (Buffer.byteLength(JSON.stringify(snapshot)) > 128 * 1024) {
         throw new PermanentRuntimeError('runtime_limit_exceeded');
       }
-      const input = this.snapshot(snapshot, 128 * 1024);
+      const input = this.snapshot({ ...snapshot, input: this.auditItems(request.input) }, 128 * 1024);
       await recorder.start(id, {
         kind: 'model',
         node_id: this.node.node_id,
@@ -134,13 +134,13 @@ export class ManagedModel implements Model {
 
   private async complete(
     id: string,
-    output: unknown,
+    output: ModelResponse['output'],
     usage: Usage,
     response_id: string | undefined,
   ) {
     let result: JsonValue;
     try {
-      result = this.snapshot(output, 64 * 1024);
+      result = this.snapshot(this.auditItems(output), 64 * 1024);
     } catch (error) {
       await this.context.recorder.finish('model', id, {
         status: 'FAILED',
@@ -198,6 +198,14 @@ export class ManagedModel implements Model {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 2_147_483_647
       ? value
       : null;
+  }
+
+  private auditItems(items: ModelRequest['input'] | ModelResponse['output']) {
+    if (!Array.isArray(items)) {
+      return items;
+    }
+    // Reasoning summaries and encrypted continuation belong outside inspection and recovery facts.
+    return items.map((item) => item.type === 'reasoning' ? { type: item.type } : item);
   }
 
   private snapshot(value: unknown, bytes: number): JsonValue {

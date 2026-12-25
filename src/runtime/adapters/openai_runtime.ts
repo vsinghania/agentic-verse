@@ -101,12 +101,13 @@ class OpenAiAttempt {
     const root = this.node('root');
     const id = await this.startAgent(root, text, null, null);
     try {
-      const agent = await this.buildAgent(root, id);
+      const agent = await this.buildAgent(root, id, prior !== undefined);
       const runner = new Runner({ tracingDisabled: true, traceIncludeSensitiveData: false });
       const current = this.recovery.input(root, text);
       const input: string | AgentInputItem[] = prior ? [...prior, { role: 'user', content: current }] : current;
       const result = await runner.run(agent, input, {
         stream: true,
+        ...(prior ? { reasoningItemIdPolicy: 'omit' as const } : {}),
         maxTurns: root.limits.max_turns ?? 12,
         signal: this.context.execution_signal,
       });
@@ -190,7 +191,7 @@ class OpenAiAttempt {
     return id;
   }
 
-  private async buildAgent(node: PinnedNode, id: string): Promise<Agent<unknown, AgentOutput>> {
+  private async buildAgent(node: PinnedNode, id: string, session = false): Promise<Agent<unknown, AgentOutput>> {
     const available: Tool[] = [];
     for (const permission of node.tools) {
       available.push(this.mcp.createTool(node, id, permission.tool_id));
@@ -229,6 +230,7 @@ class OpenAiAttempt {
       instructions: this.recovery.instructions(node),
       model,
       modelSettings: {
+        ...(session ? { providerData: { include: ['reasoning.encrypted_content'] } } : {}),
         ...(node.runtime.kind === 'openai_agents' && node.runtime.temperature !== undefined
           ? { temperature: node.runtime.temperature }
           : {}),

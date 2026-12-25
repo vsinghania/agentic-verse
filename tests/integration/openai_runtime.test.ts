@@ -725,3 +725,104 @@ test('complete history must fit before provider dispatch and corrupt turns fail 
   assert.equal((await request('/v1/runs/' + corrupt, 200, auth)).error.code, 'invalid_runtime_result');
   assert.equal((await request(path, 200, auth)).paused_by_run_id, corrupt);
 });
+
+test('stateless reasoning survives worker replacement without replaying a managed MCP call', async (context) => {
+  const remote = await startMockMcp(context);
+  let calls = 0;
+  remote.setCall(() => {
+    calls++;
+    return { content: [{ type: 'text', text: 'recorded once' }] };
+  });
+  const { alpha, auth, request, dispatch, execute, database, output } = await setup(context, {
+    MCP_ALLOW_LOOPBACK: 'true',
+    MCP_ALLOWED_ORIGINS: remote.origin,
+  });
+  const server = await request('/v1/mcp-servers', 201, { ...auth, body: { name: 'writer', endpoint_url: remote.endpoint } });
+  const tool = (await request('/v1/mcp-servers/' + server.id + '/tools', 200, auth)).items[0];
+  const session = await request('/v1/sessions', 201, {
+    ...auth,
+    body: {
+      agent: {
+        kind: 'inline',
+        config: {
+          ...config,
+          runtime: { kind: 'openai_agents', model: 'o4-mini' },
+          tools: [{ tool_id: tool.id, permission: 'allow' }],
+        },
+      },
+    },
+  });
+  async function submit(input: string) {
+    const run = await request('/v1/runs', 202, {
+      ...auth,
+      headers: { 'Idempotency-Key': randomUUID() },
+      body: { session_id: session.id, input },
+    });
+    await dispatch.admitApiBatch(alpha.tenant_id, undefined, 8);
+    return run.id;
+  }
+
+  const first = await submit('Write once');
+  const initial = new OpenAiFixture([
+    {
+      reasoning: 'opaque-first-token',
+      calls: [{ name: 'tool_' + tool.id.replaceAll('-', ''), arguments: '{"input":"one"}', call_id: 'write-one' }],
+    },
+    { reasoning: 'opaque-reply-token', text: 'Written' },
+  ]);
+  assert.equal((await execute(first, initial)).output, 'Written');
+  assert.deepEqual(initial.requests[0]?.include, ['reasoning.encrypted_content']);
+  const same_turn = initial.requests[1]?.input;
+  assert.ok(Array.isArray(same_turn));
+  assert.equal(same_turn[1].encrypted_content, 'opaque-first-token');
+  assert.equal(same_turn[1].id, undefined);
+  const path = '/v1/sessions/' + session.id;
+  const state = await request(path, 200, auth);
+  assert.equal(state.status, 'OPEN');
+  assert.equal(state.active_run_id, null);
+  const tools = await request('/v1/runs/' + first + '/tool-invocations', 200, auth);
+  assert.equal(tools.items.length, 1);
+  assert.equal(tools.items[0].status, 'COMPLETED');
+
+  const second = await submit('What happened?');
+  const next = new OpenAiFixture([{ text: 'It was written' }]);
+  assert.equal((await execute(second, next)).output, 'It was written');
+  const body = next.requests[0];
+  assert.ok(body && Array.isArray(body.input));
+  assert.equal(body.store, false);
+  assert.equal(body.conversation, undefined);
+  assert.equal(body.previous_response_id, undefined);
+  assert.deepEqual(body.input.map((item) => item.role ?? item.type), [
+    'user', 'reasoning', 'function_call', 'function_call_output', 'reasoning', 'assistant', 'user',
+  ]);
+  assert.deepEqual(body.input[1], { type: 'reasoning', summary: [], encrypted_content: 'opaque-first-token' });
+  assert.deepEqual(body.input[4], { type: 'reasoning', summary: [], encrypted_content: 'opaque-reply-token' });
+  assert.equal(body.input[0].content, 'Write once');
+  assert.equal(body.input[2].call_id, 'write-one');
+  assert.equal(body.input[3].call_id, 'write-one');
+  assert.deepEqual(body.input[3].output, [{ type: 'input_text', text: 'recorded once' }]);
+  assert.equal(body.input[5].content[0].text, 'Written');
+  assert.equal(body.input[6].content, 'What happened?');
+  assert.equal(calls, 1);
+  const stored = await database.db.select().from(runs).where(eq(runs.session_id, session.id)).orderBy(runs.session_sequence);
+  assert.equal(stored.length, 2);
+  assert.doesNotMatch(JSON.stringify(stored.map((row) => row.runtime_context)), /private-reasoning|private-fixture-metadata/);
+  assert.doesNotMatch(JSON.stringify(stored[1]?.runtime_context), /opaque-|Write once|recorded once/);
+  const models = await database.db.select().from(model_invocations);
+  const events = await database.db.select().from(raw_run_events);
+  assert.match(JSON.stringify(events.map((event) => event.payload)), /"type":"reasoning"/);
+  const views = await request(path + '/runs', 200, auth);
+  const inspection = await request('/v1/runs/' + first + '/model-invocations', 200, auth);
+  assert.doesNotMatch(JSON.stringify([models, events.map((event) => event.payload), views, inspection, output()]), /opaque-|private-reasoning/);
+
+  const first_context = stored[0]?.runtime_context;
+  assert.ok(first_context && typeof first_context === 'object' && !Array.isArray(first_context));
+  assert.ok('items' in first_context && Array.isArray(first_context.items));
+  const orphan = { ...first_context, items: first_context.items.filter((_item: unknown, index: number) => index !== 2) };
+  await database.db.update(runs).set({ runtime_context: orphan }).where(eq(runs.id, first));
+  const blocked = await submit('Corrupt history');
+  const rejected = new OpenAiFixture([]);
+  await assert.rejects(execute(blocked, rejected), RunDeliveryRejected);
+  assert.equal(rejected.requests.length, 0);
+  assert.equal((await request('/v1/runs/' + blocked, 200, auth)).error.code, 'invalid_runtime_result');
+});

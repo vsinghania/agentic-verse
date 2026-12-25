@@ -1,4 +1,4 @@
-import type { AgentInputItem } from '@openai/agents';
+import type { AgentInputItem, FunctionCallResultItem } from '@openai/agents';
 import { z } from 'zod';
 
 import { JsonData } from '../../lib/json_data.js';
@@ -26,12 +26,23 @@ const result = z.strictObject({
   callId: z.string().min(1),
   name: z.string().min(1),
   status: z.literal('completed'),
-  output: z.union([z.string(), z.strictObject({ type: z.literal('text'), text: z.string() })]),
+  output: z.union([
+    z.string(),
+    z.strictObject({ type: z.literal('text'), text: z.string() }),
+    z.array(z.strictObject({ type: z.literal('input_text'), text: z.string() })).min(1),
+  ]),
+});
+const reasoning = z.strictObject({
+  type: z.literal('reasoning'),
+  content: z.tuple([]),
+  providerData: z.strictObject({
+    encrypted_content: z.string().min(1).max(MAX_CONTEXT_BYTES).regex(/^[A-Za-z0-9+/_=-]+$/),
+  }),
 });
 const turn = z.strictObject({
   format: z.literal('openai_agents.v1'),
   user,
-  items: z.array(z.union([assistant, call, result])).min(1),
+  items: z.array(z.union([assistant, call, result, reasoning])).min(1),
 });
 
 export class OpenAiHistory {
@@ -77,6 +88,14 @@ export class OpenAiHistory {
         content: item.content.map((part) => part.type === 'output_text' ? { type: part.type, text: part.text } : null),
       };
     }
+    if (item.type === 'reasoning') {
+      // The Responses converter needs only this opaque value for stateless continuation.
+      const encrypted_content: unknown = item.providerData?.encrypted_content;
+      if (typeof encrypted_content !== 'string') {
+        throw new PermanentRuntimeError('invalid_runtime_result');
+      }
+      return { type: item.type, content: [], providerData: { encrypted_content } };
+    }
     if (item.type === 'function_call') {
       if (item.namespace || item.caller?.type === 'program') {
         throw new PermanentRuntimeError('invalid_runtime_result');
@@ -90,15 +109,31 @@ export class OpenAiHistory {
       };
     }
     if (item.type === 'function_call_result') {
-      const output = item.output;
-      if (item.namespace || item.caller?.type === 'program' ||
-          typeof output !== 'string' && (Array.isArray(output) || output.type !== 'text')) {
+      if (item.namespace || item.caller?.type === 'program') {
         throw new PermanentRuntimeError('invalid_runtime_result');
       }
-      const text = typeof output === 'string' ? output : { type: output.type, text: output.text };
-      return { type: item.type, callId: item.callId, name: item.name, status: item.status, output: text };
+      return {
+        type: item.type,
+        callId: item.callId,
+        name: item.name,
+        status: item.status,
+        output: this.projectToolOutput(item.output),
+      };
     }
     throw new PermanentRuntimeError('invalid_runtime_result');
+  }
+
+  private static projectToolOutput(output: FunctionCallResultItem['output']) {
+    if (typeof output === 'string') {
+      return output;
+    }
+    if (Array.isArray(output)) {
+      return output.map((part) => part.type === 'input_text' ? { type: part.type, text: part.text } : null);
+    }
+    if (output.type !== 'text') {
+      throw new PermanentRuntimeError('invalid_runtime_result');
+    }
+    return { type: output.type, text: output.text };
   }
 
   private static validate(context: JsonValue, output: JsonValue) {
@@ -109,7 +144,7 @@ export class OpenAiHistory {
     const pending = new Map<string, string>();
     const seen = new Set<string>();
     for (const item of parsed.data.items) {
-      if ('role' in item) {
+      if ('role' in item || item.type === 'reasoning') {
         continue;
       }
       if (item.type === 'function_call') {

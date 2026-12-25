@@ -105,7 +105,7 @@ export class RunDispatchService implements RunDispatchInterface {
       const engine_succeeded = status === 'succeeded';
       return local_succeeded === engine_succeeded ? undefined : 'terminal_divergence' as const;
     }
-    if (observation === 'succeeded') {
+    if (observation === 'succeeded' && !run.session) {
       return 'missing_local_result' as const;
     }
 
@@ -117,7 +117,7 @@ export class RunDispatchService implements RunDispatchInterface {
     const error = this.terminalFailure(observation);
     await this.failRun(run, error);
     await this.runs.appendRunEvent(run, 'run.failed', attempt?.id, error.code);
-    return undefined;
+    return observation === 'succeeded' ? 'missing_local_result' as const : undefined;
   }
 
   async admitApiBatch(tenant_id: string, after: string | undefined, limit: number) {
@@ -150,7 +150,10 @@ export class RunDispatchService implements RunDispatchInterface {
     return undefined;
   }
 
-  private terminalFailure(observation: Exclude<TaskTerminalObservation, 'succeeded'>): RunError {
+  private terminalFailure(observation: TaskTerminalObservation): RunError {
+    if (observation === 'succeeded') {
+      return { code: 'missing_local_result', message: 'El Capitan reported success without a committed run result' };
+    }
     if (observation === 'task_timeout') {
       return { code: 'task_timeout', message: 'The overall El Capitan task deadline elapsed' };
     }

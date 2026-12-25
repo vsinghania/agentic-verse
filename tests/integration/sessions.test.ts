@@ -313,3 +313,91 @@ test('a reconciled active failure pauses its session even before the first reaso
   assert.deepEqual(await deps.attempts.listAttempts(alpha.tenant_id, run.id, { limit: 10 }), []);
   assert.deepEqual(await deps.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 8), []);
 });
+
+test('missing session results retire exactly once and preserve FIFO, ownership and prior context', async (context) => {
+  const { database, provision, request } = await setupControlPlane(context);
+  const alpha = await provision('customer', 'Alpha');
+  const auth = { api_key: alpha.api_key };
+  const session = await request('/v1/sessions', 201, { ...auth, body: { agent } });
+  const path = '/v1/sessions/' + session.id;
+  const a = new RunDependencies(database, new RegistryDependencies(database));
+  const b = new RunDependencies(database, new RegistryDependencies(database));
+  const fixture = new RuntimeFixture();
+  const worker = new RunExecution(a.attempt_service, fixture);
+  const signal = AbortSignal.timeout(12_000);
+  async function register(input: string) {
+    const task = randomUUID();
+    const { run } = await a.admission.admitExternalRun(alpha.context, { session_id: session.id, input }, task, undefined);
+    return { run, task };
+  }
+  async function snapshot(id: string) {
+    const rows = await a.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 10);
+    const bound = rows.find((row) => row.id === id);
+    assert.ok(bound);
+    return bound;
+  }
+  async function resume() {
+    const opened = await request(path + '/resume', 200, { ...auth, method: 'POST' });
+    assert.equal(opened.status, 'OPEN');
+    assert.deepEqual(await request(path + '/resume', 200, { ...auth, method: 'POST' }), opened);
+  }
+  const prior = await register('earlier');
+  const stale = await snapshot(prior.run.id);
+  await worker.executeRun(alpha.context, prior.run.id, 'el_capitan', identity(prior.task), signal);
+  const owner = await register('owner');
+  const queued = await register('queued');
+  const next = await register('next');
+  assert.equal(await a.dispatch.reconcile(stale, 'succeeded'), undefined);
+  assert.equal(await a.dispatch.reconcile(await snapshot(queued.run.id), 'succeeded'), 'missing_local_result');
+  assert.equal((await request(path, 200, auth)).active_run_id, owner.run.id);
+  assert.equal((await request(path, 200, auth)).status, 'OPEN');
+  const skipped = await a.admission.getRun(alpha.context, queued.run.id);
+  assert.equal(skipped.status, 'FAILED');
+  assert.equal(skipped.entry_node_id, null);
+  assert.equal(skipped.error?.code, 'missing_local_result');
+
+  const admitted = await a.attempt_service.admitAttempt(alpha.tenant_id, owner.run.id, 'el_capitan', identity(owner.task), signal);
+  assert.equal(admitted.kind, 'admitted');
+  const current = await snapshot(owner.run.id);
+  await database.db.execute(sql`ALTER TABLE run_events ADD CONSTRAINT reject_failure CHECK (event_type <> 'run.failed') NOT VALID`);
+  await assert.rejects(a.dispatch.reconcile(current, 'succeeded'));
+  assert.equal((await a.admission.getRun(alpha.context, owner.run.id)).el_capitan_terminal_status, null);
+  assert.equal((await request(path, 200, auth)).active_run_id, owner.run.id);
+  assert.equal((await a.attempts.listAttempts(alpha.tenant_id, owner.run.id, { limit: 2 }))[0]?.status, 'RUNNING');
+  await database.db.execute(sql`ALTER TABLE run_events DROP CONSTRAINT reject_failure`);
+  const results = await Promise.all([a.dispatch.reconcile(current, 'succeeded'), b.dispatch.reconcile(current, 'succeeded')]);
+  assert.deepEqual(results.filter(Boolean), ['missing_local_result']);
+  const paused = await request(path, 200, auth);
+  assert.equal(paused.status, 'PAUSED');
+  assert.equal(paused.active_run_id, null);
+  assert.equal(paused.paused_by_run_id, owner.run.id);
+  assert.equal(paused.last_active_node_id, 'root');
+  const failed = await a.admission.getRun(alpha.context, owner.run.id);
+  assert.equal(failed.status, 'FAILED');
+  assert.equal(failed.el_capitan_terminal_status, 'succeeded');
+  assert.equal(failed.error?.code, 'missing_local_result');
+  assert.equal(failed.output, null);
+  assert.equal((await a.attempts.listAttempts(alpha.tenant_id, owner.run.id, { limit: 2 }))[0]?.status, 'ABANDONED');
+  const events = await a.admission.readEvents(alpha.context, owner.run.id, 0n);
+  assert.deepEqual(events.events.map((event) => event.event_type), ['run.queued', 'attempt.started', 'attempt.abandoned', 'run.failed']);
+  assert.deepEqual(events.events.at(-1)?.payload, { error_code: 'missing_local_result' });
+  const head = await snapshot(next.run.id);
+  assert.equal(await a.dispatch.reserveWaitingRun(head), false);
+  await resume();
+  assert.equal(await a.dispatch.reserveWaitingRun(head), true);
+  assert.equal(await b.dispatch.reconcile(current, 'succeeded'), undefined);
+  assert.equal((await request(path, 200, auth)).active_run_id, next.run.id);
+  assert.equal(await a.dispatch.reconcile(head, 'succeeded'), 'missing_local_result');
+  assert.equal((await request(path, 200, auth)).paused_by_run_id, next.run.id);
+  const final = await register('final');
+  await resume();
+  assert.equal(await a.dispatch.reserveWaitingRun(await snapshot(final.run.id)), true);
+  await worker.executeRun(alpha.context, final.run.id, 'el_capitan', identity(final.task), signal);
+  assert.deepEqual(fixture.invocations.at(-1)?.request.history, [
+    { input: 'earlier', output: 'earlier', context: { fixture: 'earlier' } },
+  ]);
+  const stored = await database.db.select().from(runs).where(eq(runs.session_id, session.id)).orderBy(runs.session_sequence);
+  assert.deepEqual(stored.map((row) => row.runtime_context), [{ fixture: 'earlier' }, null, null, null, { fixture: 'final' }]);
+  const outstanding = await a.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 10);
+  assert.deepEqual(outstanding.map((row) => row.id), [prior.run.id, final.run.id]);
+});

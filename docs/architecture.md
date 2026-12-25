@@ -55,7 +55,7 @@ A new attempt receives scoped facts from durable invocation records and a recove
 
 ## M4 sessions
 
-Migration 0010 adds the eighteenth business table. A session pins its graph and subject once. API turns and workflow tasks share a sequence allocated at registration. A session can span multiple workflows and interactive turns. Each run retains its own origin. The [session guide](m4_sessions.md) describes provisioning, state transitions, limits and the pending engine deadline gate.
+Migration 0010 adds the eighteenth business table. A session pins its graph and subject once. API turns and workflow tasks share a sequence allocated at registration. A session can span multiple workflows and interactive turns. Each run retains its own origin. The [session guide](m4_sessions.md) describes provisioning, state transitions, limits and the engine deadline contract.
 
 ## 1. Deployment and boundaries
 
@@ -126,7 +126,7 @@ One asynchronous path. POST /v1/sessions pins graph, no workflow or model execut
 
 Standalone API admission creates the outbox with the run. For a session turn the coordinator creates the outbox when it reserves the slot. Both submit execute v1 with the stable run ID as the idempotency key. External tasks use the same tenant task type. Version 2 adds the explicit session input and one default suspension for admission. A waiting task releases its worker. The coordinator checks the exact persisted wait and reserves the slot before resuming. The same task continues after resume.
 
-Runs move through QUEUED, RUNNING and RETRYING to SUCCEEDED or FAILED. Attempts end as SUCCEEDED, FAILED or ABANDONED. Lock session before run and attempt or outbox. Admission fixes the entry and reserves a single durable slot. Retries retain it. Success advances the controlling node. Terminal failure of the active run pauses the session. Failure before admission affects only the queued turn. Explicit resume reopens FIFO admission without retrying a failed turn.
+Runs move through QUEUED, RUNNING and RETRYING to SUCCEEDED or FAILED. Attempts end as SUCCEEDED, FAILED or ABANDONED. Lock session before run and attempt or outbox. Admission fixes the entry and reserves a single durable slot. Retries retain it. Success advances the controlling node. Terminal failure of the active run pauses the session. Failure before admission affects only the queued turn. Confirmed engine success without a committed session result follows the same failure rules and retains the engine observation. Explicit resume reopens FIFO admission without retrying a failed turn.
 
 El Capitan owns retry scheduling, backoff and lease authority. AgenticVerse owns fenced domain writes, recovery context and committed results. Persist run/attempt/session pointer/final node/terminal event consistently before reporting success. Duplicate task delivery returns prior output, never re-executes succeeded run. Reconcile exhausted, permanently failed or cancelled tasks into run state. A reassigned worker inspects previous invocations. It distinguishes known outcomes from uncertainty and gives the model a bounded recovery context. Previous attempts count toward runtime budgets. Tenant quotas are deferred.
 

@@ -44,9 +44,13 @@ External tasks register once by tenant and task ID. The worker can admit the hea
 
 Success atomically commits output, context, attempt, terminal event, controlling node and slot release before the worker reports success. Duplicate delivery returns the stored output. A terminal active failure, including definitive submission rejection or exhausted retries, clears the slot and pauses admission. A pre-admission failure retires only that queued turn. New work can queue while paused. Late observations preserve committed results and subsequent owners.
 
+If El Capitan confirms success for a nonterminal session run with no committed result, reconciliation records engine success and fails the run with `missing_local_result`. It abandons a running attempt and applies the same slot ownership rule in the terminal transaction. Earlier context remains available after explicit resume. External effects may already have occurred. Standalone runs retain the diagnostic-only behavior.
+
 ## Conversation limits
 
 The OpenAI Agents adapter stores the original user message and current root-visible SDK output items. These include assistant text, function calls, matching results and the final reply. Delegation contributes the parent-visible result. Child dialogue, provider metadata, static instructions and recovery facts stay outside the contribution. Structured replies retain the SDK text and validated run output. The worker uses `store: false`.
+
+For session reasoning, the root requests `reasoning.encrypted_content` and the SDK omits reasoning IDs. The Responses API can use the opaque value to continue a tool exchange with storage disabled. The existing `openai_agents.v1` format supports these ordered items and text arrays returned by MCP tools. Only the bounded encrypted value is retained for reasoning, with an empty summary. Model inspection and recovery records retain only the item type. Private reasoning text, summaries and unrelated provider fields stay out of persisted history and diagnostics. Missing or malformed encrypted continuation fails validation.
 
 Each attempt loads every earlier successful turn in sequence and checks the stored format, correlations and input/output consistency. Empty history is valid for a first successful turn. A missing turn, unsupported format or inconsistent history fails with `invalid_runtime_result`. Failed turns remain visible to clients. Retries restore the same committed history and add scoped recovery facts from the current run.
 
@@ -78,7 +82,7 @@ Both roles verify the configured IDs, hashes, references, schemas and defaults. 
 {"kind":"session","session_id":"01954bfd-4089-79f8-9a47-0bd39ca77b32","input":"Continue the conversation"}
 ```
 
-The task policy controls external retries and timeouts. A busy turn with no suspension allowance fails permanently. Optional `session_definition.suspension_timeout_ms` sets a separate wait expiry in milliseconds from 1 through 9,223,372,036,854. Omission leaves the wait indefinite. API queue time precedes task submission. For external tasks, the companion engine must count ordinary queue time, admission work, execution and backoff, exclude committed suspension and continue the remaining budget after resume. AgenticVerse adds no deadline timer.
+The task policy controls external retries and timeouts. A busy turn with no suspension allowance fails permanently. Optional `session_definition.suspension_timeout_ms` sets a separate wait expiry in milliseconds from 1 through 9,223,372,036,854. Omission leaves the wait indefinite. API queue time precedes task submission. For external tasks, El Capitan schema 13 counts ordinary queue time, admission work, execution and backoff. Committed suspension pauses the budget. Resume continues the remaining time. AgenticVerse adds no deadline timer.
 
 ## Verification
 
@@ -89,4 +93,6 @@ npm run test:el-capitan
 EL_CAPITAN_SUSPENSION_DEADLINE=1 npm run test:el-capitan
 ```
 
-The second command is the required companion gate. It holds a timed task past its original deadline, resumes it and checks a post-resume timeout and cancellation separately. Engine `a120c4bc8f961954ada7ddfa1a5e2598a59d3a51` with schema 12 still counts suspension. The probe failed there with `task_timeout` during the wait. Timed external session admission requires the updated engine and a passing gate. The suite uses deterministic providers.
+The second command passed all six tests with no skips on independently built [El Capitan PR #37](https://github.com/vsinghania/el-capitan/pull/37), commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, schema 13, PostgreSQL 18.7 and RabbitMQ 4.4.1. Both mapped tenants used SDK 0.2.0 with lockfile integrity `sha512-SfEq2eHHYhHYOp+Wn8rTxQosDCDLaUit4UawSpWYBrmdqm+Vse3MKDJyhbd7CYYd4345c6/LNFcoA+LaczWrzg==`.
+
+The 2,500 ms task remained suspended for 3,163 ms without a local reasoning attempt. Its deadline shifted by 3,162 ms at millisecond timestamp precision. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.

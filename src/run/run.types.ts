@@ -28,7 +28,7 @@ export type RunCreate = StandaloneRunCreate | SessionRunCreate;
 
 export interface RunError {
   code: 'runtime_unavailable' | 'runtime_limit_exceeded' | 'unsupported_graph' | 'runtime_failed' | 'invalid_runtime_result' | 'dispatch_rejected' |
-    'execution_exhausted' | 'execution_skipped' | 'task_timeout';
+    'execution_exhausted' | 'execution_skipped' | 'task_timeout' | 'missing_local_result';
   message: string;
 }
 

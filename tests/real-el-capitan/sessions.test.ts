@@ -315,7 +315,7 @@ test('companion deadline excludes durable wait and continues the counted budget 
   timeout: 45_000,
   skip: process.env.EL_CAPITAN_SUSPENSION_DEADLINE !== '1',
 }, async (context) => {
-  const { auth, client, path, request, startWorkers, submit, pollUntil, coordinator, signal } = await setup(context);
+  const { alpha, local, auth, client, path, request, startWorkers, submit, pollUntil, coordinator, signal } = await setup(context);
   let aborted = false;
   const fixture = new RuntimeFixture(async (execution, _call, input) => {
     if (input.input === 'slow') {
@@ -331,11 +331,27 @@ test('companion deadline excludes durable wait and continues the counted budget 
   const fast = await submit('quick', { task_timeout_ms: 2500 });
   const suspended = await pollUntil(fast, 'suspended');
   assert.ok(suspended.suspension);
+  const queued = await local.runs.findRunByTask(alpha.tenant_id, fast);
+  assert.ok(queued);
+  assert.deepEqual(await local.attempts.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 }), []);
   const after = performance.now() + 3000;
   const waited = await until(() => client.tasks.get(fast), (task) => performance.now() > after || task.status === 'failed');
   assert.equal(waited.status, 'suspended', waited.error_code);
   await request(path + '/resume', 200, { ...auth, method: 'POST' });
-  await pollUntil(fast, 'succeeded');
+  const completed = await pollUntil(fast, 'succeeded');
+  assert.equal(completed.id, fast);
+  assert.equal(completed.has_pending_resume, false);
+  const wait = await client.suspensions.get(fast, suspended.suspension.id);
+  assert.ok(wait.resumed_at && wait.resume_input_acknowledged_at);
+  const [before, resumed] = (await client.tasks.listAttempts(fast)).items;
+  assert.ok(before && resumed);
+  const excluded_ms = Date.parse(wait.resumed_at) - Date.parse(wait.suspended_at);
+  const shifted_ms = Date.parse(resumed.deadline_at) - Date.parse(before.deadline_at);
+  context.diagnostic(`Committed suspension ${excluded_ms} ms, deadline shift ${shifted_ms} ms`);
+  assert.ok(excluded_ms >= 2500);
+  assert.ok(Math.abs(shifted_ms - excluded_ms) <= 1, 'Deadline must shift by the committed suspension duration');
+  assert.ok(Date.parse(resumed.deadline_at) - Date.parse(resumed.started_at) < 2500);
+  assert.equal((await local.attempts.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 })).length, 1);
   await pollUntil(await submit('permanent'), 'failed');
   const slow = await submit('slow', { task_timeout_ms: 3000 });
   await pollUntil(slow, 'suspended');
@@ -348,5 +364,8 @@ test('companion deadline excludes durable wait and continues the counted budget 
     return request(path + '/runs', 200, auth);
   }, (page) => page.items.at(-1).el_capitan_terminal_status === 'failed');
   assert.equal(runs.items.at(-1).error.code, 'task_timeout');
-  assert.equal((await request(path, 200, auth)).status, 'PAUSED');
+  const paused = await request(path, 200, auth);
+  assert.equal(paused.status, 'PAUSED');
+  assert.equal(paused.paused_by_run_id, runs.items.at(-1).id);
+  assert.equal(paused.active_run_id, null);
 });
