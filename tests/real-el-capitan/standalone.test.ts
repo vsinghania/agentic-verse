@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { APIError, WorkflowWorker } from 'el-capitan-sdk';
+import { APIError, WorkerOutcome, WorkflowWorker } from 'el-capitan-sdk';
 import { z } from 'zod';
 
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
 import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
+import { run_task_input } from '../../src/run/run.schemas.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { createGate } from '../support/gate.js';
 import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
@@ -481,4 +482,74 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const confirmed = await request(`/v1/runs/${committed_invocation.context.run_id}`, 200, { api_key: beta.api_key });
   assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
   assert.equal(confirmed.output, 'lost-ack');
+});
+
+test('engine success without a committed result fails the standalone run once', { timeout: 45_000 }, async (context) => {
+  const raw = process.env.EL_CAPITAN_TEST_TENANTS;
+  assert.ok(raw, 'Set EL_CAPITAN_TEST_TENANTS to two test tenant mappings');
+  const parsed = fixture_schema.safeParse(JSON.parse(raw));
+  assert.ok(parsed.success, 'Invalid real El Capitan fixture mapping');
+  const [config] = parsed.data;
+  assert.ok(config);
+  const { database, output, provision, request } = await setupControlPlane(context);
+  const alpha = await provision('customer', 'Missing result');
+  const mappings = ElCapitanConfig.parseMappings({
+    EL_CAPITAN_TENANTS: JSON.stringify([{ ...config, tenant_id: alpha.tenant_id }]),
+  }, 'worker');
+  const local = new RunDependencies(database, new RegistryDependencies(database));
+  const client = ElCapitanClient.create(config.credentials);
+  const worker_id = `test-${randomUUID()}`;
+  const shutdown = new AbortController();
+  const worker = WorkflowWorker.create({
+    ...config.credentials,
+    worker_id,
+    broker_url: config.broker_url,
+    shutdown_drain_ms: 1000,
+    handlers: [{
+      definition: ExecuteDefinition.reference,
+      expected_content_hash: config.content_hash,
+      handler: async (task, signal) => {
+        const input = run_task_input.parse(task.input);
+        assert.equal(input.kind, 'agent');
+        const { kind: _kind, ...create } = input;
+        const { run } = await local.admission.admitExternalRun(alpha.context, create, task.task_id, undefined);
+        await local.attempt_service.admitAttempt(alpha.tenant_id, run.id, 'el_capitan', {
+          task_id: task.task_id,
+          attempt_id: task.attempt_id,
+          fencing_token: task.fencing_token,
+          worker_id,
+        }, signal);
+        // Report success while the local attempt is still running.
+        return WorkerOutcome.success({ run_id: run.id, output: 'unrecorded' });
+      },
+    }],
+  });
+  const running = worker.run(shutdown.signal);
+  void running.catch(() => shutdown.abort());
+  context.after(async () => {
+    shutdown.abort();
+    await running;
+  });
+
+  const submitted = await client.tasks.submit({
+    idempotency_key: randomUUID(), definition: ExecuteDefinition.reference,
+    input: { kind: 'agent', agent, input: 'unrecorded' },
+  });
+  const task = await until(() => client.tasks.get(submitted.task.id), (current) => current.status === 'succeeded');
+  const { run_id } = z.object({ run_id: z.string() }).parse(task.result);
+  const auth = { api_key: alpha.api_key };
+  assert.equal((await request(`/v1/runs/${run_id}`, 200, auth)).status, 'RUNNING');
+  const coordinator = await new ExecutionRoles(database).createCoordinator(mappings, shutdown.signal);
+  await coordinator.poll(shutdown.signal);
+  await coordinator.poll(shutdown.signal);
+  const failed = await request(`/v1/runs/${run_id}`, 200, auth);
+  assert.equal(failed.status, 'FAILED');
+  assert.equal(failed.error.code, 'missing_local_result');
+  assert.equal(failed.el_capitan_terminal_status, 'succeeded');
+  assert.equal(failed.output, null);
+  const events = await local.runs.listEvents(alpha.tenant_id, run_id, 0n, 10);
+  assert.deepEqual(events.map((event) => event.event_type), [
+    'run.queued', 'attempt.started', 'attempt.abandoned', 'run.failed',
+  ]);
+  assert.equal(output().match(/"discrepancy":"missing_local_result"/g)?.length, 1);
 });

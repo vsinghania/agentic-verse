@@ -8,7 +8,7 @@ This guide describes the M2 baseline. See the [M3 guide](m3_execution.md) for th
 | `run_attempts` | Local ordinal, actual El Capitan attempt, exact fence, worker identity, usage and failure |
 | `dispatch_outbox` | One API dispatch obligation, database-clock reservation, prepared-submission count and submission backoff |
 | `run_events` | Canonical lifecycle events sequenced per run in the corresponding state transaction |
-| `raw_run_events` | Up to 256 adapter-supplied observation names and numeric counters per attempt under the current fence |
+| `raw_run_events` | Up to 256 adapter-supplied observations per attempt under the current fence, across single and batched writes |
 
 AgenticVerse generates its entity IDs with UUIDv7. El Capitan task, attempt, definition and workflow IDs are opaque strings. The tenant-aware constraints scope subjects, runs, attempts and event references. Terminal timestamps distinguish a successful JSON null output from a run awaiting a result.
 
@@ -61,7 +61,24 @@ A worker can bind a pre-created API run before the coordinator confirms submissi
 
 Run states are `QUEUED`, `RUNNING`, `RETRYING`, `SUCCEEDED` and `FAILED`. Attempt states are `RUNNING`, `SUCCEEDED`, `FAILED` and `ABANDONED`. Admission and attempt-owned writes lock the run and compare the exact current identity. A newer fence can abandon a previous running attempt. Terminal output and events commit before SDK acknowledgement. A matching redelivery after success returns the stored result. El Capitan owns leases, execution retries and backoff. The local fence prevents writes by an earlier admitted attempt once a newer attempt takes over. Worker execution also honors the SDK abort signal.
 
-Run detail exposes `el_capitan_terminal_status`. Null means AgenticVerse has yet to confirm an engine terminal status, including runs without a bound task. The coordinator records `succeeded`, `failed` or `skipped` once under the bound run lock. Transient responses and stale observations leave the run eligible. Confirmed runs leave the scan, including locally failed runs awaiting engine acknowledgement. Local run status remains authoritative for the application. An engine failure preserves a locally committed success and its output. Engine success against a failed or nonterminal local run records a discrepancy for operator investigation without fabricating a result. Mismatches log once when the observation commits.
+Run detail exposes `el_capitan_terminal_status`. Null means AgenticVerse has yet to confirm an engine terminal status, including runs without a bound task. The coordinator records `succeeded`, `failed` or `skipped` once under the bound run lock. Transient responses and stale observations leave the run eligible. Confirmed runs leave the scan, including locally failed runs awaiting engine acknowledgement. Local run status remains authoritative for the application. An engine failure preserves a locally committed success and its output. Engine success against a locally failed run records a `terminal_divergence` discrepancy and leaves the run unchanged. Mismatches log once when the observation commits.
+
+Engine success for a nonterminal run with no committed result fails the run with `missing_local_result`. This applies to queued, running and retrying runs, standalone or in a session. One transaction records engine status `succeeded`, abandons a running attempt, marks its unfinished invocations `UNKNOWN`, and appends `*.unknown`, `attempt.abandoned` and `run.failed` in that order. The output stays empty because no result was committed. External effects may already have occurred. Later writes from the attempt fail the ownership check. A [session run](m4_sessions.md#admission-and-recovery) also releases its slot and pauses the session.
+
+Before the [M4 checkpoint](architecture.md#checkpoint-after-m4), a standalone run in that state kept its nonterminal status after the observation was recorded. Such rows left the scan and are not repaired automatically. This read-only query finds them.
+
+```sql
+SELECT tenant_id, id, source, status, active_attempt_id, el_capitan_task_id, updated_at
+FROM runs
+WHERE el_capitan_terminal_status = 'succeeded'
+  AND session_id IS NULL
+  AND status IN ('QUEUED', 'RUNNING', 'RETRYING')
+ORDER BY tenant_id, id;
+```
+
+An empty result needs no action. For any row, compare the El Capitan task and the run's invocations before deciding on a repair. No repair tool or migration is provided.
+
+Raw events are best-effort diagnostics. An attempt retains its first 256 across every model, tool and runtime. A batch that crosses the limit keeps the part that fits, and later events are dropped without advancing the sequence. Reaching the limit used to fail single observations with `invalid_runtime_result` and never applied to batches. It now leaves the execution running. Lost ownership and database errors still fail the write. An attempt already past the limit keeps its rows and gains none.
 
 Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Logs carry trace and span IDs when active and serialize errors through the shared safe formatter. These background spans stay within the originating process. Runtime adapters own their error codes, and execution translates them into safe run errors. M3 adds SSE and managed execution. M4 adds session admission.
 

@@ -44,7 +44,7 @@ External tasks register once by tenant and task ID. The worker can admit the hea
 
 Success atomically commits output, context, attempt, terminal event, controlling node and slot release before the worker reports success. Duplicate delivery returns the stored output. A terminal active failure, including definitive submission rejection or exhausted retries, clears the slot and pauses admission. A pre-admission failure retires only that queued turn. New work can queue while paused. Late observations preserve committed results and subsequent owners.
 
-If El Capitan confirms success for a nonterminal session run with no committed result, reconciliation records engine success and fails the run with `missing_local_result`. It abandons a running attempt and applies the same slot ownership rule in the terminal transaction. Earlier context remains available after explicit resume. External effects may already have occurred. Standalone runs retain the diagnostic-only behavior.
+If El Capitan confirms success for a nonterminal session run with no committed result, reconciliation records engine success and fails the run with `missing_local_result`. It follows the [shared transition](m2_execution.md#ownership-and-recovery) and applies the same slot ownership rule in the terminal transaction. Earlier context remains available after explicit resume.
 
 ## Conversation limits
 
@@ -92,8 +92,8 @@ Run the [local checks](local_development.md) including clean and M3 upgrade migr
 npm run test:el-capitan
 ```
 
-The suite runs all six tests without an opt-in flag. The overall deadline test requires schema 13 or later and fails on older engines.
+The suite runs all seven tests without an opt-in flag. The overall deadline test requires schema 13 or later and fails on older engines.
 
-All six passed with no skips on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1. The engine database was first provisioned and exercised on schema 13 at commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, then upgraded in place to schema 14. The same tests passed with SDK 0.2.0 and 0.3.0 on both schemas. A separate manual check kept a live coordinator, workers and a suspended session task running across the schema 14 upgrade. The task resumed and succeeded with its deadline shifted by the full wait.
+The six M4 tests passed with no skips on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1. The engine database was first provisioned and exercised on schema 13 at commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, then upgraded in place to schema 14. The same tests passed with SDK 0.2.0 and 0.3.0 on both schemas. A separate manual check kept a live coordinator, workers and a suspended session task running across the schema 14 upgrade. The task resumed and succeeded with its deadline shifted by the full wait.
 
 The 2,500 ms task remained suspended for 3,168 ms without a local reasoning attempt, and its deadline shifted by the same 3,168 ms. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.

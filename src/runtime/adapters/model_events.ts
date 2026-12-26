@@ -69,7 +69,12 @@ export class ModelEvents {
     if (!this.events.length) {
       return;
     }
-    const batch = { model_id: this.model_id, events: this.events, text: this.text };
+    const batch: StreamBatch = {
+      runtime: 'openai_agents',
+      model_id: this.model_id,
+      events: this.events,
+      text: this.text,
+    };
     this.events = [];
     this.batch_bytes = 0;
     this.text = '';

@@ -2,6 +2,7 @@ import type { SessionAdmission } from '../session/session_service_interface.js';
 import type { SessionRunAdmission } from './run_service_interface.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
+import type { AttemptFinalizationInterface } from './attempt_finalization_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
 import type { LockedRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
 import type { BoundRun, DispatchReservation, RunError, TaskTerminalObservation } from './run.types.js';
@@ -14,6 +15,7 @@ export class RunDispatchService implements RunDispatchInterface {
     private readonly transactions: TransactionManagerInterface,
     private readonly runs: RunRepositoryInterface,
     private readonly attempts: RunAttemptRepositoryInterface,
+    private readonly finalization: AttemptFinalizationInterface,
     private readonly outbox: DispatchRepositoryInterface,
     private readonly sessions: SessionAdmission,
     private readonly admission: SessionRunAdmission,
@@ -105,14 +107,10 @@ export class RunDispatchService implements RunDispatchInterface {
       const engine_succeeded = status === 'succeeded';
       return local_succeeded === engine_succeeded ? undefined : 'terminal_divergence' as const;
     }
-    if (observation === 'succeeded' && !run.session) {
-      return 'missing_local_result' as const;
-    }
 
     const attempt = run.active_attempt_id ? await this.attempts.findAttempt(run, run.active_attempt_id) : undefined;
     if (attempt?.status === 'RUNNING') {
-      await this.attempts.finishAttempt(run, attempt.id, { status: 'ABANDONED' });
-      await this.runs.appendRunEvent(run, 'attempt.abandoned', attempt.id);
+      await this.finalization.finishAttempt(run, attempt.id, { status: 'ABANDONED' });
     }
     const error = this.terminalFailure(observation);
     await this.failRun(run, error);

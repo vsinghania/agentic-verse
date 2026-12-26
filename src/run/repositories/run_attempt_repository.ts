@@ -1,21 +1,17 @@
-import { and, eq, gt, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { execution_json } from '../../lib/execution_json.schemas.js';
-import type { JsonValue } from '../../lib/json.types.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
 import { run_error } from '../run.schemas.js';
-import type { AttemptIdentity, AttemptPage, AttemptView, RunError } from '../run.types.js';
-import type { InvocationRepositoryInterface } from './invocation_repository_interface.js';
+import type { AttemptIdentity, AttemptOutcome, AttemptPage, AttemptView, RawEventBatch } from '../run.types.js';
 import { raw_run_events, run_attempts } from './run.schema.js';
-import type { RunAttemptRepositoryInterface, RunIdentity, RunRepositoryInterface } from './run_repository_interface.js';
+import type { RunAttemptRepositoryInterface, RunIdentity } from './run_repository_interface.js';
+
+const MAX_RAW_EVENTS = 256;
 
 export class RunAttemptRepository implements RunAttemptRepositoryInterface {
-  constructor(
-    private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
-    private readonly runs: RunRepositoryInterface,
-    private readonly invocations: InvocationRepositoryInterface,
-  ) {}
+  constructor(private readonly connections: ConnectionProviderInterface<NodePgDatabase>) {}
 
   async listAttempts(tenant_id: string, run_id: string, page: AttemptPage) {
     const rows = await this.connections.getConnection().select().from(run_attempts).where(and(
@@ -51,11 +47,7 @@ export class RunAttemptRepository implements RunAttemptRepositoryInterface {
     return row && this.decodeAttempt(row);
   }
 
-  async finishAttempt(
-    run: RunIdentity,
-    attempt_id: string,
-    outcome: { status: 'SUCCEEDED'; usage?: JsonValue } | { status: 'FAILED'; error: RunError } | { status: 'ABANDONED' },
-  ): Promise<void> {
+  async finishAttempt(run: RunIdentity, attempt_id: string, outcome: AttemptOutcome): Promise<void> {
     const [changed] = await this.connections.requireTransaction().update(run_attempts)
       .set({ ...outcome, completed_at: sql`now()` })
       .where(and(this.ownedAttempt(run, attempt_id), eq(run_attempts.status, 'RUNNING')))
@@ -63,38 +55,36 @@ export class RunAttemptRepository implements RunAttemptRepositoryInterface {
     if (!changed) {
       throw new Error('Running attempt update returned no row');
     }
-    if (outcome.status !== 'SUCCEEDED') {
-      const unknown = await this.invocations.markUnknown(run, attempt_id);
-      for (const row of unknown) {
-        await this.runs.appendRunEvent(run, `${row.kind}.unknown`, attempt_id, undefined, { id: row.id });
-      }
-    }
   }
 
-  async appendRawEvent(
-    run: RunIdentity,
-    attempt_id: string,
-    event: { runtime: 'openai_agents' | 'codex'; event_type: string; payload: JsonValue },
-  ): Promise<boolean> {
-    const transaction = this.connections.requireTransaction();
-    const [row] = await transaction.update(run_attempts)
-      .set({ next_raw_event_sequence: sql`${run_attempts.next_raw_event_sequence} + 1` })
-      .where(and(
-        this.ownedAttempt(run, attempt_id),
-        eq(run_attempts.status, 'RUNNING'),
-        lte(run_attempts.next_raw_event_sequence, 256n),
-      )).returning({ next: run_attempts.next_raw_event_sequence });
-    if (!row) {
-      return false;
+  async appendRawEvents(run: RunIdentity, attempt_id: string, batch: RawEventBatch): Promise<void> {
+    if (!batch.events.length) {
+      return;
     }
-    await transaction.insert(raw_run_events).values({
+    const transaction = this.connections.requireTransaction();
+    const running = and(this.ownedAttempt(run, attempt_id), eq(run_attempts.status, 'RUNNING'));
+    const [attempt] = await transaction.select({ next: run_attempts.next_raw_event_sequence }).from(run_attempts)
+      .where(running).for('no key update');
+    if (!attempt) {
+      throw new Error('Raw event allocation found no running attempt');
+    }
+
+    // Raw events are best-effort diagnostics. A full attempt drops the rest without failing the execution.
+    const remaining = Math.max(0, MAX_RAW_EVENTS + 1 - Number(attempt.next));
+    const retained = batch.events.slice(0, remaining);
+    if (!retained.length) {
+      return;
+    }
+    await transaction.update(run_attempts)
+      .set({ next_raw_event_sequence: attempt.next + BigInt(retained.length) }).where(running);
+    await transaction.insert(raw_run_events).values(retained.map((event, index) => ({
       tenant_id: run.tenant_id,
       attempt_id,
-      sequence: row.next - 1n,
-      ...event,
+      sequence: attempt.next + BigInt(index),
+      runtime: batch.runtime,
+      event_type: event.event_type,
       payload: sql`${JSON.stringify(event.payload)}::jsonb`,
-    });
-    return true;
+    })));
   }
 
   private ownedAttempt(run: RunIdentity, attempt_id?: string) {

@@ -57,13 +57,23 @@ A new attempt receives scoped facts from durable invocation records and a recove
 
 Migration 0010 adds the eighteenth business table. A session pins its graph and subject once. API turns and workflow tasks share a sequence allocated at registration. A session can span multiple workflows and interactive turns. Each run retains its own origin. The [session guide](m4_sessions.md) describes provisioning, state transitions, limits and the engine deadline contract.
 
+### Checkpoint after M4
+
+These amendments apply to the M2–M4 behavior described above.
+
+- Reconciliation treats standalone and session runs alike. Engine success for a nonterminal run with no committed result fails the run with `missing_local_result` and keeps the engine observation. The [M2 guide](m2_execution.md#ownership-and-recovery) covers the transition and older rows.
+- `AttemptFinalizationService` owns the policy for ending an attempt. Success, failure, takeover and reconciliation all use it inside the caller's transaction and run lock. The attempt repository only performs the guarded update.
+- Each attempt retains at most 256 raw events across single and batched writes. A full attempt drops later diagnostics and continues. Canonical events, invocations, usage and output have no dependency on raw events.
+- MCP schema checks use a validator that lives for one check. Ajv holds every schema it compiles by object identity, including after `removeSchema`, and each load decodes a new object. The validators inside one execution attempt stay attempt-local.
+
 ## 1. Deployment and boundaries
 
-AgenticVerse is an independently usable, multi-tenant agent runtime in Dark's wider modular architecture. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
+AgenticVerse is an independently usable, multi-tenant agent runtime. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
 
 - El Capitan: generic durable workflow/task scheduling, delivery, leases/heartbeats/fencing, retries/backoff, checkpoint/suspend/resume. AgenticVerse's own workers directly consume one custom task type, agenticverse.execute. No first-party intermediary integration workers or nested workflows inside an existing El Capitan workflow.
 - AgenticVerse: registry, immutable versions/graph pinning, tenant/subject context, permission enforcement, run/session state, admission, adapters, invocation/events, retry safety and result idempotency.
 - Knowledge Park: context engineering, sources/workspaces, retrieval, long-term memory and vector/graph/search. Hybrid configured pre-run context plus on-demand MCP retrieval; explicit memory writes V1, no automatic conversation ingestion. No AgenticVerse vector DB/embeddings/graph.
+- Dark: separate common UI and management plane with a Go BFF and an SPA. It orchestrates the public APIs of the products and never reads their databases. It does not own agent execution and is not the software factory product.
 - Shared Artifact Store: independent module across all products, owns storage, metadata, authorization, retention. Store only artifact IDs/references, e.g. { "type": "artifact", "artifact_id": "..." } in structured payloads. Dedicated reference column needs only ID. Batch metadata lookup for UI; no duplicate artifact table or direct S3 dependency. Coordinate shared tenant/access and reference lifecycle.
 - Model Gateway: shared abstraction in future; use supported SDK provider APIs initially. Do not force SDKs through an unvalidated gateway.
 - Evaluation: not an independently deployed V1 dependency; revisit domain-owned evaluation and gateway integration later.
@@ -126,7 +136,7 @@ One asynchronous path. POST /v1/sessions pins graph, no workflow or model execut
 
 Standalone API admission creates the outbox with the run. For a session turn the coordinator creates the outbox when it reserves the slot. Both submit execute v1 with the stable run ID as the idempotency key. External tasks use the same tenant task type. Version 2 adds the explicit session input and one default suspension for admission. A waiting task releases its worker. The coordinator checks the exact persisted wait and reserves the slot before resuming. The same task continues after resume.
 
-Runs move through QUEUED, RUNNING and RETRYING to SUCCEEDED or FAILED. Attempts end as SUCCEEDED, FAILED or ABANDONED. Lock session before run and attempt or outbox. Admission fixes the entry and reserves a single durable slot. Retries retain it. Success advances the controlling node. Terminal failure of the active run pauses the session. Failure before admission affects only the queued turn. Confirmed engine success without a committed session result follows the same failure rules and retains the engine observation. Explicit resume reopens FIFO admission without retrying a failed turn.
+Runs move through QUEUED, RUNNING and RETRYING to SUCCEEDED or FAILED. Attempts end as SUCCEEDED, FAILED or ABANDONED. Lock session before run and attempt or outbox. Admission fixes the entry and reserves a single durable slot. Retries retain it. Success advances the controlling node. Terminal failure of the active run pauses the session. Failure before admission affects only the queued turn. Confirmed engine success without a committed result fails a standalone or session run under the same rules and retains the engine observation. Explicit resume reopens FIFO admission without retrying a failed turn.
 
 El Capitan owns retry scheduling, backoff and lease authority. AgenticVerse owns fenced domain writes, recovery context and committed results. Persist run/attempt/session pointer/final node/terminal event consistently before reporting success. Duplicate task delivery returns prior output, never re-executes succeeded run. Reconcile exhausted, permanently failed or cancelled tasks into run state. A reassigned worker inspects previous invocations. It distinguishes known outcomes from uncertainty and gives the model a bounded recovery context. Previous attempts count toward runtime budgets. Tenant quotas are deferred.
 
@@ -136,7 +146,7 @@ Minimal adapter interface: execute(request, context): Promise<RuntimeResult>. Re
 
 Managed tool execution awaits authorization/credential/budget checks and intent persistence, executes external effect, persists outcome, returns to SDK. Observation hooks are not execution gates. Correlate nested agent runs and originating tool/model calls. An interrupted external effect remains unknown until independently verified.
 
-Redacted raw native events separately in raw_run_events, attempt-scoped, batches; canonical normalization may be many-to-one. Canonical lifecycle events persisted immediately, batch text deltas (~100–200 ms configurable), flush before subsequent lifecycle, persist before streaming. M3 uses bounded PostgreSQL polling and sequence replay. LISTEN/NOTIFY could provide future wake hints. Per-run ordering/fence checks and no silent cursor gaps. No Redis/Kafka requirement in V1.
+Redacted raw native events separately in raw_run_events, attempt-scoped, batches, best-effort up to 256 per attempt; canonical normalization may be many-to-one. Canonical lifecycle events persisted immediately, batch text deltas (~100–200 ms configurable), flush before subsequent lifecycle, persist before streaming. M3 uses bounded PostgreSQL polling and sequence replay. LISTEN/NOTIFY could provide future wake hints. Per-run ordering/fence checks and no silent cursor gaps. No Redis/Kafka requirement in V1.
 
 Each successful session run owns one immutable contribution in runs.runtime_context. The worker reads all earlier successful contributions in order and restores the root dialogue with the original new input and any same-run recovery facts. Child history stays in its invocation records. A complete request must fit the supported limits before dispatch. Compaction is deferred. UI history comes from run input and output. The admission checkpoint carries only session and run identity.
 

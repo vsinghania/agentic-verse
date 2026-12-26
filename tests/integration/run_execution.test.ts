@@ -456,9 +456,15 @@ test('terminal engine observations retire only matching current runs and preserv
 
   const missing = await createBoundRun('missing-local-result', 'none');
   await coordinator.poll(signal);
-  assert.equal((await request(`/v1/runs/${missing.id}`, 200, auth)).status, 'QUEUED');
-  assert.equal((await request(`/v1/runs/${missing.id}`, 200, auth)).el_capitan_terminal_status, 'succeeded');
-  assert.match(output(), /missing_local_result/);
+  await coordinator.poll(signal);
+  const unreported = await request(`/v1/runs/${missing.id}`, 200, auth);
+  assert.equal(unreported.status, 'FAILED');
+  assert.equal(unreported.error.code, 'missing_local_result');
+  assert.equal(unreported.el_capitan_terminal_status, 'succeeded');
+  assert.equal(unreported.output, null);
+  assert.equal(observed_tasks.filter((task) => task === missing.task.task_id).length, 1);
+  assert.equal(output().match(/"discrepancy":"missing_local_result"/g)?.length, 1);
+  assert.deepEqual(await dispatch.scanBoundRuns([alpha.tenant_id], undefined, 1), []);
 
   const skipped = await createBoundRun('skipped', 'none');
   const [stale] = await dispatch.scanBoundRuns([alpha.tenant_id], undefined, 1);
