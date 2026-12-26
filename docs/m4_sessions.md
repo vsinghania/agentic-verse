@@ -82,17 +82,18 @@ Both roles verify the configured IDs, hashes, references, schemas and defaults. 
 {"kind":"session","session_id":"01954bfd-4089-79f8-9a47-0bd39ca77b32","input":"Continue the conversation"}
 ```
 
-The task policy controls external retries and timeouts. A busy turn with no suspension allowance fails permanently. Optional `session_definition.suspension_timeout_ms` sets a separate wait expiry in milliseconds from 1 through 9,223,372,036,854. Omission leaves the wait indefinite. API queue time precedes task submission. For external tasks, El Capitan schema 13 counts ordinary queue time, admission work, execution and backoff. Committed suspension pauses the budget. Resume continues the remaining time. AgenticVerse adds no deadline timer.
+The task policy controls external retries and timeouts. A busy turn with no suspension allowance fails permanently. Optional `session_definition.suspension_timeout_ms` sets a separate wait expiry in milliseconds from 1 through 9,223,372,036,854. Omission leaves the wait indefinite. API queue time precedes task submission. For external tasks, El Capitan counts ordinary queue time, admission work, execution and backoff. Committed suspension pauses the budget. Resume continues the remaining time. AgenticVerse adds no deadline timer.
 
 ## Verification
 
-Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.2.0 and an independently built engine with isolated PostgreSQL and RabbitMQ.
+Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.3.0 and a v0.3.0 engine on schema 14 with isolated PostgreSQL and RabbitMQ. Run the engine from the [release binary](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0), or build it from the `v0.3.0` tag with its Compose file. Do not depend on a published GHCR image.
 
 ```sh
 npm run test:el-capitan
-EL_CAPITAN_SUSPENSION_DEADLINE=1 npm run test:el-capitan
 ```
 
-The second command passed all six tests with no skips on independently built [El Capitan PR #37](https://github.com/vsinghania/el-capitan/pull/37), commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, schema 13, PostgreSQL 18.7 and RabbitMQ 4.4.1. Both mapped tenants used SDK 0.2.0 with lockfile integrity `sha512-SfEq2eHHYhHYOp+Wn8rTxQosDCDLaUit4UawSpWYBrmdqm+Vse3MKDJyhbd7CYYd4345c6/LNFcoA+LaczWrzg==`.
+The suite runs all six tests without an opt-in flag. The overall deadline test requires schema 13 or later and fails on older engines.
 
-The 2,500 ms task remained suspended for 3,163 ms without a local reasoning attempt. Its deadline shifted by 3,162 ms at millisecond timestamp precision. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.
+All six passed with no skips on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1. The engine database was first provisioned and exercised on schema 13 at commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, then upgraded in place to schema 14. The same tests passed with SDK 0.2.0 and 0.3.0 on both schemas. A separate manual check kept a live coordinator, workers and a suspended session task running across the schema 14 upgrade. The task resumed and succeeded with its deadline shifted by the full wait.
+
+The 2,500 ms task remained suspended for 3,168 ms without a local reasoning attempt, and its deadline shifted by the same 3,168 ms. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.
