@@ -29,10 +29,10 @@ jobs:
           --health-timeout 3s
           --health-retries 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -43,3 +43,5 @@ jobs:
       - run: npm run test:integration
         env:
           TEST_DATABASE_URL: postgresql://agenticverse:ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high
