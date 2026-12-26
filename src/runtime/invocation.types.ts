@@ -1,3 +1,4 @@
+import type { AgentRuntime } from '../agent/agent.types.js';
 import type { JsonValue } from '../lib/json.types.js';
 import type { RetrySafety } from '../tool/tool.types.js';
 
@@ -61,8 +62,14 @@ export interface InvocationOutcome {
   usage?: Usage;
 }
 
+export interface RawEvent {
+  event_type: string;
+  payload: JsonValue;
+}
+
 export interface StreamBatch {
+  runtime: AgentRuntime['kind'];
   model_id: string;
-  events: { event_type: string; payload: JsonValue }[];
+  events: RawEvent[];
   text: string;
 }

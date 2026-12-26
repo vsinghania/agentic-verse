@@ -1,5 +1,6 @@
 import { SessionRepository } from '../session/repositories/session_repository.js';
 import { SessionService } from '../session/session_service.js';
+import { AttemptFinalizationService } from '../run/attempt_finalization_service.js';
 import { RunDispatchService } from '../run/run_dispatch_service.js';
 import type { Database } from '../platform/database/database.js';
 import { DispatchRepository } from '../run/repositories/dispatch_repository.js';
@@ -30,8 +31,16 @@ export class RunDependencies {
     );
     this.runs = new RunRepository(transactions);
     const invocations = new InvocationRepository(transactions);
-    this.attempts = new RunAttemptRepository(transactions, this.runs, invocations);
-    this.attempt_service = new RunAttemptService(transactions, this.runs, this.attempts, invocations, this.sessions);
+    this.attempts = new RunAttemptRepository(transactions);
+    const finalization = new AttemptFinalizationService(this.runs, this.attempts, invocations);
+    this.attempt_service = new RunAttemptService(
+      transactions,
+      this.runs,
+      this.attempts,
+      invocations,
+      finalization,
+      this.sessions,
+    );
     this.outbox = new DispatchRepository(transactions);
     this.admission = new RunService(
       transactions,
@@ -48,6 +57,7 @@ export class RunDependencies {
       transactions,
       this.runs,
       this.attempts,
+      finalization,
       this.outbox,
       this.sessions,
       this.admission,

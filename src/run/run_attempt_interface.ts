@@ -1,5 +1,6 @@
 import type { JsonValue } from '../lib/json.types.js';
 import type { InvocationRecorder } from '../runtime/invocation_interface.js';
+import type { RawEvent } from '../runtime/invocation.types.js';
 import type { CommittedTurn, RuntimeKind, RuntimeResult } from '../runtime/runtime.types.js';
 import type { AttemptAdmission, AttemptIdentity, AttemptOwner, RunError, RunRecord, RunSource } from './run.types.js';
 
@@ -18,7 +19,7 @@ export interface RunAttemptInterface {
   createRecorder(owner: AttemptOwner, signal: AbortSignal): InvocationRecorder;
   recordNativeEvent(
     owner: AttemptOwner,
-    event: { runtime: RuntimeKind; event_type: string; payload: JsonValue },
+    event: RawEvent & { runtime: RuntimeKind },
     execution_signal: AbortSignal,
   ): Promise<void>;
 }

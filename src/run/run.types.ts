@@ -1,5 +1,5 @@
-import type { AgentSelector, PinnedGraph, VersionPage } from '../agent/agent.types.js';
-import type { Invocation } from '../runtime/invocation.types.js';
+import type { AgentRuntime, AgentSelector, PinnedGraph, VersionPage } from '../agent/agent.types.js';
+import type { Invocation, RawEvent } from '../runtime/invocation.types.js';
 import type { JsonValue } from '../lib/json.types.js';
 
 export const RUN_STATUSES = ['QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'FAILED'] as const;
@@ -83,6 +83,16 @@ export interface AttemptView {
   error: RunError | null;
   started_at: Date;
   completed_at: Date | null;
+}
+
+export type AttemptOutcome =
+  | { status: 'SUCCEEDED'; usage?: JsonValue }
+  | { status: 'FAILED'; error: RunError }
+  | { status: 'ABANDONED' };
+
+export interface RawEventBatch {
+  runtime: AgentRuntime['kind'];
+  events: RawEvent[];
 }
 
 export interface AttemptIdentity {

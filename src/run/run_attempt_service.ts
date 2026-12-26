@@ -1,6 +1,6 @@
 import type { SessionAdmission } from '../session/session_service_interface.js';
 import type { InvocationRecorder } from '../runtime/invocation_interface.js';
-import type { Invocation, InvocationKind, InvocationOutcome, InvocationStart, StreamBatch } from '../runtime/invocation.types.js';
+import type { Invocation, InvocationKind, InvocationOutcome, InvocationStart, RawEvent, StreamBatch } from '../runtime/invocation.types.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import type { JsonValue } from '../lib/json.types.js';
 import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
@@ -13,6 +13,7 @@ import type { LockedRun, RunAttemptRepositoryInterface, RunRepositoryInterface }
 import type { AttemptAdmission, AttemptIdentity, AttemptOwner, AttemptView, RunError, RunRecord, RunSource } from './run.types.js';
 import { RunDeliveryRejected, RunOwnershipLost } from './run_execution_error.js';
 
+import type { AttemptFinalizationInterface } from './attempt_finalization_interface.js';
 import type { RunAttemptInterface } from './run_attempt_interface.js';
 
 export class RunAttemptService implements RunAttemptInterface {
@@ -21,6 +22,7 @@ export class RunAttemptService implements RunAttemptInterface {
     private readonly runs: RunRepositoryInterface,
     private readonly attempts: RunAttemptRepositoryInterface,
     private readonly invocations: InvocationRepositoryInterface,
+    private readonly finalization: AttemptFinalizationInterface,
     private readonly sessions: SessionAdmission,
   ) {}
 
@@ -63,8 +65,7 @@ export class RunAttemptService implements RunAttemptInterface {
       await this.runs.bindTask(run, identity.task_id);
     }
     if (previous?.status === 'RUNNING') {
-      await this.attempts.finishAttempt(run, previous.id, { status: 'ABANDONED' });
-      await this.runs.appendRunEvent(run, 'attempt.abandoned', previous.id);
+      await this.finalization.finishAttempt(run, previous.id, { status: 'ABANDONED' });
     }
 
     const attempt = await this.attempts.createAttempt(run, identity, (previous?.attempt_number ?? 0) + 1);
@@ -132,9 +133,6 @@ export class RunAttemptService implements RunAttemptInterface {
         usage[key] = value;
       }
     }
-    await this.attempts.finishAttempt(run, owner.local_attempt_id, result.usage === undefined
-      ? { status: 'SUCCEEDED' }
-      : { status: 'SUCCEEDED', usage });
     await this.runs.succeedRun(run, result.output, result.final_node_id, result.runtime_context);
     if (run.session) {
       await this.sessions.finishRun(run.session, run.id, result.final_node_id);
@@ -146,7 +144,9 @@ export class RunAttemptService implements RunAttemptInterface {
         truncated: text !== result.output,
       });
     }
-    await this.runs.appendRunEvent(run, 'attempt.succeeded', owner.local_attempt_id);
+    await this.finalization.finishAttempt(run, owner.local_attempt_id, result.usage === undefined
+      ? { status: 'SUCCEEDED' }
+      : { status: 'SUCCEEDED', usage });
     await this.runs.appendRunEvent(run, 'run.succeeded', owner.local_attempt_id);
     execution_signal.throwIfAborted();
   }
@@ -173,8 +173,7 @@ export class RunAttemptService implements RunAttemptInterface {
     execution_signal: AbortSignal,
   ): Promise<void> {
     const run = await this.requireOwner(owner, execution_signal);
-    await this.attempts.finishAttempt(run, owner.local_attempt_id, { status: 'FAILED', error });
-    await this.runs.appendRunEvent(run, 'attempt.failed', owner.local_attempt_id, error.code);
+    await this.finalization.finishAttempt(run, owner.local_attempt_id, { status: 'FAILED', error });
     if (permanent) {
       await this.runs.failRun(run, error);
       if (run.session) {
@@ -190,13 +189,11 @@ export class RunAttemptService implements RunAttemptInterface {
   @Transactional((service: RunAttemptService) => service.transactions)
   async recordNativeEvent(
     owner: AttemptOwner,
-    event: { runtime: RuntimeKind; event_type: string; payload: JsonValue },
+    event: RawEvent & { runtime: RuntimeKind },
     execution_signal: AbortSignal,
   ): Promise<void> {
     const run = await this.requireOwner(owner, execution_signal);
-    if (!await this.attempts.appendRawEvent(run, owner.local_attempt_id, event)) {
-      throw new PermanentRuntimeError('invalid_runtime_result');
-    }
+    await this.attempts.appendRawEvents(run, owner.local_attempt_id, { runtime: event.runtime, events: [event] });
     execution_signal.throwIfAborted();
   }
 
@@ -260,7 +257,7 @@ export class RunAttemptService implements RunAttemptInterface {
   @Transactional((service: RunAttemptService) => service.transactions)
   private async flushBatch(owner: AttemptOwner, signal: AbortSignal, batch: StreamBatch) {
     const run = await this.requireOwner(owner, signal);
-    await this.invocations.appendRawBatch(owner, batch.events);
+    await this.attempts.appendRawEvents(run, owner.local_attempt_id, batch);
     if (batch.text) {
       await this.runs.appendRunEvent(run, 'text.delta', owner.local_attempt_id, undefined, {
         model_id: batch.model_id,

@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 
 type Step = {
   text?: string;
+  chunk_size?: number;
   reasoning?: string;
   calls?: { name: string; arguments: string; call_id: string }[];
   missing_usage?: boolean;
@@ -61,14 +62,16 @@ export class OpenAiFixture {
       return Response.json(response);
     }
     const events: object[] = [{ type: 'response.created', response: { id, output: [] }, sequence_number: 0 }];
-    if (step.text) {
+    const text = step.text ?? '';
+    const chunk_size = step.chunk_size ?? text.length;
+    for (let offset = 0; offset < text.length; offset += chunk_size) {
       events.push({
         type: 'response.output_text.delta',
         item_id: id + '_message',
         output_index: reasoning.length,
         content_index: 0,
-        sequence_number: 1,
-        delta: step.text,
+        sequence_number: events.length,
+        delta: text.slice(offset, offset + chunk_size),
       });
     }
     if (!step.interrupted) {

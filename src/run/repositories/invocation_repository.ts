@@ -4,11 +4,11 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { JsonData } from '../../lib/json_data.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import type { ConnectionProviderInterface } from '../../platform/transaction/transaction_interface.js';
-import type { Invocation, InvocationKind, InvocationOutcome, InvocationStart, StreamBatch } from '../../runtime/invocation.types.js';
+import type { Invocation, InvocationKind, InvocationOutcome, InvocationStart } from '../../runtime/invocation.types.js';
 import type { AttemptOwner } from '../run.types.js';
 import { agent_invocations, model_invocations, tool_invocations } from './invocation.schema.js';
 import type { InvocationRepositoryInterface } from './invocation_repository_interface.js';
-import { raw_run_events, run_attempts, run_events } from './run.schema.js';
+import { run_events } from './run.schema.js';
 import type { RunIdentity } from './run_repository_interface.js';
 
 const tables = { agent: agent_invocations, model: model_invocations, tool: tool_invocations };
@@ -120,32 +120,6 @@ export class InvocationRepository implements InvocationRepositoryInterface {
       }
     }
     return unknown;
-  }
-
-  async appendRawBatch(owner: AttemptOwner, events: StreamBatch['events']): Promise<void> {
-    if (!events.length) {
-      return;
-    }
-    const db = this.connections.requireTransaction();
-    const [row] = await db.update(run_attempts).set({
-      next_raw_event_sequence: sql`${run_attempts.next_raw_event_sequence} + ${events.length}`,
-    }).where(and(
-      eq(run_attempts.tenant_id, owner.tenant_id),
-      eq(run_attempts.run_id, owner.run_id),
-      eq(run_attempts.id, owner.local_attempt_id),
-      eq(run_attempts.status, 'RUNNING'),
-    )).returning({ next: run_attempts.next_raw_event_sequence });
-    if (!row) {
-      throw new Error('Raw event allocation failed');
-    }
-    const first = row.next - BigInt(events.length);
-    await db.insert(raw_run_events).values(events.map((event, index) => ({
-      tenant_id: owner.tenant_id,
-      attempt_id: owner.local_attempt_id,
-      sequence: first + BigInt(index),
-      runtime: 'openai_agents' as const,
-      ...event,
-    })));
   }
 
   private pending(table: InvocationTable, tenant_id: string, run_id: string, attempt_id: string) {

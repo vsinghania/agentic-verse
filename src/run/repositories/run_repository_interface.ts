@@ -3,7 +3,8 @@ import type { JsonValue } from '../../lib/json.types.js';
 import type { LockedSession, SessionView } from '../../session/session.types.js';
 import type { PageQuery } from '../../lib/pagination.js';
 import type {
-  AttemptIdentity, AttemptPage, AttemptView, BoundRun, RunDetail, RunEvent, RunError, RunEventType, RunRecord, RunView, TaskTerminalStatus,
+  AttemptIdentity, AttemptOutcome, AttemptPage, AttemptView, BoundRun, RawEventBatch, RunDetail, RunEvent, RunError, RunEventType, RunRecord,
+  RunView, TaskTerminalStatus,
 } from '../run.types.js';
 
 export type RunIdentity = { tenant_id: string; id: string };
@@ -77,14 +78,11 @@ export interface RunAttemptRepositoryInterface {
   findAttempt(run: RunIdentity, attempt_id: string): Promise<AttemptView | undefined>;
   findEngineAttempt(tenant_id: string, attempt_id: string): Promise<{ id: string } | undefined>;
   createAttempt(run: RunIdentity, identity: AttemptIdentity, ordinal: number): Promise<AttemptView | undefined>;
-  finishAttempt(
-    run: RunIdentity,
-    attempt_id: string,
-    outcome: { status: 'SUCCEEDED'; usage?: JsonValue } | { status: 'FAILED'; error: RunError } | { status: 'ABANDONED' },
-  ): Promise<void>;
-  appendRawEvent(
-    run: RunIdentity,
-    attempt_id: string,
-    event: { runtime: 'openai_agents' | 'codex'; event_type: string; payload: JsonValue },
-  ): Promise<boolean>;
+  /** Requires the attempt to be running. */
+  finishAttempt(run: RunIdentity, attempt_id: string, outcome: AttemptOutcome): Promise<void>;
+  /**
+   * Requires the attempt to be running. Retains the first 256 events of an attempt across all batches and drops
+   * the rest without advancing the sequence.
+   */
+  appendRawEvents(run: RunIdentity, attempt_id: string, batch: RawEventBatch): Promise<void>;
 }

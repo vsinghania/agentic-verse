@@ -84,7 +84,12 @@ test('a replacement can start after admission with verified zero invocations', a
     role: 'user',
     content: JSON.stringify({ original_input: '{"question":"go"}', recovery_facts: [] }),
   }]);
-  await assert.rejects(stale.flush({ model_id: randomUUID(), text: 'stale', events: [] }), RunOwnershipLost);
+  await assert.rejects(stale.flush({
+    runtime: 'openai_agents',
+    model_id: randomUUID(),
+    text: 'stale',
+    events: [],
+  }), RunOwnershipLost);
   const path = '/v1/runs/' + run.id;
   const attempts = await request(path + '/attempts', 200, auth);
   assert.deepEqual(attempts.items.map((row: { status: string }) => row.status), ['ABANDONED', 'SUCCEEDED']);
@@ -411,6 +416,44 @@ test('cumulative limits guard simultaneous delegated calls, provider usage and n
   assert.equal(interrupted.requests.length, 1);
 });
 
+test('a failed or cancelled delegate ends its attempt with correlated records', async (context) => {
+  const { submit, execute, request, auth, dependencies, alpha } = await setup(context);
+  const edges = [{ kind: 'delegation', placement: 'child', agent: { kind: 'inline', config } }];
+  const call = { name: 'child', call_id: 'call_child', arguments: '{"input":"count"}' };
+  const failed = await submit({ edges });
+  const broken = new OpenAiFixture([{ calls: [call] }, { before: async () => { throw new Error('lost'); } }]);
+  await assert.rejects(execute(failed.id, broken));
+  assert.equal(broken.requests.length, 2);
+  const path = '/v1/runs/' + failed.id;
+  const agents = (await request(path + '/agent-invocations', 200, auth)).items;
+  const [tool] = (await request(path + '/tool-invocations', 200, auth)).items;
+  assert.equal(tool.status, 'FAILED');
+  assert.equal(tool.error, 'delegation_failed');
+  assert.deepEqual(tool.output, { error: 'delegation_failed' });
+  assert.equal(tool.call_id, 'call_child');
+  assert.equal(tool.parent_id, agents[0].id);
+  assert.equal(agents[1].parent_id, agents[0].id);
+  assert.equal(agents[1].origin_tool_id, tool.id);
+  assert.equal(agents[1].error, 'delegation_failed');
+  const events = await dependencies.runs.listEvents(alpha.tenant_id, failed.id, 0n, 50);
+  assert.deepEqual(events.map((event) => event.event_type), [
+    'run.queued', 'attempt.started', 'agent.started', 'model.started', 'model.completed', 'tool.started',
+    'agent.started', 'model.started', 'model.unknown', 'agent.failed', 'tool.failed', 'agent.failed', 'attempt.failed',
+  ]);
+
+  const cancelled = await submit({ edges });
+  const controller = new AbortController();
+  const slow = new OpenAiFixture([{ calls: [call] }, { before: async (signal) => {
+    controller.abort();
+    signal.throwIfAborted();
+  } }]);
+  await assert.rejects(execute(cancelled.id, slow, 1n, controller.signal));
+  assert.equal(slow.requests.length, 2);
+  assert.equal((await request('/v1/runs/' + cancelled.id, 200, auth)).status, 'RUNNING');
+  const [pending] = (await request('/v1/runs/' + cancelled.id + '/tool-invocations', 200, auth)).items;
+  assert.equal(pending.status, 'STARTED');
+});
+
 test('bounded diagnostics mark long deltas and preserve the committed result', async (context) => {
   const { submit, execute, database, request, auth } = await setup(context);
   const run = await submit({});
@@ -426,6 +469,41 @@ test('bounded diagnostics mark long deltas and preserve the committed result', a
     delta: text.slice(0, 1024),
     truncated: true,
   });
+});
+
+test('a stream beyond the raw event limit keeps its text, usage, output and session context', async (context) => {
+  const { alpha, auth, request, dispatch, execute, database, dependencies } = await setup(context);
+  const session = await request('/v1/sessions', 201, { ...auth, body: { agent: { kind: 'inline', config } } });
+  const run = await request('/v1/runs', 202, {
+    ...auth,
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: { session_id: session.id, input: 'Stream a long answer' },
+  });
+  await dispatch.admitApiBatch(alpha.tenant_id, undefined, 8);
+  const text = Array.from({ length: 300 }, (_, index) => String(index).padStart(4, '0')).join('');
+  const usage = { input_tokens: 40, output_tokens: 300, total_tokens: 340 };
+  const result = await execute(run.id, new OpenAiFixture([{ text, chunk_size: 4, usage }]));
+  assert.equal(result.output, text);
+
+  const raw = await database.db.select().from(raw_run_events).orderBy(raw_run_events.sequence);
+  assert.deepEqual(raw.map((row) => row.sequence), Array.from({ length: 256 }, (_, index) => BigInt(index + 1)));
+  assert.ok(raw.every((row) => row.event_type !== 'response_done'));
+
+  const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 500);
+  const deltas = events.filter((event) => event.event_type === 'text.delta')
+    .map((event) => (event.payload as { text: string }).text);
+  assert.equal(deltas.join(''), text);
+  assert.deepEqual(events.slice(-5).map((event) => event.event_type), [
+    'model.completed', 'agent.completed', 'text.final', 'attempt.succeeded', 'run.succeeded',
+  ]);
+  const [model] = (await request('/v1/runs/' + run.id + '/model-invocations', 200, auth)).items;
+  assert.equal(model.status, 'COMPLETED');
+  assert.deepEqual(model.usage, usage);
+  assert.match(JSON.stringify(model.output), new RegExp(text));
+  const [stored] = await database.db.select().from(runs).where(eq(runs.id, run.id));
+  assert.equal(stored?.status, 'SUCCEEDED');
+  assert.match(JSON.stringify(stored?.runtime_context), new RegExp(text));
+  assert.equal((await request('/v1/sessions/' + session.id, 200, auth)).active_run_id, null);
 });
 
 test('failed-attempt provisional text stays separate from the replacement result', async (context) => {

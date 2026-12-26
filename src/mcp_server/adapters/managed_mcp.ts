@@ -14,8 +14,6 @@ import { McpCall } from './mcp_call.js';
 import type { McpEgressPolicy } from './mcp_egress_policy.js';
 
 export class ManagedMcp implements ManagedToolInterface {
-  private readonly validator = new Ajv({ strict: true, ownProperties: true, addUsedSchema: false });
-
   constructor(
     private readonly tools: ToolRepositoryInterface,
     private readonly servers: McpServerRepositoryInterface,
@@ -113,7 +111,10 @@ export class ManagedMcp implements ManagedToolInterface {
       }
     }
     try {
-      this.validator.compile(schema);
+      // Ajv retains compiled schemas by object identity, even after removeSchema. Every load decodes a new
+      // object and this adapter lives as long as the worker, so the validator must not outlive the check.
+      const validator = new Ajv({ strict: true, ownProperties: true, addUsedSchema: false });
+      validator.compile(schema);
       return true;
     } catch {
       return false;

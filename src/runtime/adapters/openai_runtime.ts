@@ -1,6 +1,6 @@
 import { Agent, MaxTurnsExceededError, ModelBehaviorError, OpenAIProvider, RunContext, Runner, tool, UserError } from '@openai/agents';
 import OpenAI from 'openai';
-import type { AgentInputItem, JsonSchemaDefinition, ModelProvider, Tool } from '@openai/agents';
+import type { AgentInputItem, FunctionTool, JsonSchemaDefinition, ModelProvider, Tool } from '@openai/agents';
 import { Ajv } from 'ajv';
 import { z } from 'zod';
 
@@ -21,7 +21,16 @@ import { RecoveryContext } from './recovery_context.js';
 
 type AgentOutput = 'text' | JsonSchemaDefinition;
 type Edge = PinnedGraph['edges'][number];
+type ToolCallDetails = Parameters<FunctionTool['invoke']>[2];
 const delegation_input = z.strictObject({ input: z.string() });
+type DelegationInput = z.infer<typeof delegation_input>;
+
+interface Delegation {
+  parent: PinnedNode;
+  parent_id: string;
+  child: PinnedNode;
+  name: string;
+}
 
 export class OpenAiRuntime implements RuntimeAdapter {
   constructor(private readonly provider: ModelProvider, private readonly tools: ManagedToolInterface) {}
@@ -248,70 +257,102 @@ class OpenAiAttempt {
       description: edge.description ?? `Delegate a specific task to ${edge.placement}.`,
       parameters: delegation_input,
       errorFunction: null,
-      execute: async (args, run_context, details) => this.track(async () => {
-        if (!JsonData.isBounded(args, 32 * 1024)) {
-          return { error: 'invalid_arguments' };
-        }
-        this.checkExecution();
-        this.budget.reserve(node.node_id, 'tool');
-        const tool_id = Id.generate();
-        await this.context.recorder.start(tool_id, {
-          kind: 'tool',
-          name: edge.placement,
-          node_id: node.node_id,
-          parent_id,
-          input: args,
-          call_id: details?.toolCall?.callId ?? null,
-          tool_id: null,
-          server_id: null,
-          retry_safety: 'unknown',
-          operation_id: null,
-          retry_of: null,
-          binding_hash: null,
-        });
-        let agent_id: string | undefined;
-        let output: JsonValue | undefined;
-        try {
-          agent_id = await this.startAgent(child, args.input, parent_id, tool_id);
-          const agent = await this.buildAgent(child, agent_id);
-          const delegate = agent.asTool({
-            toolName: edge.placement,
-            customOutputExtractor: (result) => {
-              output = this.validateOutput(child, result.finalOutput);
-              return typeof output === 'string' ? output : JSON.stringify(output);
-            },
-            inputBuilder: () => this.recovery.input(child, args.input),
-            runConfig: { tracingDisabled: true, traceIncludeSensitiveData: false },
-            runOptions: { maxTurns: child.limits.max_turns ?? 12, signal: this.context.execution_signal },
-          });
-          this.checkExecution();
-          await delegate.invoke(run_context ?? new RunContext(), JSON.stringify(args), details);
-          if (this.local_limits.has(agent_id)) {
-            throw new LocalLimitExceeded();
-          }
-          this.checkExecution();
-          if (output === undefined) {
-            throw new PermanentRuntimeError('invalid_runtime_result');
-          }
-        } catch (error) {
-          const limited = error instanceof MaxTurnsExceededError || error instanceof LocalLimitExceeded ||
-            agent_id !== undefined && this.local_limits.has(agent_id);
-          const code = limited ? 'delegation_limit_exceeded' : 'delegation_failed';
-          const failed = { status: 'FAILED' as const, output: { error: code }, error: code };
-          if (agent_id) {
-            await this.context.recorder.finish('agent', agent_id, failed);
-          }
-          await this.context.recorder.finish('tool', tool_id, failed);
-          if (limited) {
-            return failed.output;
-          }
-          throw error;
-        }
-        await this.context.recorder.finish('agent', agent_id, { status: 'COMPLETED', output });
-        await this.context.recorder.finish('tool', tool_id, { status: 'COMPLETED', output });
-        return output;
-      }),
+      execute: async (args, run_context, details) => this.track(() =>
+        this.executeDelegation({ parent: node, parent_id, child, name: edge.placement }, args, run_context, details)),
     });
+  }
+
+  private async executeDelegation(
+    delegation: Delegation,
+    args: DelegationInput,
+    run_context: RunContext | undefined,
+    details: ToolCallDetails,
+  ): Promise<JsonValue> {
+    if (!JsonData.isBounded(args, 32 * 1024)) {
+      return { error: 'invalid_arguments' };
+    }
+    const tool_id = await this.startDelegation(delegation, args, details?.toolCall?.callId ?? null);
+    let agent_id: string | undefined;
+    let output: JsonValue;
+    try {
+      agent_id = await this.startAgent(delegation.child, args.input, delegation.parent_id, tool_id);
+      output = await this.runDelegate(delegation, agent_id, args, run_context, details);
+    } catch (error) {
+      return this.failDelegation(tool_id, agent_id, error);
+    }
+    await this.context.recorder.finish('agent', agent_id, { status: 'COMPLETED', output });
+    await this.context.recorder.finish('tool', tool_id, { status: 'COMPLETED', output });
+    return output;
+  }
+
+  private async startDelegation(delegation: Delegation, args: DelegationInput, call_id: string | null) {
+    this.checkExecution();
+    this.budget.reserve(delegation.parent.node_id, 'tool');
+    const id = Id.generate();
+    await this.context.recorder.start(id, {
+      kind: 'tool',
+      name: delegation.name,
+      node_id: delegation.parent.node_id,
+      parent_id: delegation.parent_id,
+      input: args,
+      call_id,
+      tool_id: null,
+      server_id: null,
+      retry_safety: 'unknown',
+      operation_id: null,
+      retry_of: null,
+      binding_hash: null,
+    });
+    return id;
+  }
+
+  private async runDelegate(
+    delegation: Delegation,
+    agent_id: string,
+    args: DelegationInput,
+    run_context: RunContext | undefined,
+    details: ToolCallDetails,
+  ): Promise<JsonValue> {
+    const child = delegation.child;
+    let output: JsonValue | undefined;
+    const agent = await this.buildAgent(child, agent_id);
+    const delegate = agent.asTool({
+      toolName: delegation.name,
+      customOutputExtractor: (result) => {
+        output = this.validateOutput(child, result.finalOutput);
+        return typeof output === 'string' ? output : JSON.stringify(output);
+      },
+      inputBuilder: () => this.recovery.input(child, args.input),
+      runConfig: { tracingDisabled: true, traceIncludeSensitiveData: false },
+      runOptions: { maxTurns: child.limits.max_turns ?? 12, signal: this.context.execution_signal },
+    });
+    this.checkExecution();
+    await delegate.invoke(run_context ?? new RunContext(), JSON.stringify(args), details);
+    // The SDK can turn a child's model failure into ordinary tool output.
+    if (this.local_limits.has(agent_id)) {
+      throw new LocalLimitExceeded();
+    }
+    this.checkExecution();
+    if (output === undefined) {
+      throw new PermanentRuntimeError('invalid_runtime_result');
+    }
+    return output;
+  }
+
+  // The parent can recover from a child limit. Every other failure ends the attempt.
+  private async failDelegation(tool_id: string, agent_id: string | undefined, error: unknown): Promise<JsonValue> {
+    const limited = error instanceof MaxTurnsExceededError || error instanceof LocalLimitExceeded ||
+      agent_id !== undefined && this.local_limits.has(agent_id);
+    const code = limited ? 'delegation_limit_exceeded' : 'delegation_failed';
+    const failed = { status: 'FAILED' as const, output: { error: code }, error: code };
+    if (agent_id) {
+      await this.context.recorder.finish('agent', agent_id, failed);
+    }
+    await this.context.recorder.finish('tool', tool_id, failed);
+    if (limited) {
+      return failed.output;
+    }
+    throw error;
   }
 
   private async track(operation: () => Promise<JsonValue>): Promise<JsonValue> {
