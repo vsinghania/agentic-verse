@@ -37,7 +37,7 @@ The [execution guide](m3_execution.md) covers the worker, SDK evidence, migratio
 
 ## M4 implementation and verification
 
-The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. Timed external session waits require El Capitan schema 13. The companion test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
+The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. The current pins are El Capitan SDK 0.3.0 and engine v0.3.0 on schema 14. The deadline test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
 
 ## Early integration risk checks
 

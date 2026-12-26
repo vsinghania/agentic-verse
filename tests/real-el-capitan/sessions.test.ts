@@ -311,9 +311,8 @@ test('finite suspension expiry skips the waiting turn while retaining the active
   assert.equal((await request(path, 200, auth)).active_run_id, null);
 });
 
-test('companion deadline excludes durable wait and continues the counted budget after resume', {
+test('the overall deadline excludes durable wait and continues the counted budget after resume', {
   timeout: 45_000,
-  skip: process.env.EL_CAPITAN_SUSPENSION_DEADLINE !== '1',
 }, async (context) => {
   const { alpha, local, auth, client, path, request, startWorkers, submit, pollUntil, coordinator, signal } = await setup(context);
   let aborted = false;
