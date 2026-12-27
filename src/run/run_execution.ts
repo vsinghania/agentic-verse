@@ -2,13 +2,14 @@ import type { JsonValue } from '../lib/json.types.js';
 import { PermanentRuntimeError } from '../runtime/runtime_error.js';
 import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
 import { runtime_observation, runtime_result } from '../runtime/runtime.schemas.js';
-import type { RuntimeKind, RuntimeObservation, RuntimeResult } from '../runtime/runtime.types.js';
+import type { RuntimeKind, RuntimeObservation, RuntimeRequest, RuntimeResult } from '../runtime/runtime.types.js';
 import type { TenantIdentity } from '../tenant/tenant.types.js';
 import type { AttemptIdentity, AttemptOwner, RunError, RunRecord, RunSource } from './run.types.js';
 import type { RunAttemptInterface } from './run_attempt_interface.js';
 import { RunDeliveryRejected, RunOwnershipLost } from './run_execution_error.js';
 import type { RunExecutionInterface } from './run_execution_interface.js';
 
+/** Admits, executes and commits one fenced attempt. The caller reports success only after the result commits. */
 export class RunExecution implements RunExecutionInterface {
   constructor(private readonly attempts: RunAttemptInterface, private readonly runtime: RuntimeAdapter) {}
 
@@ -25,34 +26,58 @@ export class RunExecution implements RunExecutionInterface {
       return { run_id, output: admitted.output };
     }
 
-    let result: RuntimeResult;
-    try {
-      result = await this.executeRuntime(context, admitted.run, admitted.owner, execution_signal);
-    } catch (error) {
-      execution_signal.throwIfAborted();
-      if (error instanceof RunOwnershipLost) {
-        throw error;
-      }
-      const failure = this.classifyFailure(error);
-      await this.attempts.commitFailure(admitted.owner, failure, error instanceof PermanentRuntimeError, execution_signal);
-      if (error instanceof PermanentRuntimeError) {
-        throw new RunDeliveryRejected({ cause: error });
-      }
-      throw new Error('Runtime attempt failed', { cause: error });
-    }
-
+    const { run, owner } = admitted;
+    const result = await this.executeAttempt(context, run, owner, execution_signal);
     execution_signal.throwIfAborted();
+    const output = await this.commitSuccess(owner, result, execution_signal);
+    return { run_id, output };
+  }
+
+  private async executeAttempt(
+    tenant: TenantIdentity,
+    run: RunRecord,
+    owner: AttemptOwner,
+    execution_signal: AbortSignal,
+  ): Promise<RuntimeResult> {
     try {
-      await this.attempts.commitSuccess(admitted.owner, result, execution_signal);
+      const result = await this.executeRuntime(tenant, run, owner, execution_signal);
+      return this.validateResult(run, result);
+    } catch (error) {
+      return this.failAttempt(owner, error, execution_signal);
+    }
+  }
+
+  // A cancelled or replaced attempt must leave the run to its next owner.
+  private async failAttempt(owner: AttemptOwner, error: unknown, execution_signal: AbortSignal): Promise<never> {
+    execution_signal.throwIfAborted();
+    if (error instanceof RunOwnershipLost) {
+      throw error;
+    }
+    const permanent = error instanceof PermanentRuntimeError;
+    await this.attempts.commitFailure(owner, this.classifyFailure(error), permanent, execution_signal);
+    if (permanent) {
+      throw new RunDeliveryRejected({ cause: error });
+    }
+    throw new Error('Runtime attempt failed', { cause: error });
+  }
+
+  // A failed commit is never a runtime failure. It may have committed before its response was lost.
+  private async commitSuccess(
+    owner: AttemptOwner,
+    result: RuntimeResult,
+    execution_signal: AbortSignal,
+  ): Promise<JsonValue> {
+    try {
+      await this.attempts.commitSuccess(owner, result, execution_signal);
+      return result.output;
     } catch (error) {
       execution_signal.throwIfAborted();
-      const stored = await this.attempts.readCommittedResult(admitted.owner);
+      const stored = await this.attempts.readCommittedResult(owner);
       if (stored) {
-        return { run_id, output: stored.output };
+        return stored.output;
       }
       throw error;
     }
-    return { run_id, output: result.output };
   }
 
   private async executeRuntime(
@@ -68,34 +93,39 @@ export class RunExecution implements RunExecutionInterface {
     }
     const history = run.session_id ? await this.attempts.readPriorTurns(run, execution_signal) : undefined;
     execution_signal.throwIfAborted();
-    const result = await this.runtime.execute(
-      {
-        graph: run.graph,
-        entry_node_id: run.entry_node_id,
-        input: run.input,
-        ...(history ? { history } : {}),
-      },
-      {
-        tenant,
-        tenant_id: run.tenant_id,
-        subject_id: run.subject_id,
-        run_id: run.id,
-        attempt_id: owner.local_attempt_id,
-        attempt_number: owner.attempt_number,
-        recorder: this.attempts.createRecorder(owner, execution_signal),
-        execution_signal,
-        recordNativeEvent: (event) => this.recordObservation(owner, entry.runtime.kind, event, execution_signal),
-      },
-    );
+
+    const request: RuntimeRequest = {
+      graph: run.graph,
+      entry_node_id: run.entry_node_id,
+      input: run.input,
+      ...(history ? { history } : {}),
+    };
+    return this.runtime.execute(request, {
+      tenant,
+      tenant_id: run.tenant_id,
+      subject_id: run.subject_id,
+      run_id: run.id,
+      attempt_id: owner.local_attempt_id,
+      attempt_number: owner.attempt_number,
+      recorder: this.attempts.createRecorder(owner, execution_signal),
+      execution_signal,
+      recordNativeEvent: (event) => this.recordObservation(owner, entry.runtime.kind, event, execution_signal),
+    });
+  }
+
+  private validateResult(run: RunRecord, result: RuntimeResult): RuntimeResult {
     const parsed = runtime_result.safeParse(result);
     if (!parsed.success) {
       throw new PermanentRuntimeError('invalid_runtime_result', { cause: parsed.error });
     }
-    if ((run.session_id !== null) !== (parsed.data.runtime_context !== undefined) ||
-        run.session_id && parsed.data.final_node_id !== run.entry_node_id) {
-      throw new PermanentRuntimeError('invalid_runtime_result');
-    }
-    if (!run.graph.nodes.some((node) => node.node_id === parsed.data.final_node_id)) {
+    const { final_node_id, runtime_context } = parsed.data;
+    const is_session = run.session_id !== null;
+    const has_expected_context = is_session === (runtime_context !== undefined);
+    // Native delegation returns control to the entry agent, so a session always continues from it.
+    const has_expected_controller = is_session
+      ? final_node_id === run.entry_node_id
+      : run.graph.nodes.some((node) => node.node_id === final_node_id);
+    if (!has_expected_context || !has_expected_controller) {
       throw new PermanentRuntimeError('invalid_runtime_result');
     }
     return parsed.data;
