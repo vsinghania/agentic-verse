@@ -99,8 +99,8 @@ export class ElCapitanDispatch implements TaskGateway {
   }
 
   private verifyTask(task: TaskExecution, expected_id: string, run?: BoundRun): void {
-    const v1 = task.definition_version_id === this.definition_version_id && ExecuteDefinition.matchesReference(task.definition);
-    const v2 = task.definition_version_id === this.session_definition_id && ExecuteDefinition.matchesReference(task.definition, 2n);
+    const v1 = ExecuteDefinition.matchesVersion(task, this.definition_version_id, 1n);
+    const v2 = ExecuteDefinition.matchesVersion(task, this.session_definition_id, 2n);
     const session_task = run?.source === 'el_capitan' && run.session_id !== null;
     if (task.id !== expected_id || !v1 && !v2 || session_task && !v2 || run?.source !== 'el_capitan' && !v1) {
       throw new Error('Unexpected El Capitan task identity');
