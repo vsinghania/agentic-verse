@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { ValidationError } from '../../src/lib/app_error.js';
 import { ManagedMcp } from '../../src/mcp_server/adapters/managed_mcp.js';
 import { McpEgressPolicy } from '../../src/mcp_server/adapters/mcp_egress_policy.js';
 import type { McpServerRecord } from '../../src/mcp_server/mcp_server.types.js';
@@ -83,12 +84,19 @@ function setup() {
       return structuredClone(server);
     },
   };
-  const failures: { tool?: Error; server?: Error } = {};
+  const failures: { tool?: Error; server?: Error; credential?: Error } = {};
   const approval = { check: async (origin: string) => origin === 'https://tools.example' };
   const managed = new ManagedMcp(
     tools,
     servers,
-    { resolveCredential: unexpected },
+    {
+      async resolveCredential() {
+        if (failures.credential) {
+          throw failures.credential;
+        }
+        return new Headers({ authorization: 'Bearer fixture' });
+      },
+    },
     new McpEgressPolicy({ isOriginEnabled: (origin) => approval.check(origin) }, false),
     1000,
   );
@@ -264,6 +272,7 @@ test('a prepared call confirms the live contract before connecting and fails clo
     required: ['input', 'idempotency_key'],
   };
   tool.idempotency_key_supported = true;
+  server.auth = { scope: 'tenant', credential_id: 'original', mechanism: 'bearer' };
   const definition = await managed.loadTool(tenant, 'tool');
   assert.ok(definition);
   const original = { tool: { ...tool }, server: { ...server } };
@@ -279,6 +288,8 @@ test('a prepared call confirms the live contract before connecting and fails clo
     () => { server.auth = { scope: 'tenant', credential_id: 'credential', mechanism: 'bearer' }; },
     () => { failures.tool = new Error('tool store unavailable'); },
     () => { failures.server = new Error('server store unavailable'); },
+    () => { failures.credential = new ValidationError('No active credential'); },
+    () => { failures.credential = new Error('credential store unavailable'); },
   ];
   for (const change of changes) {
     const prepared = await managed.prepareTool(tenant, null, definition, { input: 'x' });
@@ -294,5 +305,6 @@ test('a prepared call confirms the live contract before connecting and fails clo
     Object.assign(server, original.server);
     delete failures.tool;
     delete failures.server;
+    delete failures.credential;
   }
 });
