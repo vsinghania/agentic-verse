@@ -62,6 +62,9 @@ function setup() {
     updateToolAtRevision: unexpected,
     resetIdempotencySupport: unexpected,
     async findTool() {
+      if (failures.tool) {
+        throw failures.tool;
+      }
       // PostgreSQL JSONB decodes to a new object on every read.
       const row = structuredClone(tool);
       issued.add(row.input_schema);
@@ -74,9 +77,13 @@ function setup() {
     updateMetadata: unexpected,
     listServers: unexpected,
     async findServer() {
+      if (failures.server) {
+        throw failures.server;
+      }
       return structuredClone(server);
     },
   };
+  const failures: { tool?: Error; server?: Error } = {};
   const approval = { check: async (origin: string) => origin === 'https://tools.example' };
   const managed = new ManagedMcp(
     tools,
@@ -85,7 +92,7 @@ function setup() {
     new McpEgressPolicy({ isOriginEnabled: (origin) => approval.check(origin) }, false),
     1000,
   );
-  return { managed, tool, server, issued, approval };
+  return { managed, tool, server, issued, approval, failures };
 }
 
 // Count issued schemas still reachable from the adapter. This covers any validator cache without relying on GC.
@@ -246,5 +253,46 @@ test('origin approval is read again after preparation and an unavailable registr
       output: { error: 'tool_unavailable' },
       error: 'tool_unavailable',
     });
+  }
+});
+
+test('a prepared call confirms the live contract before connecting and fails closed', async () => {
+  const { managed, tool, server, failures } = setup();
+  tool.input_schema = {
+    ...input_schema,
+    properties: { ...input_schema.properties, idempotency_key: { type: 'string' } },
+    required: ['input', 'idempotency_key'],
+  };
+  tool.idempotency_key_supported = true;
+  const definition = await managed.loadTool(tenant, 'tool');
+  assert.ok(definition);
+  const original = { tool: { ...tool }, server: { ...server } };
+  const changes = [
+    () => { tool.idempotency_key_supported = false; },
+    () => { tool.enabled = false; },
+    () => { tool.available = false; },
+    () => { tool.server_status = 'disabled'; },
+    () => { tool.input_schema = { ...tool.input_schema, additionalProperties: true }; },
+    () => { tool.retry_safety = 'read_only'; },
+    () => { server.status = 'disabled'; },
+    () => { server.endpoint_url = 'https://tools.example/other'; },
+    () => { server.auth = { scope: 'tenant', credential_id: 'credential', mechanism: 'bearer' }; },
+    () => { failures.tool = new Error('tool store unavailable'); },
+    () => { failures.server = new Error('server store unavailable'); },
+  ];
+  for (const change of changes) {
+    const prepared = await managed.prepareTool(tenant, null, definition, { input: 'x' });
+    assert.ok(prepared);
+    change();
+    // Any connection attempt would report connection_failed instead.
+    assert.deepEqual(await prepared.invoke('operation', AbortSignal.timeout(1000)), {
+      status: 'FAILED',
+      output: { error: 'tool_unavailable' },
+      error: 'tool_unavailable',
+    }, change.toString());
+    Object.assign(tool, original.tool);
+    Object.assign(server, original.server);
+    delete failures.tool;
+    delete failures.server;
   }
 });

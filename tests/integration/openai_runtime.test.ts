@@ -15,6 +15,7 @@ import { raw_run_events, runs } from '../../src/run/repositories/run.schema.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
+import type { ManagedToolInterface } from '../../src/tool/managed_tool_interface.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { createGate } from '../support/gate.js';
 import { startMockMcp } from '../support/mock_mcp.js';
@@ -38,7 +39,22 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
   const attempts = dependencies.attempt_service;
   const dispatch = dependencies.dispatch;
   // One long-lived adapter, created before any approval or opt-in, stands in for a running worker.
-  const tools = new ExecutionRoles(database).createManagedTools(Config.parse(plane.env));
+  const managed = new ExecutionRoles(database).createManagedTools(Config.parse(plane.env));
+  // Runs after preparation and the durable start, immediately before the real invocation.
+  const dispatch_hook: { run?: () => Promise<void> } = {};
+  const tools: ManagedToolInterface = {
+    loadTool: (tenant, id) => managed.loadTool(tenant, id),
+    async prepareTool(...args) {
+      const prepared = await managed.prepareTool(...args);
+      return prepared && {
+        binding_hash: prepared.binding_hash,
+        async invoke(operation_id, signal) {
+          await dispatch_hook.run?.();
+          return prepared.invoke(operation_id, signal);
+        },
+      };
+    },
+  };
   async function submit(settings: object, subject_external_ref?: string) {
     return request('/v1/runs', 202, {
       ...auth,
@@ -59,7 +75,7 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
       fencing_token: fence,
     }, signal);
   }
-  return { ...plane, alpha, beta, auth, submit, execute, dispatch, dependencies };
+  return { ...plane, alpha, beta, auth, submit, execute, dispatch, dependencies, dispatch_hook };
 }
 
 test('a replacement can start after admission with verified zero invocations', async (context) => {
@@ -389,6 +405,92 @@ test('keyed recovery rejects foreign, altered, rebound and revoked operations be
   assert.match(JSON.stringify(rebound.requests[1]?.input), /tool_unavailable/);
   assert.equal(keys.length, 2);
   assert.deepEqual((await listInvocations(second.run.id)).map((row: { id: string }) => row.id), [second.prior.id]);
+});
+
+test('a contract changed after the durable start is recorded as failed without contacting the server', async (context) => {
+  const remote = await startMockMcp(context);
+  const listTool = (input: object) => remote.setList(() => ({ tools: [{
+    name: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { input, idempotency_key: { type: 'string' } },
+      required: ['input', 'idempotency_key'],
+    },
+  }] }));
+  listTool({ type: 'string' });
+  const keys: unknown[] = [];
+  remote.setCall((args) => {
+    keys.push(args.idempotency_key);
+    return { content: [{ type: 'text', text: 'written' }] };
+  });
+  const { submit, execute, request, auth, approveOrigin, dispatch_hook } = await setup(context, { MCP_ALLOW_LOOPBACK: 'true' });
+  await approveOrigin(remote.origin);
+  const server = await request('/v1/mcp-servers', 201, { ...auth, body: { name: 'write', endpoint_url: remote.endpoint } });
+  const server_path = '/v1/mcp-servers/' + server.id;
+  const tool = (await request(server_path + '/tools', 200, auth)).items[0];
+  const tool_path = '/v1/tools/' + tool.id;
+  const patch = (path: string, body: object) => request(path, 200, { ...auth, method: 'PATCH', body });
+  await patch(tool_path, { idempotency_key_supported: true });
+  const credential = await request('/v1/credentials', 201, { ...auth, body: {
+    binding_key: 'write', mechanism: 'bearer', allowed_origin: remote.origin, secret: randomUUID(),
+  } });
+  // Every interrupted model call charges a conservative input allowance, so repeated recovery needs a larger budget.
+  const run = await submit({
+    tools: [{ tool_id: tool.id, permission: 'allow' }],
+    limits: { max_input_tokens: 500_000, max_total_tokens: 500_000 },
+  });
+  const listInvocations = async () => (await request('/v1/runs/' + run.id + '/tool-invocations', 200, auth)).items;
+  const call = (input: object) => [{
+    name: 'tool_' + tool.id.replaceAll('-', ''), arguments: JSON.stringify(input), call_id: randomUUID(),
+  }];
+  const interrupted = { before: async () => { throw new Error('provider unavailable'); } };
+
+  await assert.rejects(execute(run.id, new OpenAiFixture([{ calls: call({ input: 'x' }) }, interrupted])));
+  const [prior] = await listInvocations();
+  assert.equal(prior.status, 'COMPLETED');
+  assert.deepEqual(keys, [prior.id]);
+
+  const changes = [
+    () => patch(tool_path, { idempotency_key_supported: false }),
+    async () => {
+      listTool({ type: 'string', maxLength: 8 });
+      await request(server_path + '/refresh', 200, { ...auth, method: 'POST' });
+    },
+    () => patch(server_path, { auth: { scope: 'tenant', credential_id: credential.id, mechanism: 'bearer' } }),
+  ];
+  let fence = 2n;
+  for (const change of changes) {
+    let contacts = 0;
+    dispatch_hook.run = async () => {
+      assert.equal((await listInvocations()).at(-1).status, 'STARTED');
+      await change();
+      contacts = remote.requests;
+    };
+    const retry = new OpenAiFixture([{ calls: call({ input: 'x', retry_of: prior.id }) }, interrupted]);
+    await assert.rejects(execute(run.id, retry, fence++), { message: 'Runtime attempt failed' });
+    assert.ok(contacts > 0);
+    assert.equal(remote.requests, contacts);
+    assert.match(JSON.stringify(retry.requests[1]?.input), /tool_unavailable/);
+    const rejected = (await listInvocations()).at(-1);
+    assert.deepEqual(
+      [rejected.status, rejected.error, rejected.output, rejected.operation_id, rejected.retry_of],
+      ['FAILED', 'tool_unavailable', { error: 'tool_unavailable' }, prior.id, prior.id],
+    );
+
+    // Restore the contract that the original operation was bound to.
+    delete dispatch_hook.run;
+    listTool({ type: 'string' });
+    await patch(server_path, { auth: { scope: 'none' } });
+    await patch(tool_path, { idempotency_key_supported: true });
+  }
+  assert.deepEqual(keys, [prior.id]);
+
+  const unchanged = new OpenAiFixture([{ calls: call({ input: 'x', retry_of: prior.id }) }, { text: 'done' }]);
+  await execute(run.id, unchanged, fence);
+  assert.deepEqual(keys, [prior.id, prior.id]);
+  assert.deepEqual((await listInvocations()).map((row: { status: string }) => row.status), [
+    'COMPLETED', 'FAILED', 'FAILED', 'FAILED', 'COMPLETED',
+  ]);
 });
 
 test('model preflight reserves input and clamps output before sending a request', async (context) => {

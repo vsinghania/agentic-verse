@@ -8,6 +8,7 @@ import type { TenantIdentity } from '../../tenant/tenant.types.js';
 import type { ManagedTool, ManagedToolInterface, PreparedTool } from '../../tool/managed_tool_interface.js';
 import type { ToolRepositoryInterface } from '../../tool/repositories/tool_repository_interface.js';
 import { ToolInputSchema } from '../../tool/tool_input_schema.js';
+import type { McpServerRecord } from '../mcp_server.types.js';
 import type { McpServerRepositoryInterface } from '../repositories/mcp_server_repository_interface.js';
 import { McpCall } from './mcp_call.js';
 import type { McpEgressPolicy } from './mcp_egress_policy.js';
@@ -55,14 +56,11 @@ export class ManagedMcp implements ManagedToolInterface {
     tool: ManagedTool,
     args: Record<string, JsonValue>,
   ): Promise<PreparedTool | undefined> {
-    const current = await this.loadTool(tenant, tool.id);
-    if (!current || current.definition_hash !== tool.definition_hash || Object.hasOwn(args, 'idempotency_key')) {
+    if (Object.hasOwn(args, 'idempotency_key')) {
       return undefined;
     }
-    const server = await this.servers.findServer(tenant.tenant_id, tool.server_id);
-    if (!server || server.status !== 'active' ||
-        this.hash([tool.server_id, tool.name, tool.schema, tool.retry_safety, tool.keyed, server.endpoint_url, server.auth])
-          !== tool.definition_hash) {
+    const server = await this.findAuthorizedServer(tenant, tool);
+    if (!server) {
       return undefined;
     }
     const auth = server.auth;
@@ -83,13 +81,29 @@ export class ManagedMcp implements ManagedToolInterface {
         }, endpoint.origin);
       }
       const binding_hash = this.hash([tool.definition_hash, subject_id]);
-      return new McpCall(binding_hash, endpoint, headers, tool.name, args, this.egress, this.timeout_ms);
+      const isAuthorized = async () => await this.findAuthorizedServer(tenant, tool) !== undefined;
+      return new McpCall(binding_hash, endpoint, headers, tool.name, args, isAuthorized, this.egress, this.timeout_ms);
     } catch (error) {
       if (error instanceof AppError) {
         return undefined;
       }
       throw error;
     }
+  }
+
+  /** Reads live state and returns the server only while the tool still has the definition and binding it was loaded with. */
+  private async findAuthorizedServer(tenant: TenantIdentity, tool: ManagedTool): Promise<McpServerRecord | undefined> {
+    const current = await this.loadTool(tenant, tool.id);
+    if (current?.definition_hash !== tool.definition_hash) {
+      return undefined;
+    }
+    const server = await this.servers.findServer(tenant.tenant_id, tool.server_id);
+    if (!server || server.status !== 'active' ||
+        this.hash([tool.server_id, tool.name, tool.schema, tool.retry_safety, tool.keyed, server.endpoint_url, server.auth])
+          !== tool.definition_hash) {
+      return undefined;
+    }
+    return server;
   }
 
   private hash(value: unknown): string {
