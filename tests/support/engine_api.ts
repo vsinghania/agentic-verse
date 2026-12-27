@@ -18,7 +18,7 @@ export class EngineApi {
   readonly lookups: string[] = [];
   readonly registrations: { worker_id: string; capabilities: unknown[] }[] = [];
   onLookup: (version: string) => Promise<Reply | undefined> | Reply | undefined = () => undefined;
-  onRegister: () => Reply = () => ({ status: 401 });
+  onRegister: () => Promise<Reply> | Reply = () => ({ status: 401 });
   private readonly definitions = new Map<string, unknown>();
 
   private constructor(readonly endpoint: string) {}

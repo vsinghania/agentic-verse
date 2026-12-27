@@ -51,6 +51,26 @@ test('a fatal worker stops its siblings and rejects only after they drain', asyn
   assert.equal(shutdown.signal.aborted, false);
 });
 
+test('a failure during shutdown rejects after the remaining workers drain', async () => {
+  const failure = new Error('failed while draining');
+  const sibling = new DrainingWorker();
+  const failing: WorkerRunner = {
+    async run(signal) {
+      await once(signal, 'abort');
+      throw failure;
+    },
+  };
+  const shutdown = new AbortController();
+  const running = new WorkerSupervisor([failing, sibling]).run(shutdown.signal);
+  const rejected = assert.rejects(running, (error) => error === failure);
+  shutdown.abort();
+  await sibling.stopping.promise;
+  assert.equal(sibling.finished, false);
+  sibling.drained.resolve();
+  await rejected;
+  assert.equal(sibling.finished, true);
+});
+
 test('shutdown drains every worker and completes normally', async () => {
   const workers = [new DrainingWorker(), new DrainingWorker()];
   const shutdown = new AbortController();

@@ -38,10 +38,11 @@ export class TenantWorker implements WorkerRunner {
         await worker.run(shutdown_signal);
         return;
       } catch (error) {
-        if (shutdown_signal.aborted) {
+        // The SDK worker returns normally on shutdown. Only cancelled verification throws, with the signal's reason.
+        if (shutdown_signal.aborted && error === shutdown_signal.reason) {
           return;
         }
-        if (!this.isAuthenticationFailure(error)) {
+        if (shutdown_signal.aborted || !this.isAuthenticationFailure(error)) {
           throw error;
         }
         logger.warn({ tenant_id: this.mapping.tenant_id, err: error }, 'Worker authentication was rejected');
@@ -123,7 +124,8 @@ export class TenantWorker implements WorkerRunner {
     try {
       await delay(RECONNECT_DELAY_MS, undefined, { signal: shutdown_signal });
     } catch (error) {
-      if (!shutdown_signal.aborted) {
+      const is_cancelled = shutdown_signal.aborted && error instanceof Error && error.name === 'AbortError';
+      if (!is_cancelled) {
         throw error;
       }
     }
