@@ -64,7 +64,8 @@ export interface TracingConfig {
 
 export interface AppConfig {
   readonly environment: 'development' | 'test' | 'production';
-  readonly http: Readonly<{ host: string; port: number; shutdown_timeout_ms: number }>;
+  readonly process: Readonly<{ shutdown_timeout_ms: number }>;
+  readonly http: Readonly<{ host: string; port: number }>;
   readonly logging: Readonly<{ level: LevelWithSilent }>;
   readonly database: Readonly<DatabaseConfig>;
   readonly mcp: Readonly<{
@@ -94,11 +95,8 @@ export class Config {
     return {
       environment: values.NODE_ENV,
       openai_api_key: values.OPENAI_API_KEY,
-      http: {
-        host: values.HOST,
-        port: values.PORT,
-        shutdown_timeout_ms: values.SHUTDOWN_TIMEOUT_MS,
-      },
+      process: { shutdown_timeout_ms: values.SHUTDOWN_TIMEOUT_MS },
+      http: { host: values.HOST, port: values.PORT },
       logging: { level: values.LOG_LEVEL },
       database: {
         url: values.DATABASE_URL,

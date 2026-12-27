@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm';
 
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
-import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
+import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { Config } from '../../src/platform/config/config.js';
 import { model_invocations } from '../../src/run/repositories/invocation.schema.js';
 import { raw_run_events, runs } from '../../src/run/repositories/run.schema.js';
@@ -39,7 +39,7 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
   const attempts = dependencies.attempt_service;
   const dispatch = dependencies.dispatch;
   // One long-lived adapter, created before any approval or opt-in, stands in for a running worker.
-  const managed = new ExecutionRoles(database).createManagedTools(Config.parse(plane.env));
+  const managed = new WorkerBootstrap(database, Config.parse(plane.env)).createManagedTools();
   // Runs after preparation and the durable start, immediately before the real invocation.
   const dispatch_hook: { run?: () => Promise<void> } = {};
   const tools: ManagedToolInterface = {

@@ -13,7 +13,7 @@ test('parses startup defaults and explicit overrides', () => {
   assert.equal(defaults.http.host, '127.0.0.1');
   assert.equal(defaults.http.port, 3000);
   assert.equal(defaults.logging.level, 'info');
-  assert.equal(defaults.http.shutdown_timeout_ms, 10_000);
+  assert.equal(defaults.process.shutdown_timeout_ms, 10_000);
   assert.deepEqual(defaults.database, {
     url: DATABASE_URL,
     pool_max: 5,
@@ -37,7 +37,7 @@ test('parses startup defaults and explicit overrides', () => {
   assert.equal(overrides.http.host, '0.0.0.0');
   assert.equal(overrides.http.port, 4012);
   assert.equal(overrides.logging.level, 'warn');
-  assert.equal(overrides.http.shutdown_timeout_ms, 2_000);
+  assert.equal(overrides.process.shutdown_timeout_ms, 2_000);
   assert.equal(overrides.database.pool_max, 2);
   assert.equal(overrides.database.connect_timeout_ms, 500);
   assert.equal(overrides.database.query_timeout_ms, 250);

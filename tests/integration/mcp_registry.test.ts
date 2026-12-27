@@ -8,7 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { version as uuidVersion } from 'uuid';
 
-import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
+import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { mcp_egress_origins } from '../../src/mcp_server/repositories/mcp_egress_origin.schema.js';
 import { Config } from '../../src/platform/config/config.js';
 import { Database } from '../../src/platform/database/database.js';
@@ -85,7 +85,7 @@ async function createWorker(context: TestContext, env: NodeJS.ProcessEnv) {
   const settings = Config.parse(env);
   const database = Database.create(settings.database);
   context.after(() => database.close());
-  return new ExecutionRoles(database).createManagedTools(settings);
+  return new WorkerBootstrap(database, settings).createManagedTools();
 }
 
 test('running API and worker replicas follow approval, revocation and registry failure', { timeout: 30_000 }, async (context) => {
