@@ -52,9 +52,7 @@ export class RunDispatchService implements RunDispatchInterface {
       return undefined;
     }
     if (run.el_capitan_task_id) {
-      const conflict = outcome.kind === 'accepted' && outcome.task_id !== run.el_capitan_task_id;
-      await this.outbox.markDispatched(reservation, conflict);
-      return conflict ? 'association_conflict' as const : undefined;
+      return this.keepExistingBinding(reservation, run.el_capitan_task_id, outcome);
     }
     if (run.status !== 'QUEUED') {
       return undefined;
@@ -64,24 +62,13 @@ export class RunDispatchService implements RunDispatchInterface {
       await this.outbox.markDispatched(reservation, false);
       return undefined;
     }
-    if (outcome.kind === 'idempotency_conflict' || outcome.kind === 'rejected' && prepared_count === 1) {
-      const conflict = outcome.kind === 'idempotency_conflict';
-      const reason = conflict ? 'idempotency_conflict' : 'submission_rejected';
-      const error: RunError = {
-        code: 'dispatch_rejected',
-        message: conflict
-          ? 'El Capitan already assigned the run idempotency key to different content'
-          : 'El Capitan rejected the run submission',
-      };
-      await this.failRun(run, error);
-      await this.runs.appendRunEvent(run, 'run.failed', undefined, error.code);
-      await this.outbox.markRejected(reservation, reason);
-      return reason;
-    }
 
+    // After an earlier uncertain submission, a plain rejection no longer proves that the engine has no task.
+    if (outcome.kind === 'idempotency_conflict' || outcome.kind === 'rejected' && prepared_count === 1) {
+      return this.failRejectedSubmission(run, reservation, outcome.kind);
+    }
     const reason = outcome.kind === 'rejected' ? 'rejected_after_uncertainty' : 'submission_unconfirmed';
-    const delay_ms = Math.min(60_000, 250 * 2 ** Math.min(prepared_count, 8));
-    await this.outbox.defer(reservation, delay_ms, reason);
+    await this.outbox.defer(reservation, this.calculateBackoffMs(prepared_count), reason);
     return reason;
   }
 
@@ -96,8 +83,7 @@ export class RunDispatchService implements RunDispatchInterface {
   @Transactional((service: RunDispatchService) => service.transactions)
   async reconcile(snapshot: BoundRun, observation: TaskTerminalObservation) {
     const run = await this.runs.lockRunState(snapshot.tenant_id, snapshot.id);
-    if (!run || run.el_capitan_task_id !== snapshot.el_capitan_task_id || run.el_capitan_terminal_status !== null ||
-        run.status !== snapshot.status || run.active_attempt_id !== snapshot.active_attempt_id) {
+    if (!run || run.el_capitan_terminal_status !== null || !this.matchesSnapshot(run, snapshot)) {
       return undefined;
     }
     const status = observation === 'task_timeout' ? 'failed' : observation;
@@ -130,6 +116,40 @@ export class RunDispatchService implements RunDispatchInterface {
     return this.admission.reserveSessionRun(run.tenant_id, run.id, run.el_capitan_task_id);
   }
 
+  // The first committed binding wins, whether the coordinator or a worker made it.
+  private async keepExistingBinding(
+    reservation: DispatchReservation,
+    bound_task_id: string,
+    outcome: DispatchOutcome,
+  ): Promise<DispatchDiagnostic | undefined> {
+    const conflict = outcome.kind === 'accepted' && outcome.task_id !== bound_task_id;
+    await this.outbox.markDispatched(reservation, conflict);
+    return conflict ? 'association_conflict' : undefined;
+  }
+
+  private async failRejectedSubmission(
+    run: LockedRun,
+    reservation: DispatchReservation,
+    kind: 'idempotency_conflict' | 'rejected',
+  ): Promise<DispatchDiagnostic> {
+    const conflict = kind === 'idempotency_conflict';
+    const reason = conflict ? 'idempotency_conflict' : 'submission_rejected';
+    const error: RunError = {
+      code: 'dispatch_rejected',
+      message: conflict
+        ? 'El Capitan already assigned the run idempotency key to different content'
+        : 'El Capitan rejected the run submission',
+    };
+    await this.failRun(run, error);
+    await this.runs.appendRunEvent(run, 'run.failed', undefined, error.code);
+    await this.outbox.markRejected(reservation, reason);
+    return reason;
+  }
+
+  private calculateBackoffMs(prepared_count: number): number {
+    return Math.min(60_000, 250 * 2 ** Math.min(prepared_count, 8));
+  }
+
   private async failRun(run: LockedRun, error: RunError) {
     await this.runs.failRun(run, error);
     if (run.session?.active_run_id === run.id) {
@@ -146,6 +166,11 @@ export class RunDispatchService implements RunDispatchInterface {
       return run;
     }
     return undefined;
+  }
+
+  private matchesSnapshot(run: LockedRun, snapshot: BoundRun): boolean {
+    return run.el_capitan_task_id === snapshot.el_capitan_task_id && run.status === snapshot.status &&
+      run.active_attempt_id === snapshot.active_attempt_id;
   }
 
   private terminalFailure(observation: TaskTerminalObservation): RunError {
