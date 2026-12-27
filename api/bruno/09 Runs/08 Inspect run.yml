@@ -1,0 +1,29 @@
+info:
+  name: Inspect run
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/{{runId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The run detail is returned", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{runId}}"));
+          expect(res.getBody().entry_agent_id).to.equal(bru.interpolate("{{agentId}}"));
+          expect(res.getBody().status).to.be.oneOf(["QUEUED", "RUNNING", "RETRYING", "SUCCEEDED", "FAILED"]);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

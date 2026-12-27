@@ -1,0 +1,51 @@
+info:
+  name: Create session
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{agentId}}"
+        },
+        "subject_external_ref": "{{subjectExternalRef}}",
+        "continuation_policy": "entry_agent"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("sessionId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        test("The session is open", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().status).to.equal("OPEN");
+          expect(res.getBody().entry_agent_id).to.equal(bru.interpolate("{{agentId}}"));
+          expect(res.getBody().active_run_id).to.equal(null);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Pins the agent graph. `continuation_policy` is `entry_agent` (default) or `last_active`.

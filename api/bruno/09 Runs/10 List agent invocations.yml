@@ -1,0 +1,34 @@
+info:
+  name: List agent invocations
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/{{runId}}/agent-invocations?limit=25"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Agent invocations are listed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().items).to.be.an("array").with.length.at.most(25);
+          expect(res.getBody()).to.have.property("next_cursor");
+        });
+
+        test("Every invocation has the requested kind", function () {
+          res.getBody().items.forEach(function (invocation) {
+            expect(invocation.kind).to.equal("agent");
+          });
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,19 @@
+opencollection: 1.0.0
+
+info:
+  name: AgenticVerse
+  version: "1"
+
+docs:
+  content: |-
+    AgenticVerse control plane, run and session API.
+    Keep API keys and secrets in the private `.env` beside this file.
+    Use a disposable local database. See the README for folder order and fixtures.
+  type: text/markdown
+bundled: false
+extensions:
+  bruno:
+    ignore:
+      - node_modules
+      - .git
+      - reports

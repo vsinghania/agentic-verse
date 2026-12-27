@@ -1,0 +1,13 @@
+info:
+  name: Manual
+  type: folder
+  seq: 1
+  tags:
+    - manual
+
+request: {}
+
+docs:
+  content: |-
+    These change how agents may use the tool. Confirm that `toolId` belongs to the disposable fixture.
+  type: text/markdown

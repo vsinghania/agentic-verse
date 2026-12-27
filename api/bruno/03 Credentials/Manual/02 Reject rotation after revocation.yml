@@ -1,0 +1,36 @@
+info:
+  name: Reject rotation after revocation
+  type: http
+  seq: 2
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/credentials/{{credentialId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "secret": "{{rotatedMcpSecret}}"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A revoked credential cannot be rotated", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("conflict");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

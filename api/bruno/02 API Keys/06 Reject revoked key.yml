@@ -1,0 +1,28 @@
+info:
+  name: Reject revoked key
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/api-keys?limit=1"
+  headers:
+    - name: Authorization
+      value: "Bearer {{issuedTenantKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The revoked key is rejected", function () {
+          expect(res.getStatus()).to.equal(401);
+          expect(res.getBody().error.code).to.equal("unauthenticated");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,45 @@
+info:
+  name: Submit second turn
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{sessionIdempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "session_id": "{{sessionId}}",
+        "input": "What is the project codename?"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("sessionIdempotencyKey", "bruno-turn-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+    - type: tests
+      code: |-
+        test("The second turn keeps FIFO order", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().session_id).to.equal(bru.interpolate("{{sessionId}}"));
+          expect(res.getBody().session_sequence).to.equal("2");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Every turn needs its own key.

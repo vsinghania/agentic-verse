@@ -1,0 +1,14 @@
+info:
+  name: Global Agents
+  type: folder
+  seq: 8
+  tags:
+    - platform
+
+request: {}
+
+docs:
+  content: |-
+    Needs `PLATFORM_API_KEY` for the single platform tenant and `TENANT_API_KEY` for a customer. Run in order.
+    The platform key publishes through the regular agent routes. The customer browses, imports and upgrades.
+  type: text/markdown

@@ -1,0 +1,39 @@
+info:
+  name: Classify retry safety
+  type: http
+  seq: 1
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/tools/{{toolId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "retry_safety": "idempotent"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Classification does not enable idempotency keys", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().retry_safety).to.equal("idempotent");
+          expect(res.getBody().idempotency_key_supported).to.equal(false);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Accepts `read_only`, `idempotent`, `non_idempotent` or `unknown`. Classify only what you have verified about the remote tool.

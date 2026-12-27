@@ -1,0 +1,51 @@
+info:
+  name: Platform session
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{platformApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "{{modelName}}"
+            },
+            "instructions": "Respond briefly.",
+            "tools": [],
+            "instruction_policy_ids": [],
+            "edges": [],
+            "limits": {
+              "max_turns": 4
+            }
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The platform tenant cannot create sessions", function () {
+          expect(res.getStatus()).to.equal(403);
+          expect(res.getBody().error.code).to.equal("forbidden");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

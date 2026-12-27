@@ -1,0 +1,14 @@
+info:
+  name: MCP Servers
+  type: folder
+  seq: 5
+  tags:
+    - mcp
+
+request: {}
+
+docs:
+  content: |-
+    Needs the local MCP fixture from the README. Registration, refresh, connection changes and reactivation call the MCP server.
+    The platform tenant must first approve `mcpOrigin` with **12 MCP Egress Origins**. A loopback origin also needs `MCP_ALLOW_LOOPBACK=true`.
+  type: text/markdown

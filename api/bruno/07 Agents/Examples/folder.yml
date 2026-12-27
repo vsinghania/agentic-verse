@@ -1,0 +1,13 @@
+info:
+  name: Examples
+  type: folder
+  seq: 1
+  tags:
+    - manual
+
+request: {}
+
+docs:
+  content: |-
+    **Create agent with tool and policy** needs `policyId` from Instruction Policies and `toolId` from MCP Servers.
+  type: text/markdown

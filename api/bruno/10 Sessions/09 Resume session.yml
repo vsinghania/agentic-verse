@@ -1,0 +1,33 @@
+info:
+  name: Resume session
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions/{{sessionId}}/resume"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The session accepts turns", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{sessionId}}"));
+          expect(res.getBody().status).to.equal("OPEN");
+          expect(res.getBody().paused_by_run_id).to.equal(null);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  A terminal failure of the active run pauses a session. Resume reopens it and does not retry the failed turn.
+  An already open session is returned unchanged.

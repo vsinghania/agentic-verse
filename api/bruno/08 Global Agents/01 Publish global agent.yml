@@ -1,0 +1,58 @@
+info:
+  name: Publish global agent
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Authorization
+      value: "Bearer {{platformApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{globalAgentName}}",
+        "description": "Disposable global fixture",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "{{modelName}}"
+          },
+          "instructions": "Respond briefly. Global version 1.",
+          "tools": [],
+          "instruction_policy_ids": [],
+          "edges": [],
+          "limits": {
+            "max_turns": 4
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("globalAgentName", "Bruno global agent " + Date.now().toString(36));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("globalAgentId", res.getBody().id);
+          bru.setVar("globalAgentVersion", res.getBody().default_version.version);
+        }
+    - type: tests
+      code: |-
+        test("The global agent is published", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().default_version.version).to.equal(1);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

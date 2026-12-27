@@ -1,0 +1,13 @@
+info:
+  name: Credential Bindings
+  type: folder
+  seq: 1
+  tags:
+    - manual
+
+request: {}
+
+docs:
+  content: |-
+    Run **03 Credentials** first and do not revoke its credentials. Each request registers another server.
+  type: text/markdown
