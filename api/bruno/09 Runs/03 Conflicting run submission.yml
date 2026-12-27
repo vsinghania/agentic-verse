@@ -1,0 +1,43 @@
+info:
+  name: Conflicting run submission
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{runIdempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{agentId}}"
+        },
+        "input": "Different input"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A reused key cannot change the request", function () {
+          expect(res.getStatus()).to.equal(409);
+          expect(res.getBody().error.code).to.equal("conflict");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

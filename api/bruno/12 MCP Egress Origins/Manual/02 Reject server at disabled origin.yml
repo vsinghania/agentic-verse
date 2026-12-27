@@ -1,0 +1,46 @@
+info:
+  name: Reject server at disabled origin
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-servers"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{mcpServerName}}",
+        "endpoint_url": "{{mcpEndpoint}}",
+        "auth": {
+          "scope": "none"
+        }
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("mcpServerName", "Bruno MCP server " + Date.now().toString(36));
+    - type: tests
+      code: |-
+        test("Registration needs an enabled origin", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_input");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Uses the customer key. The API rejects the endpoint without contacting it.

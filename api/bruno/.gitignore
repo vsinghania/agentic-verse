@@ -1,0 +1,11 @@
+# Private keys and secrets. Copy .env.example to .env.
+.env
+.env.*
+!.env.example
+
+# Only the sanitized Local environment is shared.
+environments/*
+!environments/Local.yml
+
+# Local run output
+reports/

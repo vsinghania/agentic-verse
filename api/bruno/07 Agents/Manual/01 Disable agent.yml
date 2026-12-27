@@ -1,0 +1,28 @@
+info:
+  name: Disable agent
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/{{agentId}}/disable"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The agent is disabled", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{agentId}}"));
+          expect(res.getBody().status).to.equal("disabled");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,56 @@
+info:
+  name: Publish version
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/{{agentId}}/versions"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "{{modelName}}"
+          },
+          "instructions": "Respond in one sentence.",
+          "tools": [],
+          "instruction_policy_ids": [],
+          "edges": [],
+          "limits": {
+            "max_turns": 4
+          }
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("agentVersion", res.getBody().version);
+        }
+    - type: tests
+      code: |-
+        test("A new immutable version is published", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().agent_id).to.equal(bru.interpolate("{{agentId}}"));
+          expect(res.getBody().version).to.be.at.least(2);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  The new version becomes the default. Versions are addressed by ordinal, not by their internal UUID.

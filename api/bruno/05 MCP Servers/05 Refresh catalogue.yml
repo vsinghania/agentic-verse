@@ -1,0 +1,28 @@
+info:
+  name: Refresh catalogue
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-servers/{{mcpServerId}}/refresh"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The catalogue is rediscovered", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{mcpServerId}}"));
+          expect(res.getBody().revision).to.be.a("number");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

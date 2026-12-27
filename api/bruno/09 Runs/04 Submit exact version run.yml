@@ -1,0 +1,46 @@
+info:
+  name: Submit exact version run
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+    - name: Idempotency-Key
+      value: "{{exactRunIdempotencyKey}}"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{agentId}}",
+          "version": {{agentVersion}}
+        },
+        "input": "Use an exact version"
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("exactRunIdempotencyKey", "bruno-exact-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
+    - type: tests
+      code: |-
+        test("The exact version is accepted", function () {
+          expect(res.getStatus()).to.equal(202);
+          expect(res.getBody().status).to.equal("QUEUED");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

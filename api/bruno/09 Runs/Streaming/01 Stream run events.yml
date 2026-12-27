@@ -1,0 +1,40 @@
+info:
+  name: Stream run events
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/{{runId}}/events"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Accept
+      value: "text/event-stream"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const first = String(res.getBody()).match(/^id: ([0-9]+)$/m);
+        if (res.getStatus() === 200 && first) {
+          bru.setVar("eventCursor", first[1]);
+        }
+    - type: tests
+      code: |-
+        test("Committed events are streamed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getHeader("content-type")).to.include("text/event-stream");
+          expect(String(res.getBody())).to.match(/^event: run\.queued$/m);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 75000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Starts from the first event. Captures the first event ID as `eventCursor` to demonstrate reconnection.
+  When reconnecting for real, send the last ID you processed.

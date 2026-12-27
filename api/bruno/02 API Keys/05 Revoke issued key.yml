@@ -1,0 +1,32 @@
+info:
+  name: Revoke issued key
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/api-keys/{{issuedKeyId}}/revoke"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The temporary key is revoked", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{issuedKeyId}}"));
+          expect(res.getBody().revoked_at).to.be.a("string");
+          expect(res.getBody()).to.not.have.any.keys("api_key", "key_digest");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Targets the key captured by **Issue temporary key**. Never set `issuedKeyId` to the key you authenticate with.

@@ -1,0 +1,39 @@
+info:
+  name: Update agent metadata
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/agents/{{agentId}}"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "description": "Updated by Bruno"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Metadata changes without a new version", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().id).to.equal(bru.interpolate("{{agentId}}"));
+          expect(res.getBody().description).to.equal("Updated by Bruno");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Accepts `name` and `description`. Publish a version to change the configuration.

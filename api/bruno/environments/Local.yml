@@ -1,0 +1,56 @@
+name: Local
+variables:
+  - name: baseUrl
+    value: http://127.0.0.1:3000
+  - name: modelName
+    value: bruno-fixture-model
+  - name: tenantApiKey
+    value: "{{process.env.TENANT_API_KEY}}"
+  - name: platformApiKey
+    value: "{{process.env.PLATFORM_API_KEY}}"
+  - name: secondTenantApiKey
+    value: "{{process.env.SECOND_TENANT_API_KEY}}"
+  - name: mcpSecret
+    value: "{{process.env.MCP_SECRET}}"
+  - name: rotatedMcpSecret
+    value: "{{process.env.ROTATED_MCP_SECRET}}"
+  - name: mcpOrigin
+    value: http://127.0.0.1:3900
+  - name: mcpEndpoint
+    value: "{{mcpOrigin}}/mcp"
+  - name: subjectExternalRef
+    value: bruno-subject
+  - name: issuedKeyId
+    value: replace-with-issued-key-id
+  - name: credentialId
+    value: replace-with-credential-id
+  - name: discoverySubjectId
+    value: replace-with-discovery-subject-id
+  - name: policyId
+    value: replace-with-policy-id
+  - name: mcpServerId
+    value: replace-with-mcp-server-id
+  - name: toolId
+    value: replace-with-tool-id
+  - name: keyedToolId
+    value: replace-with-keyed-tool-id
+  - name: mcpOriginId
+    value: replace-with-mcp-origin-id
+  - name: agentId
+    value: replace-with-agent-id
+  - name: globalAgentId
+    value: replace-with-global-agent-id
+  - name: importedAgentId
+    value: replace-with-imported-agent-id
+  - name: runId
+    value: replace-with-run-id
+  - name: sessionId
+    value: replace-with-session-id
+  - name: sessionRunId
+    value: replace-with-session-run-id
+  - name: agentVersion
+    value: "1"
+  - name: globalAgentVersion
+    value: "1"
+  - name: eventCursor
+    value: "0"

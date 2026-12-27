@@ -1,0 +1,36 @@
+info:
+  name: Customer approves MCP origin
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-egress-origins"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "origin": "https://mcp.example.com"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("A customer cannot approve an origin", function () {
+          expect(res.getStatus()).to.equal(403);
+          expect(res.getBody().error.code).to.equal("forbidden");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

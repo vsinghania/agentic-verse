@@ -1,0 +1,12 @@
+info:
+  name: Runs
+  type: folder
+  seq: 9
+
+request: {}
+
+docs:
+  content: |-
+    Run **07 Agents** first. Submission returns 202 and never waits for execution.
+    Without a coordinator and worker the run stays `QUEUED` and the inspection lists are empty.
+  type: text/markdown

@@ -1,0 +1,36 @@
+info:
+  name: Reject invalid origin
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-egress-origins"
+  headers:
+    - name: Authorization
+      value: "Bearer {{platformApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "origin": "https://mcp.example.com/mcp"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("An origin cannot include a path", function () {
+          expect(res.getStatus()).to.equal(400);
+          expect(res.getBody().error.code).to.equal("invalid_input");
+          expect(res.getBody().error.message).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,46 @@
+info:
+  name: Create policy
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/instruction-policies"
+  headers:
+    - name: Authorization
+      value: "Bearer {{tenantApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{policyName}}",
+        "instructions": "Keep answers short.",
+        "enabled": true
+      }
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("policyName", "Bruno policy " + Date.now().toString(36));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("policyId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        test("The policy is created", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().name).to.equal(bru.interpolate("{{policyName}}"));
+          expect(res.getBody().enabled).to.equal(true);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
