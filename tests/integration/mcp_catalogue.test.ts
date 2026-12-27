@@ -11,10 +11,8 @@ import { mockTool, startMockMcp } from '../support/mock_mcp.js';
 
 test('discovers and reconciles a paginated MCP catalogue without granting new tool access', { timeout: 30_000 }, async (context) => {
   const remote = await startMockMcp(context);
-  const { request, provision, database } = await setupControlPlane(context, {
-    MCP_ALLOWED_ORIGINS: remote.origin,
-    MCP_ALLOW_LOOPBACK: 'true',
-  });
+  const { request, provision, database, approveOrigin } = await setupControlPlane(context, { MCP_ALLOW_LOOPBACK: 'true' });
+  await approveOrigin(remote.origin);
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
   const auth = { api_key: alpha.api_key };
@@ -116,11 +114,12 @@ test('discovers and reconciles a paginated MCP catalogue without granting new to
 test('keeps discovery atomic across invalid snapshots, timeouts and credential egress failures', { timeout: 35_000 }, async (context) => {
   const remote = await startMockMcp(context);
   const other = await startMockMcp(context);
-  const { request, provision, output } = await setupControlPlane(context, {
-    MCP_ALLOWED_ORIGINS: [remote.origin, other.origin].join(','),
+  const { request, provision, output, approveOrigin } = await setupControlPlane(context, {
     MCP_ALLOW_LOOPBACK: 'true',
     MCP_DISCOVERY_TIMEOUT_MS: '650',
   });
+  await approveOrigin(remote.origin);
+  await approveOrigin(other.origin);
   const alpha = await provision('customer', 'Alpha');
   const auth = { api_key: alpha.api_key };
   const secret = randomUUID();

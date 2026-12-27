@@ -20,7 +20,7 @@ function unexpected(): never {
   throw new Error('Unexpected repository call');
 }
 
-function setup(keyed_ids: string[] = []) {
+function setup() {
   const now = new Date();
   const issued = new Set<object>();
   const tool: ToolWithServerStatus = {
@@ -33,9 +33,11 @@ function setup(keyed_ids: string[] = []) {
     input_schema,
     output_schema: null,
     retry_safety: 'unknown',
+    idempotency_key_supported: false,
     available: true,
     enabled: true,
     server_status: 'active',
+    server_revision: 1,
     created_at: now,
     updated_at: now,
   };
@@ -57,6 +59,8 @@ function setup(keyed_ids: string[] = []) {
     reconcileCatalogue: unexpected,
     listTools: unexpected,
     updateTool: unexpected,
+    updateToolAtRevision: unexpected,
+    resetIdempotencySupport: unexpected,
     async findTool() {
       // PostgreSQL JSONB decodes to a new object on every read.
       const row = structuredClone(tool);
@@ -73,15 +77,15 @@ function setup(keyed_ids: string[] = []) {
       return structuredClone(server);
     },
   };
+  const approval = { check: async (origin: string) => origin === 'https://tools.example' };
   const managed = new ManagedMcp(
     tools,
     servers,
     { resolveCredential: unexpected },
-    new McpEgressPolicy(['https://tools.example'], false),
+    new McpEgressPolicy({ isOriginEnabled: (origin) => approval.check(origin) }, false),
     1000,
-    keyed_ids,
   );
-  return { managed, tool, server, issued };
+  return { managed, tool, server, issued, approval };
 }
 
 // Count issued schemas still reachable from the adapter. This covers any validator cache without relying on GC.
@@ -174,6 +178,7 @@ test('preparation rejects changed definitions and revoked tool or server state',
   const revocations = [
     () => { tool.enabled = false; },
     () => { tool.available = false; },
+    () => { tool.idempotency_key_supported = true; },
     () => { tool.server_status = 'disabled'; },
     () => { server.status = 'disabled'; },
     () => { server.endpoint_url = 'https://tools.example/other'; },
@@ -189,7 +194,8 @@ test('preparation rejects changed definitions and revoked tool or server state',
 });
 
 test('keyed tools require an unambiguous idempotency key parameter', async () => {
-  const { managed, tool } = setup(['tool']);
+  const { managed, tool } = setup();
+  tool.idempotency_key_supported = true;
   assert.equal(await managed.loadTool(tenant, 'tool'), undefined);
   const properties = { ...input_schema.properties, idempotency_key: { type: 'string' } };
   const required = ['input', 'idempotency_key'];
@@ -197,4 +203,48 @@ test('keyed tools require an unambiguous idempotency key parameter', async () =>
   assert.equal((await managed.loadTool(tenant, 'tool'))?.keyed, true);
   tool.input_schema = { ...input_schema, properties: { ...properties, retry_of: { type: 'string' } }, required };
   assert.equal(await managed.loadTool(tenant, 'tool'), undefined);
+
+  const unsupported = [
+    { ...input_schema, properties, required: ['input'] },
+    { ...input_schema, required },
+    { ...input_schema, properties: { ...properties, idempotency_key: { type: 'integer' } }, required },
+    { ...input_schema, properties: { ...properties, idempotency_key: { type: ['string', 'null'] } }, required },
+  ];
+  for (const schema of unsupported) {
+    tool.input_schema = schema;
+    assert.equal(await managed.loadTool(tenant, 'tool'), undefined, JSON.stringify(schema));
+  }
+
+  // Classification is no evidence of a key contract, and a required key is never left for the model to choose.
+  tool.idempotency_key_supported = false;
+  tool.retry_safety = 'idempotent';
+  tool.input_schema = { ...input_schema, properties, required };
+  assert.equal(await managed.loadTool(tenant, 'tool'), undefined);
+  tool.input_schema = { ...input_schema, properties, required: ['input'] };
+  assert.equal((await managed.loadTool(tenant, 'tool'))?.keyed, false);
+});
+
+test('origin approval is read again after preparation and an unavailable registry fails closed', async () => {
+  const { managed, approval } = setup();
+  const definition = await managed.loadTool(tenant, 'tool');
+  assert.ok(definition);
+  const prepare = () => managed.prepareTool(tenant, null, definition, { input: 'x' });
+  const approve = approval.check;
+  const denials = [
+    async () => false,
+    async () => { throw new Error('registry connection lost'); },
+  ];
+  for (const deny of denials) {
+    approval.check = approve;
+    const prepared = await prepare();
+    assert.ok(prepared);
+    approval.check = deny;
+    assert.equal(await prepare(), undefined);
+    // Any connection attempt would report connection_failed instead.
+    assert.deepEqual(await prepared.invoke(null, AbortSignal.timeout(1000)), {
+      status: 'FAILED',
+      output: { error: 'tool_unavailable' },
+      error: 'tool_unavailable',
+    });
+  }
 });

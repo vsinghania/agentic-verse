@@ -4,7 +4,7 @@ import { CredentialRepository } from '../credential/repositories/credential_repo
 import { ManagedMcp } from '../mcp_server/adapters/managed_mcp.js';
 import { McpEgressPolicy } from '../mcp_server/adapters/mcp_egress_policy.js';
 import { McpServerRepository } from '../mcp_server/repositories/mcp_server_repository.js';
-import type { ApiConfig } from '../platform/config/config.js';
+import type { AppConfig } from '../platform/config/config.js';
 import { OpenAiRuntime } from '../runtime/adapters/openai_runtime.js';
 import { UnavailableRuntime } from '../runtime/adapters/unavailable_runtime.js';
 import { Coordinator } from '../coordinator/coordinator.js';
@@ -29,14 +29,14 @@ export class ExecutionRoles {
     this.runs = new RunDependencies(database, this.registry);
   }
 
-  createRuntime(config: ApiConfig): RuntimeAdapter {
+  createRuntime(config: AppConfig): RuntimeAdapter {
     if (!config.openai_api_key) {
       return new UnavailableRuntime();
     }
     return OpenAiRuntime.create(config.openai_api_key, this.createManagedTools(config));
   }
 
-  createManagedTools(config: ApiConfig) {
+  createManagedTools(config: AppConfig) {
     const transactions = this.database.transactions;
     const encryption = config.credential_encryption;
     const credentials = new CredentialService(
@@ -48,9 +48,8 @@ export class ExecutionRoles {
       this.registry.tools,
       new McpServerRepository(transactions, transactions, this.registry.tools),
       credentials,
-      new McpEgressPolicy(config.mcp.allowed_origins, config.mcp.allow_loopback),
-      config.tool_timeout_ms,
-      config.idempotent_tool_ids,
+      new McpEgressPolicy(this.registry.mcp_origins, config.mcp.allow_loopback),
+      config.mcp.tool_timeout_ms,
     );
   }
 

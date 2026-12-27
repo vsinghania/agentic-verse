@@ -5,5 +5,11 @@ export interface McpDiscoveryInterface {
 }
 
 export interface McpEndpointPolicy {
-  requireEndpoint(endpoint: string): URL;
+  /** Reads the current approval on every call and rejects when it cannot be confirmed. */
+  requireEndpoint(endpoint: string): Promise<URL>;
+}
+
+export interface McpOriginPolicy {
+  /** Checks that an origin is admissible, independent of whether it has been approved. */
+  requireOrigin(origin: string): void;
 }

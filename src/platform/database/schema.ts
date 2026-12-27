@@ -4,6 +4,7 @@ export { subjects } from '../../subject/repositories/subject.schema.js';
 export { credentials } from '../../credential/repositories/credential.schema.js';
 export { instruction_policies } from '../../instruction_policy/repositories/instruction_policy.schema.js';
 export { mcp_servers } from '../../mcp_server/repositories/mcp_server.schema.js';
+export { mcp_egress_origins } from '../../mcp_server/repositories/mcp_egress_origin.schema.js';
 export { tools } from '../../tool/repositories/tool.schema.js';
 export { agents, agent_versions } from '../../agent/repositories/agent.schema.js';
 export { agent_invocations, model_invocations, tool_invocations } from '../../run/repositories/invocation.schema.js';

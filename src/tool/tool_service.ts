@@ -1,8 +1,9 @@
 import { Pagination } from '../lib/pagination.js';
-import { NotFoundError } from '../lib/app_error.js';
+import { ConflictError, NotFoundError, ValidationError } from '../lib/app_error.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
 import type { ToolRepositoryInterface } from './repositories/tool_repository_interface.js';
 import type { ToolDetail, ToolListQuery, ToolPatch, ToolWithServerStatus } from './tool.types.js';
+import { ToolInputSchema } from './tool_input_schema.js';
 import type { ToolServiceInterface } from './tool_service_interface.js';
 
 export class ToolService implements ToolServiceInterface {
@@ -22,6 +23,9 @@ export class ToolService implements ToolServiceInterface {
   }
 
   async updateTool(context: TenantContext, id: string, patch: ToolPatch) {
+    if (patch.idempotency_key_supported) {
+      return this.attestIdempotencySupport(context, id, patch);
+    }
     const tool = await this.repository.updateTool(context.tenant_id, id, patch);
     if (!tool) {
       throw new NotFoundError();
@@ -29,8 +33,26 @@ export class ToolService implements ToolServiceInterface {
     return this.describeTool(tool);
   }
 
+  private async attestIdempotencySupport(context: TenantContext, id: string, patch: ToolPatch) {
+    const tool = await this.repository.findTool(context.tenant_id, id);
+    if (!tool) {
+      throw new NotFoundError();
+    }
+    const { mcp_server_id, server_revision } = tool;
+    if (tool.type !== 'mcp' || mcp_server_id === null || server_revision === null ||
+        !ToolInputSchema.isSupported(tool.input_schema, true)) {
+      throw new ValidationError('Tool does not declare a supported idempotency key contract');
+    }
+    const server = { id: mcp_server_id, revision: server_revision };
+    const updated = await this.repository.updateToolAtRevision(context.tenant_id, id, server, patch);
+    if (!updated) {
+      throw new ConflictError('MCP server changed while validating the tool contract');
+    }
+    return this.describeTool(updated);
+  }
+
   private describeTool(tool: ToolWithServerStatus): ToolDetail {
-    const { server_status, ...record } = tool;
+    const { server_status, server_revision: _revision, ...record } = tool;
     if (!record.enabled || server_status === 'disabled') {
       return { ...record, status: 'disabled' };
     }

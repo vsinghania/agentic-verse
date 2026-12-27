@@ -13,8 +13,11 @@ import type { TenantResponse } from '../response.types.js';
 const retry_safety = z.enum(['read_only', 'idempotent', 'non_idempotent', 'unknown']) satisfies z.ZodType<RetrySafety>;
 const tool_patch = z.strictObject({
   retry_safety: retry_safety.optional(),
+  idempotency_key_supported: z.boolean().optional(),
   enabled: z.boolean().optional(),
-}).refine((value) => value.retry_safety !== undefined || value.enabled !== undefined) satisfies z.ZodType<ToolPatch>;
+}).refine((value) =>
+  value.retry_safety !== undefined || value.idempotency_key_supported !== undefined || value.enabled !== undefined,
+) satisfies z.ZodType<ToolPatch>;
 
 const tool_list_query = page_query.extend({ mcp_server_id: z.uuid().optional() }) satisfies z.ZodType<ToolListQuery>;
 

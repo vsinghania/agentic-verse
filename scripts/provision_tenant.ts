@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-import { Config } from '../src/platform/config/config.js';
+import { Config, InvalidConfigurationError } from '../src/platform/config/config.js';
 import { Database } from '../src/platform/database/database.js';
 import { Logging } from '../src/platform/logging/logger.js';
 import { TenantRepository } from '../src/tenant/repositories/tenant_repository.js';
@@ -34,6 +34,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(error instanceof AppError ? `${error.message}\n` : 'Tenant provisioning failed\n');
+  const safe = error instanceof AppError || error instanceof InvalidConfigurationError;
+  process.stderr.write(safe ? `${error.message}\n` : 'Tenant provisioning failed\n');
   process.exitCode = 1;
 });

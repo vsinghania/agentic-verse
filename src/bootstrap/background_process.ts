@@ -2,7 +2,7 @@ import dotenv from 'dotenv';
 
 import { ElCapitanConfig } from '../el_capitan/el_capitan.schemas.js';
 import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
-import type { ApiConfig } from '../platform/config/config.js';
+import type { AppConfig } from '../platform/config/config.js';
 import { Config, InvalidConfigurationError } from '../platform/config/config.js';
 import { Database } from '../platform/database/database.js';
 import { logger, Logging } from '../platform/logging/logger.js';
@@ -11,7 +11,7 @@ import { Tracing } from '../platform/tracing/tracing.js';
 export class BackgroundProcess {
   static async start(
     role: 'coordinator' | 'worker',
-    run: (database: Database, mappings: TenantMapping[], shutdown_ms: number, signal: AbortSignal, config: ApiConfig) => Promise<void>,
+    run: (database: Database, mappings: TenantMapping[], shutdown_ms: number, signal: AbortSignal, config: AppConfig) => Promise<void>,
   ): Promise<void> {
     dotenv.config({ quiet: true });
     let config;
@@ -20,8 +20,8 @@ export class BackgroundProcess {
       config = Config.parse(process.env);
       mappings = ElCapitanConfig.parseMappings(process.env, role);
     } catch (error) {
-      logger.error({ role, fields: error instanceof InvalidConfigurationError ? error.fields : undefined },
-        'Background process configuration failed');
+      const { fields, guidance } = error instanceof InvalidConfigurationError ? error : {};
+      logger.error({ role, fields, guidance }, 'Background process configuration failed');
       process.exitCode = 1;
       return;
     }

@@ -37,6 +37,8 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
   const dependencies = new RunDependencies(database, new RegistryDependencies(database));
   const attempts = dependencies.attempt_service;
   const dispatch = dependencies.dispatch;
+  // One long-lived adapter, created before any approval or opt-in, stands in for a running worker.
+  const tools = new ExecutionRoles(database).createManagedTools(Config.parse(plane.env));
   async function submit(settings: object, subject_external_ref?: string) {
     return request('/v1/runs', 202, {
       ...auth,
@@ -48,9 +50,7 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
       },
     });
   }
-  async function execute(id: string, fixture: OpenAiFixture, fence = 1n, signal = AbortSignal.timeout(8000), keyed = '') {
-    const settings = Config.parse({ ...plane.env, MCP_IDEMPOTENT_TOOL_IDS: keyed });
-    const tools = new ExecutionRoles(database).createManagedTools(settings);
+  async function execute(id: string, fixture: OpenAiFixture, fence = 1n, signal = AbortSignal.timeout(8000)) {
     const execution = new RunExecution(attempts, new OpenAiRuntime(fixture.provider, tools));
     return execution.executeRun(alpha.context, id, 'api', {
       task_id: id,
@@ -258,17 +258,24 @@ test('MCP calls use real transport, validate before dispatch and reuse only expl
     effects.add(args.idempotency_key);
     return { content: [{ type: 'text', text: 'written' }] };
   });
-  const { submit, execute, request, auth } = await setup(context, {
-    MCP_ALLOW_LOOPBACK: 'true',
-    MCP_ALLOWED_ORIGINS: remote.origin,
-  });
+  const { submit, execute, request, auth, approveOrigin } = await setup(context, { MCP_ALLOW_LOOPBACK: 'true' });
+  await approveOrigin(remote.origin);
   const server = await request('/v1/mcp-servers', 201, { ...auth, body: { name: 'write', endpoint_url: remote.endpoint } });
   const tool = (await request('/v1/mcp-servers/' + server.id + '/tools', 200, auth)).items[0];
-  const run = await submit({ edges: [{
+  const settings = { edges: [{
     kind: 'delegation',
     placement: 'writer',
     agent: { kind: 'inline', config: { ...config, tools: [{ tool_id: tool.id, permission: 'allow' }] } },
-  }] });
+  }] };
+  await request('/v1/tools/' + tool.id, 200, { ...auth, method: 'PATCH', body: { retry_safety: 'idempotent' } });
+  const classified = await submit(settings);
+  const unsupported = new OpenAiFixture([]);
+  await assert.rejects(execute(classified.id, unsupported), RunDeliveryRejected);
+  assert.equal(unsupported.requests.length, 0);
+  assert.equal((await request('/v1/runs/' + classified.id, 200, auth)).error.code, 'unsupported_graph');
+  await request('/v1/tools/' + tool.id, 200, { ...auth, method: 'PATCH', body: { idempotency_key_supported: true } });
+
+  const run = await submit(settings);
   const name = 'tool_' + tool.id.replaceAll('-', '');
   const delegate = { name: 'writer', arguments: '{"input":"write"}', call_id: 'writer' };
   const first = new OpenAiFixture([
@@ -281,10 +288,11 @@ test('MCP calls use real transport, validate before dispatch and reuse only expl
     { text: 'child done' },
     { before: async () => { throw new Error('provider unavailable'); } },
   ]);
-  await assert.rejects(execute(run.id, first, 1n, undefined, tool.id));
+  await assert.rejects(execute(run.id, first));
   assert.equal(keys.length, 1);
   assert.doesNotMatch(JSON.stringify(first.requests[0]?.tools), new RegExp(name));
   assert.match(JSON.stringify(first.requests[1]?.tools), new RegExp(name));
+  assert.doesNotMatch(JSON.stringify(first.requests[1]?.tools), /idempotency_key/);
   const prior = (await request('/v1/runs/' + run.id + '/tool-invocations', 200, auth)).items[1];
   assert.equal(prior.id, keys[0]);
   const retry = new OpenAiFixture([
@@ -296,12 +304,91 @@ test('MCP calls use real transport, validate before dispatch and reuse only expl
     { text: 'child done' },
     { text: 'done' },
   ]);
-  await execute(run.id, retry, 2n, undefined, tool.id);
+  await execute(run.id, retry, 2n);
   assert.equal(keys.length, 3);
   assert.equal(keys.filter((key) => key === prior.id).length, 2);
   assert.equal(effects.size, 2);
   assert.match(JSON.stringify(retry.requests[1]?.input), /written/);
   assert.doesNotMatch(JSON.stringify(retry.requests[0]?.input), /written/);
+});
+
+test('keyed recovery rejects foreign, altered, rebound and revoked operations before remote dispatch', async (context) => {
+  const remote = await startMockMcp(context);
+  remote.setList(() => ({ tools: [{
+    name: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { input: { type: 'string' }, idempotency_key: { type: 'string' } },
+      required: ['input', 'idempotency_key'],
+    },
+  }] }));
+  const keys: unknown[] = [];
+  remote.setCall((args) => {
+    keys.push(args.idempotency_key);
+    return { content: [{ type: 'text', text: 'written' }] };
+  });
+  const { submit, execute, request, auth, approveOrigin } = await setup(context, { MCP_ALLOW_LOOPBACK: 'true' });
+  await approveOrigin(remote.origin);
+  const server = await request('/v1/mcp-servers', 201, { ...auth, body: { name: 'write', endpoint_url: remote.endpoint } });
+  const tool = (await request('/v1/mcp-servers/' + server.id + '/tools', 200, auth)).items[0];
+  const setSupport = (idempotency_key_supported: boolean) => request('/v1/tools/' + tool.id, 200, {
+    ...auth,
+    method: 'PATCH',
+    body: { idempotency_key_supported },
+  });
+  await setSupport(true);
+  const settings = { tools: [{ tool_id: tool.id, permission: 'allow' }] };
+  const name = 'tool_' + tool.id.replaceAll('-', '');
+  const call = (input: object) => [{ name, arguments: JSON.stringify(input), call_id: randomUUID() }];
+  const listInvocations = async (id: string) => (await request('/v1/runs/' + id + '/tool-invocations', 200, auth)).items;
+  async function interruptAfterWrite() {
+    const run = await submit(settings);
+    await assert.rejects(execute(run.id, new OpenAiFixture([
+      { calls: call({ input: 'x' }) },
+      { before: async () => { throw new Error('provider unavailable'); } },
+    ])));
+    const [prior] = await listInvocations(run.id);
+    assert.equal(prior.operation_id, prior.id);
+    return { run, prior };
+  }
+
+  const first = await interruptAfterWrite();
+  const second = await interruptAfterWrite();
+  assert.deepEqual(keys, [first.prior.id, second.prior.id]);
+  const invalid = new OpenAiFixture([
+    { calls: call({ input: 'x', retry_of: second.prior.id }) },
+    { calls: call({ input: 'changed', retry_of: first.prior.id }) },
+    { calls: call({ input: 'x', retry_of: randomUUID() }) },
+    { text: 'done' },
+  ]);
+  await execute(first.run.id, invalid, 2n);
+  assert.equal(JSON.stringify(invalid.requests[3]?.input).match(/invalid_retry/g)?.length, 3);
+  assert.equal(keys.length, 2);
+
+  // The capability is withdrawn between loading the definition and the retry.
+  const revoked = new OpenAiFixture([
+    { calls: call({ input: 'x', retry_of: second.prior.id }), before: async () => { await setSupport(false); } },
+    { before: async () => { throw new Error('provider unavailable'); } },
+  ]);
+  await assert.rejects(execute(second.run.id, revoked, 2n));
+  assert.match(JSON.stringify(revoked.requests[1]?.input), /tool_unavailable/);
+  assert.equal(keys.length, 2);
+
+  // A new binding clears the attestation, and restoring it cannot revive an operation from the old binding.
+  await setSupport(true);
+  const credential = await request('/v1/credentials', 201, { ...auth, body: {
+    binding_key: 'write', mechanism: 'bearer', allowed_origin: remote.origin, secret: randomUUID(),
+  } });
+  await request('/v1/mcp-servers/' + server.id, 200, { ...auth, method: 'PATCH', body: {
+    auth: { scope: 'tenant', credential_id: credential.id, mechanism: 'bearer' },
+  } });
+  assert.equal((await request('/v1/tools/' + tool.id, 200, auth)).idempotency_key_supported, false);
+  await setSupport(true);
+  const rebound = new OpenAiFixture([{ calls: call({ input: 'x', retry_of: second.prior.id }) }, { text: 'done' }]);
+  await execute(second.run.id, rebound, 3n);
+  assert.match(JSON.stringify(rebound.requests[1]?.input), /tool_unavailable/);
+  assert.equal(keys.length, 2);
+  assert.deepEqual((await listInvocations(second.run.id)).map((row: { id: string }) => row.id), [second.prior.id]);
 });
 
 test('model preflight reserves input and clamps output before sending a request', async (context) => {
@@ -551,11 +638,11 @@ test('a cancelled provider request stops before result commit and disconnect lea
 
 test('subject credentials, live catalogue checks and MCP errors are enforced at dispatch', async (context) => {
   const remote = await startMockMcp(context);
-  const { submit, execute, request, auth, output, alpha, dispatch } = await setup(context, {
+  const { submit, execute, request, auth, output, alpha, dispatch, approveOrigin } = await setup(context, {
     MCP_ALLOW_LOOPBACK: 'true',
-    MCP_ALLOWED_ORIGINS: remote.origin,
     MCP_TOOL_TIMEOUT_MS: '500',
   });
+  await approveOrigin(remote.origin);
   const discovery_secret = randomUUID();
   const subject_secret = randomUUID();
   const credentials = { binding_key: 'tools', mechanism: 'bearer', allowed_origin: remote.origin };
@@ -811,10 +898,10 @@ test('stateless reasoning survives worker replacement without replaying a manage
     calls++;
     return { content: [{ type: 'text', text: 'recorded once' }] };
   });
-  const { alpha, auth, request, dispatch, execute, database, output } = await setup(context, {
+  const { alpha, auth, request, dispatch, execute, database, output, approveOrigin } = await setup(context, {
     MCP_ALLOW_LOOPBACK: 'true',
-    MCP_ALLOWED_ORIGINS: remote.origin,
   });
+  await approveOrigin(remote.origin);
   const server = await request('/v1/mcp-servers', 201, { ...auth, body: { name: 'writer', endpoint_url: remote.endpoint } });
   const tool = (await request('/v1/mcp-servers/' + server.id + '/tools', 200, auth)).items[0];
   const session = await request('/v1/sessions', 201, {

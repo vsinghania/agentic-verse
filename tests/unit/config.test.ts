@@ -69,3 +69,39 @@ test('reports invalid field names without exposing their values', () => {
     );
   }
 });
+
+test('bounds MCP timeouts and never enables loopback in production', () => {
+  assert.deepEqual(Config.parse({ DATABASE_URL }).mcp, {
+    allow_loopback: false,
+    discovery_timeout_ms: 5_000,
+    tool_timeout_ms: 10_000,
+  });
+  const settings = { DATABASE_URL, MCP_ALLOW_LOOPBACK: 'true', MCP_DISCOVERY_TIMEOUT_MS: '100', MCP_TOOL_TIMEOUT_MS: '60000' };
+  assert.deepEqual(Config.parse(settings).mcp, {
+    allow_loopback: true,
+    discovery_timeout_ms: 100,
+    tool_timeout_ms: 60_000,
+  });
+  assert.equal(Config.parse({ ...settings, NODE_ENV: 'production' }).mcp.allow_loopback, false);
+  for (const [key, value] of [
+    ['MCP_DISCOVERY_TIMEOUT_MS', '99'],
+    ['MCP_DISCOVERY_TIMEOUT_MS', '10001'],
+    ['MCP_TOOL_TIMEOUT_MS', '99'],
+    ['MCP_TOOL_TIMEOUT_MS', '60001'],
+  ] as const) {
+    assert.throws(() => Config.parse({ DATABASE_URL, [key]: value }), { fields: [key] });
+  }
+});
+
+test('retired MCP settings stop startup by name and point to the registry', () => {
+  const retired = { MCP_ALLOWED_ORIGINS: 'https://private.example', MCP_IDEMPOTENT_TOOL_IDS: 'private-tool' };
+  assert.throws(() => Config.parse({ DATABASE_URL, ...retired }), (error: unknown) => {
+    assert.ok(error instanceof InvalidConfigurationError);
+    assert.deepEqual(error.fields, Object.keys(retired));
+    assert.match(error.message, /through the API/);
+    assert.doesNotMatch(`${error.message} ${error.guidance}`, /private/);
+    return true;
+  });
+  const empty = Config.parse({ DATABASE_URL, MCP_ALLOWED_ORIGINS: '', MCP_IDEMPOTENT_TOOL_IDS: ' ' });
+  assert.deepEqual(empty, Config.parse({ DATABASE_URL }));
+});

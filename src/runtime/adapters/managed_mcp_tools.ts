@@ -47,8 +47,9 @@ export class ManagedMcpTools {
     const schema = definition.schema;
     const properties = { ...z.record(z.string(), z.record(z.string(), z.unknown())).parse(schema.properties) };
     const required = z.array(z.string()).parse(schema.required ?? []);
+    // Even an optional key stays hidden, because callTool rejects any value the model supplies.
+    delete properties.idempotency_key;
     if (definition.keyed) {
-      delete properties.idempotency_key;
       properties.retry_of = {
         type: 'string',
         description: 'Only for a deliberate retry, select the original invocation from your recovery facts.',
@@ -60,7 +61,7 @@ export class ManagedMcpTools {
       parameters: {
         type: 'object',
         properties,
-        required: required.filter((key) => !definition.keyed || key !== 'idempotency_key'),
+        required: required.filter((key) => key !== 'idempotency_key'),
         additionalProperties: true,
       },
       strict: false,

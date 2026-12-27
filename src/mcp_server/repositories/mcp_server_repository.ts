@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { and, eq, gt, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
@@ -48,10 +50,26 @@ export class McpServerRepository implements McpServerRepositoryInterface {
     catalogue: DiscoveredTool[],
   ) {
     const transaction = this.connections.requireTransaction();
+    const connection = { endpoint_url: input.endpoint_url, ...this.authColumns(input.auth) };
+    const [previous] = await transaction.select({
+      endpoint_url: mcp_servers.endpoint_url,
+      auth_scope: mcp_servers.auth_scope,
+      auth_mechanism: mcp_servers.auth_mechanism,
+      credential_id: mcp_servers.credential_id,
+      discovery_subject_id: mcp_servers.discovery_subject_id,
+      binding_key: mcp_servers.binding_key,
+    }).from(mcp_servers).where(and(
+      eq(mcp_servers.tenant_id, tenant_id),
+      eq(mcp_servers.id, id),
+      eq(mcp_servers.revision, revision),
+    )).for('no key update');
+    if (!previous) {
+      return undefined;
+    }
+
     const [server] = await transaction.update(mcp_servers).set({
       name: input.name,
-      endpoint_url: input.endpoint_url,
-      ...this.authColumns(input.auth),
+      ...connection,
       status: 'active',
       revision: sql`${mcp_servers.revision} + 1`,
       discovered_at: sql`now()`,
@@ -59,11 +77,13 @@ export class McpServerRepository implements McpServerRepositoryInterface {
     }).where(and(
       eq(mcp_servers.tenant_id, tenant_id),
       eq(mcp_servers.id, id),
-      eq(mcp_servers.revision, revision),
     )).returning();
-
     if (!server) {
-      return undefined;
+      throw new Error('Locked MCP server update returned no row');
+    }
+    if (!isDeepStrictEqual(previous, connection)) {
+      // An attestation covers the remote implementation behind one connection, not only its schema.
+      await this.tools.resetIdempotencySupport(tenant_id, id);
     }
     await this.tools.reconcileCatalogue(tenant_id, id, catalogue);
     return this.readServer(server);

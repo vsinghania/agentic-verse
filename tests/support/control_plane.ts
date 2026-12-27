@@ -74,5 +74,12 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
     return body;
   }
 
-  return { database, env, base_url, output: () => lines.join(''), provision, provisionFromCli, request };
+  let platform: ReturnType<typeof provision> | undefined;
+
+  async function approveOrigin(origin: string) {
+    platform ??= provision('platform', 'Platform');
+    return request('/v1/mcp-egress-origins', 201, { api_key: (await platform).api_key, body: { origin } });
+  }
+
+  return { database, env, base_url, approveOrigin, output: () => lines.join(''), provision, provisionFromCli, request };
 }

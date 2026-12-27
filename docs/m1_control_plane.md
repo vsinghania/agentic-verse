@@ -27,7 +27,47 @@ Set `CREDENTIAL_ENCRYPTION_KEY` to a random 32-byte base64url value from your se
 
 Credential creation accepts `binding_key`, `mechanism`, `allowed_origin`, `secret`, optional `expires_at`, and optional `subject_external_ref`. Mechanisms are `bearer` and `api_key`. The API key mechanism supports `header_name` values `x-api-key` (default) and `api-key`. Rotation accepts `secret` and optionally `expires_at`. A null expiry clears it. Revocation and expiry block subsequent connection resolution. Metadata responses omit encryption and secret material. Scope uniqueness includes revoked rows. Revoking a record reserves its existing logical binding, so recreating or rotating it returns 409. Whether to permit re-provisioning after revocation, and how existing server bindings would follow a replacement, remains a design decision.
 
-Set `MCP_ALLOWED_ORIGINS` to exact comma-separated origins of trusted MCP operators. HTTPS endpoints use certificate validation and DNS answers checked at socket connection. Redirects, non-public IP destinations, endpoint query strings, fragments and embedded user information are rejected. Restrict network egress additionally in deployments that route nominally public addresses to internal services. A development or test process can explicitly opt into literal loopback origins using `MCP_ALLOW_LOOPBACK=true` and an exact origin in the allowlist. The default allowlist is empty. The discovery deadline defaults to 5,000 ms.
+### Approved MCP origins
+
+AgenticVerse contacts an MCP server only when its exact origin is enabled in the platform-managed registry. The registry starts empty and denies every MCP connection. The API and workers read it from PostgreSQL before each discovery, when preparing a tool call and again immediately before connecting. Approvals and revocations therefore apply to every replica without a restart. An unavailable registry also denies the connection.
+
+Only the platform tenant's key can create, list or change approvals. Other tenants receive HTTP 403. Approval is global and says which operators the deployment trusts. It grants no access to another tenant's servers, tools or credentials.
+
+An origin is a scheme, host and optional non-default port, such as `https://mcp.example.com` or `https://mcp.example.com:8443`. It must be in canonical form, up to 512 characters. Wildcards, paths, trailing slashes, query strings, fragments and user information are rejected. An origin cannot be edited or deleted. Disable it with `{"enabled":false}` and approve a different origin as a new entry. Creating an origin that already exists returns HTTP 409, even when it is disabled.
+
+Disabling an origin blocks later discovery, refresh, reactivation and tool calls for servers already registered there. Their records stay in place. A call already in flight can still complete and take effect.
+
+Approval never bypasses the other egress rules. HTTPS endpoints use certificate validation and DNS answers checked at socket connection. Redirects, non-public IP destinations, endpoint query strings, fragments and embedded user information are rejected. Private and cluster-internal MCP endpoints are unsupported. Restrict network egress additionally in deployments that route nominally public addresses to internal services. A development or test process can use a literal loopback origin when it sets `MCP_ALLOW_LOOPBACK=true` and that exact origin is approved. Production ignores the setting and rejects loopback origins even if one is stored.
+
+`MCP_DISCOVERY_TIMEOUT_MS` bounds discovery. It defaults to 5,000 ms and accepts 100–10,000 ms.
+
+### Configure a server and its tools
+
+These examples read a platform key from `PLATFORM_API_KEY` and the owning tenant's key from `TENANT_API_KEY`. Load both through your secrets workflow. The helper supplies the header through stdin.
+
+```sh
+base=http://127.0.0.1:3000/v1
+call() {
+  local key="$1"; shift
+  printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    curl -fsS --config - -H 'Content-Type: application/json' "$@"
+}
+
+# Platform tenant: approve the operator's exact origin.
+call "$PLATFORM_API_KEY" "$base/mcp-egress-origins" -d '{"origin":"https://mcp.example.com"}'
+
+# Owning tenant: register the server and list its tools.
+call "$TENANT_API_KEY" "$base/mcp-servers" -d '{"name":"Example","endpoint_url":"https://mcp.example.com/mcp"}'
+call "$TENANT_API_KEY" "$base/mcp-servers/<server-id>/tools"
+
+# Owning tenant: attest that this tool deduplicates by idempotency key.
+call "$TENANT_API_KEY" -X PATCH "$base/tools/<tool-id>" -d '{"idempotency_key_supported":true}'
+
+# Platform tenant: revoke the origin.
+call "$PLATFORM_API_KEY" -X PATCH "$base/mcp-egress-origins/<origin-id>" -d '{"enabled":false}'
+```
+
+### Server registration
 
 Registration accepts `name`, `endpoint_url` and an optional `auth` object.
 
@@ -39,7 +79,15 @@ Registration accepts `name`, `endpoint_url` and an optional `auth` object.
 
 The credential must match the mechanism and exact endpoint origin. Subject discovery resolves only the selected subject's credential. A server has one catalogue for its discovery identity. Use subject authentication only with servers whose catalogue is suitable for shared tenant metadata. Later execution must authorize each tool and resolve credentials for the actual execution subject.
 
-The pinned TypeScript SDK uses Streamable HTTP to initialize and list tools. Discovery is bounded to eight concurrent operations per process, 16 pages, 256 tools, 1 MiB per response, 2 MiB per catalogue and 32 KiB per schema. Successful registration persists the first complete catalogue and revision. Changing endpoint or authentication requires successful rediscovery. Failed discovery preserves the previous revision and catalogue. Stale refreshes return HTTP 409. Disabling a server through `PATCH` with `status: "disabled"` suspends refresh and marks its tools effectively disabled. Setting `status: "active"` requires successful rediscovery. Tool IDs survive disappearance and reappearance. Tool management accepts `enabled` and `retry_safety` (`read_only`, `idempotent`, `non_idempotent`, `unknown`). Tool status is `available`, `unavailable` or `disabled`. [MCP tools specification](https://modelcontextprotocol.io/specification/latest/server/tools) · [OWASP SSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+The pinned TypeScript SDK uses Streamable HTTP to initialize and list tools. Discovery is bounded to eight concurrent operations per process, 16 pages, 256 tools, 1 MiB per response, 2 MiB per catalogue and 32 KiB per schema. Successful registration persists the first complete catalogue and revision. Changing endpoint or authentication requires successful rediscovery. Failed discovery preserves the previous revision and catalogue. Stale refreshes return HTTP 409. Disabling a server through `PATCH` with `status: "disabled"` suspends refresh and marks its tools effectively disabled. Setting `status: "active"` requires successful rediscovery. Tool IDs survive disappearance and reappearance. Tool management accepts `enabled`, `retry_safety` (`read_only`, `idempotent`, `non_idempotent`, `unknown`) and `idempotency_key_supported`. Tool status is `available`, `unavailable` or `disabled`. [MCP tools specification](https://modelcontextprotocol.io/specification/latest/server/tools) · [OWASP SSRF prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+
+### Tool idempotency keys
+
+`idempotency_key_supported` defaults to false for every tool. By setting it to true, the owning tenant attests that the remote tool honors a stable key and deduplicates repeated operations. AgenticVerse supplies and reuses the key. The remote implementation is responsible for deduplication, so effects are not guaranteed to happen exactly once.
+
+The setting is independent of `retry_safety`, which only classifies behavior. Remote schemas, MCP annotations and agent configuration never enable it. Enabling requires an MCP tool whose supported input schema lists a string `idempotency_key` property as required and does not declare the reserved `retry_of` property. Any other contract returns HTTP 400. Disabling is always allowed. A tool that requires `idempotency_key` cannot run until its owner enables the setting.
+
+Refreshing an unchanged contract keeps the setting. A changed input schema resets that tool. A changed endpoint or authentication binding resets every tool of the server. Rotating a credential's secret does not. After a reset, verify the new contract and enable the setting again. If the server changes while an enable request is being validated, the request returns HTTP 409. Workers read the setting before each call.
 
 ## Agents, policies and version selection
 
@@ -77,9 +125,25 @@ All paths below use the `/v1` base. Collection responses return `items` and a nu
 | Credentials | `GET /credentials`, `POST /credentials`, `GET /credentials/:id`, `PATCH /credentials/:id`, `POST /credentials/:id/revoke` |
 | Instruction policies | `GET /instruction-policies`, `POST /instruction-policies`, `GET /instruction-policies/:id`, `PATCH /instruction-policies/:id` |
 | MCP servers | `GET /mcp-servers`, `POST /mcp-servers`, `GET /mcp-servers/:id`, `PATCH /mcp-servers/:id`, `GET /mcp-servers/:id/tools`, `POST /mcp-servers/:id/refresh` |
+| MCP origins (platform tenant) | `GET /mcp-egress-origins`, `POST /mcp-egress-origins`, `PATCH /mcp-egress-origins/:id` |
 | Tools | `GET /tools` (optional `mcp_server_id`), `GET /tools/:id`, `PATCH /tools/:id` |
 | Agents | `GET /agents`, `POST /agents`, `GET /agents/:id`, `PATCH /agents/:id`, `POST /agents/:id/disable`, `POST /agents/:id/upgrade` |
 | Agent versions | `GET /agents/:id/versions`, `POST /agents/:id/versions`, `GET /agents/:id/versions/:version` |
 | Global registry | `GET /global-agents`, `GET /global-agents/:id` |
 
 Creation and version publication return HTTP 201. Reads, updates, revocations and upgrade return HTTP 200. Errors use `{"error":{"code":"invalid_input","message":"Invalid request"}}` with HTTP 400 for invalid input, 401 for invalid tenant credentials, 403 for a forbidden operation, 404 for missing or inaccessible resources, 409 for state conflicts, and 502 or 503 for discovery or upstream availability errors. Operational `/healthz` and `/readyz` retain their M0 behavior.
+
+## Upgrade from environment-based MCP settings
+
+Migration `0011_mcp_registry_config` adds the origin registry and the `idempotency_key_supported` column. It replaces the `MCP_ALLOWED_ORIGINS` and `MCP_IDEMPOTENT_TOOL_IDS` environment settings. The migration imports nothing from them: the registry starts empty and every tool starts with key support off. A process that still has a value in either setting exits at startup and names the setting.
+
+This is a coordinated upgrade. Do not run old and new replicas together, because old workers would keep enforcing their environment lists.
+
+1. Record the current origin list and the opted-in tool UUIDs with the tenant that owns each one. Back up PostgreSQL. Stop every API, coordinator and worker replica.
+2. Run `npm run db:migrate`. Remove both retired settings from every role. Start only the new API. Use the existing platform tenant key, or [provision the platform tenant](#tenant-provisioning) if there is none.
+3. Approve each origin you still trust with the platform key. An existing server registration is not a reason to approve its origin. Then verify each tool's current remote contract and enable `idempotency_key_supported` with its owning tenant's key.
+4. List the approvals and tools to confirm them. Start the new coordinators and workers. Check discovery and one invocation against a safe test MCP server.
+
+Until step 3 is complete, MCP calls are denied and tools that require a key cannot run. Existing servers, tools, IDs, invocations and recovery facts are preserved. A recovering run can reuse an earlier operation once the same tool contract is enabled again.
+
+To roll back, stop every replica first. The previous release ignores the added table and column, but assess any later migrations and data before restoring it. Restore its environment lists together with its runtime. Neither version falls back to the other's settings.
