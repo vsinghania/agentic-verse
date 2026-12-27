@@ -10,6 +10,11 @@ test('exits safely on configuration failure', { timeout: 10_000 }, async (contex
   assert.match(api.output(), /API configuration failed/);
   assert.match(api.output(), /DATABASE_URL/);
   assert.doesNotMatch(api.output(), /invalid-secret|HTTP server started|stack/);
+
+  const retired = launchApi(context, { MCP_ALLOWED_ORIGINS: 'https://private.example' });
+  assert.deepEqual(await retired.exited, { code: 1, signal: null });
+  assert.match(retired.output(), /MCP_ALLOWED_ORIGINS.*through the API/);
+  assert.doesNotMatch(retired.output(), /private\.example|HTTP server started/);
 });
 
 test('cleans up after a listen failure and handles SIGTERM', { timeout: 15_000 }, async (context) => {

@@ -13,6 +13,7 @@ export class McpCall implements PreparedTool {
     private readonly headers: Headers,
     private readonly name: string,
     private readonly args: Record<string, JsonValue>,
+    private readonly isAuthorized: () => Promise<boolean>,
     private readonly egress: McpEgressPolicy,
     private readonly timeout_ms: number,
   ) {}
@@ -21,8 +22,15 @@ export class McpCall implements PreparedTool {
     const signal = AbortSignal.any([execution_signal, AbortSignal.timeout(this.timeout_ms)]);
     const client = new Client({ name: 'agenticverse-worker', version: '1.0.0' });
     const connection = new McpTransport(this.endpoint, this.egress.createDispatcher(), signal, this.headers);
+    let authorized = false;
     let dispatched = false;
     try {
+      // The tool contract or origin approval can be revoked while the durable intent is recorded after preparation.
+      if (!await this.isAuthorized()) {
+        return { status: 'FAILED' as const, output: { error: 'tool_unavailable' }, error: 'tool_unavailable' };
+      }
+      await this.egress.requireEndpoint(this.endpoint.href);
+      authorized = true;
       await client.connect(connection.transport, { signal, timeout: this.timeout_ms });
       signal.throwIfAborted();
       const args = operation_id ? { ...this.args, idempotency_key: operation_id } : this.args;
@@ -44,7 +52,8 @@ export class McpCall implements PreparedTool {
       if (dispatched) {
         return { status: 'UNKNOWN' as const, output: { error: 'outcome_unknown' }, error: 'outcome_unknown' };
       }
-      return { status: 'FAILED' as const, output: { error: 'connection_failed' }, error: 'connection_failed' };
+      const error = authorized ? 'connection_failed' : 'tool_unavailable';
+      return { status: 'FAILED' as const, output: { error }, error };
     } finally {
       await connection.close();
     }

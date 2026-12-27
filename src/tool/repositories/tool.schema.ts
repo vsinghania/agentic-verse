@@ -15,6 +15,7 @@ export const tools = pgTable('tools', {
   output_schema: jsonb('output_schema').$type<Record<string, unknown>>(),
   retry_safety: text('retry_safety', { enum: ['read_only', 'idempotent', 'non_idempotent', 'unknown'] })
     .notNull().default('unknown'),
+  idempotency_key_supported: boolean('idempotency_key_supported').notNull().default(false),
   available: boolean('available').notNull().default(true),
   enabled: boolean('enabled').notNull().default(true),
   created_at: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -31,6 +32,7 @@ export const tools = pgTable('tools', {
   check('tools_type_valid', sql`(${table.type} = 'mcp' AND ${table.mcp_server_id} IS NOT NULL)
     OR (${table.type} = 'built_in' AND ${table.mcp_server_id} IS NULL)`),
   check('tools_retry_safety_valid', sql`${table.retry_safety} IN ('read_only', 'idempotent', 'non_idempotent', 'unknown')`),
+  check('tools_idempotency_key_valid', sql`NOT ${table.idempotency_key_supported} OR ${table.type} = 'mcp'`),
   check('tools_input_schema_object', sql`jsonb_typeof(${table.input_schema}) = 'object'`),
   check('tools_output_schema_object', sql`${table.output_schema} IS NULL OR jsonb_typeof(${table.output_schema}) = 'object'`),
 ]);

@@ -94,7 +94,7 @@ export class McpServerService implements McpServerServiceInterface {
   }
 
   private async discoverCatalogue(context: TenantContext, input: McpServerInput) {
-    const endpoint = this.egress.requireEndpoint(input.endpoint_url);
+    const endpoint = await this.egress.requireEndpoint(input.endpoint_url);
     const headers = await this.resolveHeaders(context, endpoint.origin, input.auth);
     const catalogue = await this.discovery.discover(endpoint, headers);
     return { connection: { ...input, endpoint_url: endpoint.href }, catalogue };

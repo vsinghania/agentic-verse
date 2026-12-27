@@ -139,7 +139,9 @@ api "$base/v1/api-keys?limit=1" | jq .
 
 Choose an OpenAI model your key can access (the example uses
 `gpt-4.1-mini`). The agent uses no MCP tools and has bounded execution
-limits. The request is asynchronous.
+limits. To use MCP tools, first
+[approve the server's origin](m1_control_plane.md#approved-mcp-origins).
+The request is asynchronous.
 
 ```sh
 agent='{

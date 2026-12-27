@@ -5,6 +5,7 @@ export type RetrySafety = 'read_only' | 'idempotent' | 'non_idempotent' | 'unkno
 
 export interface ToolPatch {
   retry_safety?: RetrySafety | undefined;
+  idempotency_key_supported?: boolean | undefined;
   enabled?: boolean | undefined;
 }
 
@@ -25,6 +26,7 @@ export interface ToolRecord extends DiscoveredTool {
   type: 'mcp' | 'built_in';
   mcp_server_id: string | null;
   retry_safety: RetrySafety;
+  idempotency_key_supported: boolean;
   available: boolean;
   enabled: boolean;
   created_at: Date;
@@ -33,6 +35,7 @@ export interface ToolRecord extends DiscoveredTool {
 
 export interface ToolWithServerStatus extends ToolRecord {
   server_status: McpServerStatus | null;
+  server_revision: number | null;
 }
 
 export interface ToolDetail extends ToolRecord {

@@ -35,6 +35,9 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_POOL_MAX` | `5` | Pool connection limit from 1 to 50. |
 | `DB_CONNECT_TIMEOUT_MS` | `1000` | Pool wait and connection establishment limit from 1 to 10000 ms. |
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
+| `MCP_ALLOW_LOOPBACK` | `false` | Permits approved literal loopback MCP origins. Always off in production. |
+| `MCP_DISCOVERY_TIMEOUT_MS` | `5000` | MCP discovery deadline from 100 to 10000 ms. |
+| `MCP_TOOL_TIMEOUT_MS` | `10000` | Worker deadline for one MCP tool call from 100 to 60000 ms. |
 | `OTEL_SERVICE_NAME` | `agenticverse` | OpenTelemetry service identity. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Unset | Trusted HTTP(S) OTLP trace endpoint, including its path. |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | Total shutdown deadline from 1 to 60000 ms. |
@@ -47,7 +50,7 @@ Use `docker compose stop` to stop the local database while retaining data and `d
 
 ## Control plane
 
-The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption and MCP egress settings. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
+The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption, MCP origin approval and tool idempotency. MCP origins and per-tool settings live in PostgreSQL. A new database denies all MCP connections until the platform tenant approves an origin. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
 
 ## Execution
 
@@ -78,4 +81,4 @@ npm test
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
 
-Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0, M1 and M3 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.
+Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0, M1, M3 and M4 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.

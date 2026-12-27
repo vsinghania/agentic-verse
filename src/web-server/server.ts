@@ -3,7 +3,7 @@ import type { Server as HttpServer } from 'node:http';
 import dotenv from 'dotenv';
 
 import { Config, InvalidConfigurationError } from '../platform/config/config.js';
-import type { ApiConfig } from '../platform/config/config.js';
+import type { AppConfig } from '../platform/config/config.js';
 import { Database } from '../platform/database/database.js';
 import { logger, Logging } from '../platform/logging/logger.js';
 import { Tracing } from '../platform/tracing/tracing.js';
@@ -14,7 +14,7 @@ class Server {
   private tracing: Tracing | undefined;
   private stopping = false;
 
-  constructor(private readonly config: ApiConfig) {}
+  constructor(private readonly config: AppConfig) {}
 
   async start(): Promise<void> {
     try {
@@ -115,13 +115,13 @@ class Server {
 }
 
 async function main(): Promise<void> {
-  let config: ApiConfig;
+  let config: AppConfig;
   try {
     dotenv.config({ quiet: true });
     config = Config.parse(process.env);
   } catch (error) {
     if (error instanceof InvalidConfigurationError) {
-      logger.error({ fields: error.fields }, 'API configuration failed');
+      logger.error({ fields: error.fields, guidance: error.guidance }, 'API configuration failed');
     } else {
       logger.error({ err: error }, 'API configuration failed');
     }

@@ -19,8 +19,8 @@ The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static cre
 - One process Pino logger adds active OpenTelemetry trace and span IDs to request logs. The HTTP boundary emits a small set of safe span attributes and extracts W3C Trace Context. Export is optional and bounded by shutdown. MCP connections carry only their configured connection credentials.
 - New entity IDs are UUIDv7, using PostgreSQL 18 defaults or the shared generator for preallocated IDs. Existing UUIDs and agent version ordinals remain valid. Lists use bounded, tenant-scoped keyset queries.
 - Operator-only provisioning creates the initial key atomically. The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
-- A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses a deployment allowlist, connection-time address checks, bounded requests and redirect rejection.
-- Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state.
+- A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses a platform-managed origin registry, connection-time address checks, bounded requests and redirect rejection.
+- Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state. Idempotency support survives only an unchanged input schema and connection.
 - Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Graph pinning, version publication and global imports share a tenant row lock. The lock covers ownership and allocation, including the first import before any local agent exists. Revisit lock granularity if measured session admission throughput warrants it. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
 
 The [Agent slice](../src/agent/agent_service_interface.ts) is the control-plane reference for service and repository contracts, plain models and boundary schemas. The internal graph entry point decodes raw selectors once, then uses typed traversal with tenant-scoped repositories. Agent version reads that return configuration decode persisted JSON in the repository. Invalid client input maps to validation errors, while corrupt storage fails closed as an internal error.
@@ -66,6 +66,16 @@ These amendments apply to the M2–M4 behavior described above.
 - Each attempt retains at most 256 raw events across single and batched writes. A full attempt drops later diagnostics and continues. Canonical events, invocations, usage and output have no dependency on raw events.
 - MCP schema checks use a validator that lives for one check. Ajv holds every schema it compiles by object identity, including after `removeSchema`, and each load decodes a new object. The validators inside one execution attempt stay attempt-local.
 
+### MCP trust configuration
+
+Migration 0011 adds the nineteenth business table and replaces two environment lists. Mutable trust decisions live in PostgreSQL. Process configuration keeps only infrastructure limits and the development loopback switch.
+
+- `mcp_egress_origins` is a global registry of exact origins, managed only by the platform tenant. Tenants cannot grant themselves egress. An empty, disabled or unreadable registry denies the connection.
+- The API and workers read approval at the point of use, with no snapshot or cache. A worker checks both the origin and the tool contract again after the durable intent and before connecting. This adds a few indexed reads per call and lets revocation reach every replica. A revocation does not recall a call in flight.
+- `tools.idempotency_key_supported` records the owning tenant's attestation about one remote contract. It is independent of `retry_safety` and is never derived from remote metadata. It is part of the tool definition hash, so a change invalidates definitions a worker already loaded.
+- Reconciliation resets the attestation in the same transaction that changes the schema or connection. Enabling validates the stored contract, then locks the server row at the validated revision. Either order of a concurrent refresh leaves no consent for a different contract.
+- One schema policy decides both whether support can be enabled and whether a worker can execute the tool.
+
 ## 1. Deployment and boundaries
 
 AgenticVerse is an independently usable, multi-tenant agent runtime. TypeScript/Node.js, Express, PostgreSQL/Drizzle, Zod, Pino, incremental OpenTelemetry. One repo with API, coordinator and worker process roles, independently scalable. Use one universal worker type initially; specialize only when needed.
@@ -99,9 +109,9 @@ MCP-first external integrations, built-in tools as supported. Tools are first-cl
 
 Credential binding at MCP server/connection level; tenant service credentials or subject-specific credentials. Resolve live, never silently fall back from missing subject credential to tenant credential. Secure encrypted secret storage/reference, rotation/revocation. None/static bearer or API key first, pre-execution OAuth consent/refresh later, no mid-run interactive consent or own OAuth authorization server. Discover with appropriate credential scope (don't expose subject-specific access to another subject).
 
-Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Recovery includes completed and uncertain effects. A trusted per-tool contract and matching original arguments and binding are required for key reuse. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
+Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Recovery includes completed and uncertain effects. A trusted per-tool contract, attested by the owning tenant, and matching original arguments and binding are required for key reuse. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
 
-## 4. Data model — 18 business tables
+## 4. Data model — 19 business tables
 
 PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/policies/payload/usage; relational keys for ownership, identity, state and order. Logical separation of event plane, same DB initially; minimal event indexes. Partition/archive or add event storage only when measured. Explicit schema migrations. Target inventory, not all M0 DDL.
 
@@ -123,8 +133,9 @@ PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/polici
 | 14 | run_events | Canonical ordered events, run/sequence unique, tenant/attempt, type/payload/time. |
 | 15 | raw_run_events | Native events, attempt/sequence unique, tenant/runtime/type, redacted payload/time, independent retention. |
 | 16 | dispatch_outbox | API-originated eligibility/dispatch, run/tenant, status/attempts/due time, reservation expiry/identity, last error/times. |
-| 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/timestamps. |
+| 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/idempotency attestation/timestamps. |
 | 18 | model_invocations | Attempt, owning agent invocation, model and response reference, bounded input/output, nullable usage, status/error/times. |
+| 19 | mcp_egress_origins | Platform-managed exact MCP origins, enabled state/timestamps. No tenant ownership. |
 
 Enforce tenant-aware FKs, uniqueness for session sequence, external task identity, request idempotency, version, tool identity, import provenance. Entry node can be unset before queued run admission, fixed before first execution and across retries. Use actual runtime/provider correlation IDs scoped appropriately. Usage includes failed attempts; don't double-count inclusive parent totals and children. Individual model calls only when observable; else aggregate attempt usage. Cost estimates not billing.
 

@@ -25,9 +25,9 @@ export class McpDiscovery implements McpDiscoveryInterface {
     if (this.active_discoveries >= MAX_PARALLEL_DISCOVERIES) {
       throw new ServiceUnavailableError('MCP discovery is busy');
     }
-    this.egress.requireEndpoint(endpoint.href);
     this.active_discoveries++;
     try {
+      await this.egress.requireEndpoint(endpoint.href);
       return await this.readCatalogue(endpoint, credentials);
     } finally {
       this.active_discoveries--;

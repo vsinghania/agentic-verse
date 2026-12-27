@@ -5,25 +5,30 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { Agent } from 'undici';
 
-import { ValidationError } from '../../lib/app_error.js';
+import { ServiceUnavailableError, ValidationError } from '../../lib/app_error.js';
+import type { McpEndpointPolicy, McpOriginPolicy } from '../mcp_discovery_interface.js';
+import type { McpEgressOriginLookup } from '../repositories/mcp_egress_origin_repository_interface.js';
 
-import type { McpEndpointPolicy } from '../mcp_discovery_interface.js';
+const MAX_ORIGIN_LENGTH = 512;
 
-export class McpEgressPolicy implements McpEndpointPolicy {
-  private readonly origins: ReadonlySet<string>;
+export class McpEgressPolicy implements McpEndpointPolicy, McpOriginPolicy {
+  constructor(private readonly approvals: McpEgressOriginLookup, private readonly allow_loopback: boolean) {}
 
-  constructor(origins: readonly string[], private readonly allow_loopback: boolean) {
-    this.origins = new Set(origins);
-  }
-
-  requireEndpoint(endpoint: string): URL {
+  async requireEndpoint(endpoint: string): Promise<URL> {
     const url = URL.parse(endpoint);
     if (!url || url.href.length > 2048 || url.username || url.password ||
         url.href.includes('?') || url.href.includes('#') ||
-        !this.origins.has(url.origin) || !this.isAllowedDestination(url)) {
+        !this.isAllowedDestination(url) || !(await this.isApproved(url.origin))) {
       throw new ValidationError('MCP endpoint is outside the configured egress policy');
     }
     return url;
+  }
+
+  requireOrigin(origin: string): void {
+    const url = URL.parse(origin);
+    if (!url || origin.length > MAX_ORIGIN_LENGTH || url.origin !== origin || !this.isAllowedDestination(url)) {
+      throw new ValidationError('MCP origin must be an exact origin permitted by the egress policy');
+    }
   }
 
   createDispatcher(): Agent {
@@ -40,11 +45,19 @@ export class McpEgressPolicy implements McpEndpointPolicy {
     });
   }
 
+  private async isApproved(origin: string): Promise<boolean> {
+    try {
+      return await this.approvals.isOriginEnabled(origin);
+    } catch (cause) {
+      throw new ServiceUnavailableError('MCP egress approval is unavailable', { cause });
+    }
+  }
+
   private isAllowedDestination(url: URL): boolean {
     if (this.allow_loopback && (url.hostname === '127.0.0.1' || url.hostname === '[::1]')) {
       return url.protocol === 'http:' || url.protocol === 'https:';
     }
-    return url.protocol === 'https:' && url.hostname.includes('.') &&
+    return url.protocol === 'https:' && url.hostname.includes('.') && !url.hostname.includes('*') &&
       isIP(url.hostname) === 0 && !url.hostname.startsWith('[');
   }
 

@@ -155,13 +155,13 @@ test('applies and reapplies the tenant migration and preserves data across API r
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
     assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 11 }]);
+    assert.deepEqual(history.rows, [{ count: 12 }]);
     const tables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );
     assert.deepEqual(tables.rows.map((row) => row.tablename), [
       'agent_invocations', 'agent_versions', 'agents', 'credentials', 'dispatch_outbox', 'instruction_policies',
-      'mcp_servers', 'model_invocations',
+      'mcp_egress_origins', 'mcp_servers', 'model_invocations',
       'raw_run_events', 'run_attempts', 'run_events', 'runs', 'sessions', 'subjects', 'tenant_api_keys', 'tenants', 'tool_invocations', 'tools',
     ]);
     await stopApi(restarted);
@@ -323,6 +323,77 @@ test('upgrades an existing M1 database while preserving UUIDv4 records and prove
     await assert.rejects(client.query('UPDATE agent_versions SET config = $1 WHERE id = $2', ['{}', local_version]), {
       code: '23514', constraint: 'agent_versions_immutable',
     });
+  } finally {
+    await client.end();
+  }
+});
+
+test('adds MCP configuration with safe defaults and preserves catalogue and invocation history', { timeout: 30_000 }, async (context) => {
+  const database_url = await createTestDatabase(context);
+  const client = new pg.Client({ connectionString: database_url });
+  await client.connect();
+  try {
+    await migrateThrough(client, '0010_m4_sessions');
+    const [tenant, server, tool, run, attempt, agent, operation, retry] = Array.from({ length: 8 }, () => randomUUID());
+    await client.query("INSERT INTO tenants (id, name) VALUES ($1, 'Existing')", [tenant]);
+    await client.query(
+      `INSERT INTO mcp_servers (id, tenant_id, name, endpoint_url, auth_scope)
+       VALUES ($1, $2, 'Existing', 'https://mcp.example.com/mcp', 'none')`,
+      [server, tenant],
+    );
+    await client.query(
+      `INSERT INTO tools (id, tenant_id, type, mcp_server_id, native_name, input_schema, retry_safety, enabled)
+       VALUES ($1, $2, 'mcp', $3, 'write', $4, 'idempotent', false)`,
+      [tool, tenant, server, JSON.stringify({
+        type: 'object', properties: { idempotency_key: { type: 'string' } }, required: ['idempotency_key'],
+      })],
+    );
+    await client.query(
+      `INSERT INTO runs (id, tenant_id, source, pinned_graph, entry_node_id, input, idempotency_key, request_hash)
+       VALUES ($1, $2, 'api', '{}', 'root', 'null', 'existing', 'fingerprint')`,
+      [run, tenant],
+    );
+    await client.query(
+      `INSERT INTO run_attempts (id, tenant_id, run_id, attempt_number, el_capitan_attempt_id, fencing_token, worker_id)
+       VALUES ($1, $2, $3, 1, 'existing', 1, 'worker')`,
+      [attempt, tenant, run],
+    );
+    await client.query(
+      `INSERT INTO agent_invocations (id, tenant_id, run_id, attempt_id, node_id, input, kind)
+       VALUES ($1, $2, $3, $4, 'root', 'null', 'entry')`,
+      [agent, tenant, run, attempt],
+    );
+    for (const [id, retry_of] of [[operation, null], [retry, operation]]) {
+      await client.query(
+        `INSERT INTO tool_invocations (id, tenant_id, run_id, attempt_id, node_id, input, status, completed_at,
+           parent_id, tool_id, server_id, name, retry_safety, operation_id, retry_of, binding_hash)
+         VALUES ($1, $2, $3, $4, 'root', '{"input":"x"}', 'UNKNOWN', now(), $5, $6, $7, 'write', 'idempotent', $8, $9, 'hash')`,
+        [id, tenant, run, attempt, agent, tool, server, operation, retry_of],
+      );
+    }
+    const readRows = async (table: string) =>
+      (await client.query(`SELECT to_jsonb(t) AS row FROM ${table} t ORDER BY id`)).rows.map(({ row }) => row);
+    const retained = ['mcp_servers', 'runs', 'run_attempts', 'agent_invocations', 'tool_invocations'];
+    const before = new Map<string, unknown>();
+    for (const table of retained) {
+      before.set(table, await readRows(table));
+    }
+    const tools = await readRows('tools');
+
+    await migrate(database_url);
+    await migrate(database_url);
+
+    for (const table of retained) {
+      assert.deepEqual(await readRows(table), before.get(table), table);
+    }
+    assert.deepEqual(await readRows('tools'), tools.map((row) => ({ ...row, idempotency_key_supported: false })));
+    // Existing servers are not evidence of approval.
+    assert.deepEqual(await readRows('mcp_egress_origins'), []);
+    await assert.rejects(client.query(
+      `INSERT INTO tools (tenant_id, type, native_name, input_schema, idempotency_key_supported)
+       VALUES ($1, 'built_in', 'local', '{}', true)`,
+      [tenant],
+    ), { code: '23514', constraint: 'tools_idempotency_key_valid' });
   } finally {
     await client.end();
   }
