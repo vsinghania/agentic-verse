@@ -14,7 +14,8 @@ import { dispatch_outbox } from '../../src/run/repositories/run.schema.js';
 import { run_task_input } from '../../src/run/run.schemas.js';
 import { RunExecution } from '../../src/run/run_execution.js';
 import { createGate } from '../support/gate.js';
-import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
+import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
+import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
 import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
 import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
@@ -64,7 +65,10 @@ test('real El Capitan transports both run origins across isolated tenants, retri
       throw new Error('first runtime attempt failed');
     }
   });
-  const roles = new ExecutionRoles(database);
+  const worker_bootstrap = new WorkerBootstrap(
+    database,
+    Config.parse({ ...database_fixture.env, SHUTDOWN_TIMEOUT_MS: '2000' }),
+  );
   let provider_aborted = false;
   const provider = new OpenAiFixture([
     { before: async () => { throw new Error('Transient failure'); } },
@@ -81,9 +85,9 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     },
     { before: async () => { throw new Error('Workflow retry'); } },
   ]);
-  const runtime = new OpenAiRuntime(provider.provider, roles.createManagedTools(Config.parse(database_fixture.env)));
+  const runtime = new OpenAiRuntime(provider.provider, worker_bootstrap.createManagedTools());
   const shutdown = new AbortController();
-  const coordinator = await roles.createCoordinator(mappings, shutdown.signal);
+  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, shutdown.signal);
   const auth = { api_key: alpha.api_key };
   const local = new RunDependencies(database, new RegistryDependencies(database));
   const dispatch = local.dispatch;
@@ -138,11 +142,11 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     .where(eq(dispatch_outbox.run_id, conflicted.id));
   const services = [
     coordinator.run(shutdown.signal),
-    roles.runWorkers(mappings, {
+    worker_bootstrap.createSupervisor(mappings, {
       execute: (input, execution) => typeof input.input === 'string' && input.input.startsWith('provider-')
         ? runtime.execute(input, execution)
         : deterministic.execute(input, execution),
-    }, 1000, shutdown.signal),
+    }).run(shutdown.signal),
   ];
   const service_result = Promise.all(services);
   void service_result.catch(() => shutdown.abort());
@@ -354,7 +358,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   assert.ok(parsed.success, 'Invalid real El Capitan fixture mapping');
   const [alpha_config, beta_config] = parsed.data;
   assert.ok(alpha_config && beta_config);
-  const { database, provision, request } = await setupControlPlane(context);
+  const { database, env, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Lease replacement');
   const beta = await provision('customer', 'Lost acknowledgement');
   const mappings = ElCapitanConfig.parseMappings({
@@ -456,7 +460,9 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   release_ack.resolve();
 
   const replacement_runtime = new RuntimeFixture();
-  replacement_runs = new ExecutionRoles(database).runWorkers(mappings, replacement_runtime, 1000, replacement.signal);
+  replacement_runs = new WorkerBootstrap(database, Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' }))
+    .createSupervisor(mappings, replacement_runtime)
+    .run(replacement.signal);
   void replacement_runs.catch(() => replacement.abort());
   const [lease_result, ack_result] = await Promise.all([
     until(() => alpha_client.tasks.get(lease_task.task.id), (task) => task.status === 'succeeded', 65_000),
@@ -477,7 +483,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const reused = await request(`/v1/runs/${committed_invocation.context.run_id}/attempts`, 200, { api_key: beta.api_key });
   assert.equal(reused.items.length, 1);
   assert.equal(reused.items[0].status, 'SUCCEEDED');
-  const coordinator = await new ExecutionRoles(database).createCoordinator(mappings, replacement.signal);
+  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, replacement.signal);
   await coordinator.poll(replacement.signal);
   const confirmed = await request(`/v1/runs/${committed_invocation.context.run_id}`, 200, { api_key: beta.api_key });
   assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
@@ -539,7 +545,7 @@ test('engine success without a committed result fails the standalone run once', 
   const { run_id } = z.object({ run_id: z.string() }).parse(task.result);
   const auth = { api_key: alpha.api_key };
   assert.equal((await request(`/v1/runs/${run_id}`, 200, auth)).status, 'RUNNING');
-  const coordinator = await new ExecutionRoles(database).createCoordinator(mappings, shutdown.signal);
+  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, shutdown.signal);
   await coordinator.poll(shutdown.signal);
   await coordinator.poll(shutdown.signal);
   const failed = await request(`/v1/runs/${run_id}`, 200, auth);

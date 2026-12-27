@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import { ExecutionRoles } from '../../src/bootstrap/execution_roles.js';
+import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { Config } from '../../src/platform/config/config.js';
@@ -31,7 +31,8 @@ test('opt-in OpenAI Responses smoke run', { timeout: 45_000 }, async (context) =
   });
   const deps = new RunDependencies(database, new RegistryDependencies(database));
   const attempts = deps.attempt_service;
-  const runtime = new ExecutionRoles(database).createRuntime(Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }));
+  const runtime = new WorkerBootstrap(database, Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }))
+    .createRuntime();
   const execution = new RunExecution(attempts, runtime);
   const result = await execution.executeRun(tenant.context, run.id, 'api', {
     worker_id: 'smoke',

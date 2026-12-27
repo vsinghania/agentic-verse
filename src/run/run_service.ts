@@ -18,8 +18,14 @@ import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { DispatchRepositoryInterface } from './repositories/dispatch_repository_interface.js';
 import type { InvocationRepositoryInterface } from './repositories/invocation_repository_interface.js';
 import type { NewRun, RunAttemptRepositoryInterface, RunRepositoryInterface } from './repositories/run_repository_interface.js';
-import type { AttemptPage, RunCreate, RunView } from './run.types.js';
+import type { AttemptPage, RunCreate, RunView, StandaloneRunCreate } from './run.types.js';
 import type { ExternalRunAdmission, RunServiceInterface, SessionRunAdmission } from './run_service_interface.js';
+
+type RunOrigin = Pick<
+  NewRun,
+  'source' | 'idempotency_key' | 'request_hash' | 'el_capitan_task_id' | 'el_capitan_workflow_run_id'
+>;
+type RunRegistration = RunOrigin & Pick<NewRun, 'tenant_id' | 'id' | 'input'>;
 
 export class RunService implements RunServiceInterface, ExternalRunAdmission, SessionRunAdmission {
   constructor(
@@ -65,20 +71,11 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
       throw new ConflictError('Resume does not identify a registered run');
     }
     if (registered) {
-      const existing = registered.run;
-      if (existing.source !== 'el_capitan' || existing.el_capitan_workflow_run_id !== (workflow_run_id ?? null)) {
-        throw new ConflictError('Task is already associated with a different run origin');
-      }
-      if (existing.session_id !== ('session_id' in input ? input.session_id : null)) {
-        throw new ConflictError('Task is already associated with a different session');
-      }
-      if (existing.session_id && JsonData.canonical(registered.input) !== JsonData.canonical(input.input)) {
-        throw new ConflictError('Task input differs from the registered turn');
-      }
-      if (resumed_run_id !== undefined && existing.entry_node_id === null) {
+      this.requireSameRegistration(registered, input, workflow_run_id);
+      if (resumed_run_id !== undefined && registered.run.entry_node_id === null) {
         throw new ConflictError('Session admission has not been reserved');
       }
-      return this.admitExternalTurn(context.tenant_id, existing);
+      return this.admitExternalTurn(context.tenant_id, registered.run);
     }
     const run = await this.persistRun(context, input, {
       source: 'el_capitan',
@@ -88,6 +85,25 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     return this.admitExternalTurn(context.tenant_id, run);
   }
 
+  // A redelivered task must describe the run it registered first.
+  private requireSameRegistration(
+    registered: { run: RunView; input: JsonValue },
+    input: RunCreate,
+    workflow_run_id: string | undefined,
+  ): void {
+    const existing = registered.run;
+    if (existing.source !== 'el_capitan' || existing.el_capitan_workflow_run_id !== (workflow_run_id ?? null)) {
+      throw new ConflictError('Task is already associated with a different run origin');
+    }
+    if (existing.session_id !== ('session_id' in input ? input.session_id : null)) {
+      throw new ConflictError('Task is already associated with a different session');
+    }
+    if (existing.session_id && JsonData.canonical(registered.input) !== JsonData.canonical(input.input)) {
+      throw new ConflictError('Task input differs from the registered turn');
+    }
+  }
+
+  /** Standalone runs never wait. A queued session turn waits until it holds the session slot. */
   private async admitExternalTurn(tenant_id: string, run: RunView) {
     if (!run.session_id || run.status !== 'QUEUED') {
       return { run, waiting: false };
@@ -103,17 +119,20 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     if (!run || !session || run.status !== 'QUEUED' || run.el_capitan_terminal_status !== null) {
       return false;
     }
-    const expected_source = task_id === undefined ? 'api' : 'el_capitan';
-    if (run.source !== expected_source || task_id !== undefined && run.el_capitan_task_id !== task_id) {
+    const is_expected_origin = task_id === undefined
+      ? run.source === 'api'
+      : run.source === 'el_capitan' && run.el_capitan_task_id === task_id;
+    if (!is_expected_origin) {
       return false;
     }
     if (session.active_run_id === run.id) {
       return true;
     }
-    if (session.status !== 'OPEN' || session.active_run_id !== null || run.entry_node_id !== null ||
-        await this.runs.findQueueHead(tenant_id, session.id) !== run.id) {
+    const can_take_slot = session.status === 'OPEN' && session.active_run_id === null && run.entry_node_id === null;
+    if (!can_take_slot || await this.runs.findQueueHead(tenant_id, session.id) !== run.id) {
       return false;
     }
+
     const { graph, entry_node_id } = await this.sessions.activateRun(session, run.id);
     await this.runs.setEntryNode(run, entry_node_id);
     if (run.source === 'api') {
@@ -185,31 +204,42 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   private async persistRun(
     context: TenantIdentity,
     input: RunCreate,
-    origin: Pick<NewRun, 'source' | 'idempotency_key' | 'request_hash' | 'el_capitan_task_id' | 'el_capitan_workflow_run_id'>,
+    origin: RunOrigin,
   ) {
     const identity = { tenant_id: context.tenant_id, id: Id.generate() };
     const record = { ...identity, ...origin, input: input.input };
-    let run: RunView;
-    if ('session_id' in input) {
-      const session = await this.sessions.lockSession({ tenant_id: context.tenant_id, id: input.session_id });
-      const session_sequence = await this.sessions.allocateSequence(session);
-      run = await this.runs.createRun({
-        ...record,
-        session_id: session.id,
-        session_sequence,
-        subject_id: session.subject_id,
-      });
-    } else {
-      const subject = input.subject_external_ref === undefined
-        ? undefined
-        : await this.subjects.resolveSubject(context, input.subject_external_ref);
-      const graph = await this.graphs.pinAgentGraph(context, input.agent);
-      run = await this.runs.createRun({ ...record, graph, subject_id: subject?.id ?? null });
-      if (origin.source === 'api') {
-        await this.enqueueRun(context.tenant_id, run.id, graph, graph.entry_node_id);
-      }
-    }
+    const run = 'session_id' in input
+      ? await this.registerSessionTurn(record, input.session_id)
+      : await this.createStandaloneRun(context, record, input);
     await this.runs.appendRunEvent(identity, 'run.queued');
+    return run;
+  }
+
+  // The turn takes its FIFO place now. Its graph entry and dispatch wait for the session slot.
+  private async registerSessionTurn(record: RunRegistration, session_id: string): Promise<RunView> {
+    const session = await this.sessions.lockSession({ tenant_id: record.tenant_id, id: session_id });
+    const session_sequence = await this.sessions.allocateSequence(session);
+    return this.runs.createRun({
+      ...record,
+      session_id: session.id,
+      session_sequence,
+      subject_id: session.subject_id,
+    });
+  }
+
+  private async createStandaloneRun(
+    context: TenantIdentity,
+    record: RunRegistration,
+    input: StandaloneRunCreate,
+  ): Promise<RunView> {
+    const subject = input.subject_external_ref === undefined
+      ? undefined
+      : await this.subjects.resolveSubject(context, input.subject_external_ref);
+    const graph = await this.graphs.pinAgentGraph(context, input.agent);
+    const run = await this.runs.createRun({ ...record, graph, subject_id: subject?.id ?? null });
+    if (record.source === 'api') {
+      await this.enqueueRun(context.tenant_id, run.id, graph, graph.entry_node_id);
+    }
     return run;
   }
 

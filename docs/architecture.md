@@ -15,7 +15,7 @@ The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Driz
 
 The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static credentials, instruction policies, MCP servers, tools, agents and immutable agent versions. Forward migrations extend the M0 tenant schema and preserve existing entity IDs. The generic database handle remains schema-independent. Capability schemas compose through the Drizzle migration entry point.
 
-- Bootstrap assembles capability dependencies, App composes HTTP routes, and Server owns listener and shutdown. The protected router authenticates once. Typed Express locals carry tenant identity and parsed validation output. Transport-independent named errors map to the stable HTTP envelope at one boundary.
+- Bootstrap assembles capability dependencies, App composes HTTP routes, HttpListener owns the listener and ProcessLifecycle owns shutdown. The protected router authenticates once. Typed Express locals carry tenant identity and parsed validation output. Transport-independent named errors map to the stable HTTP envelope at one boundary.
 - One process Pino logger adds active OpenTelemetry trace and span IDs to request logs. The HTTP boundary emits a small set of safe span attributes and extracts W3C Trace Context. Export is optional and bounded by shutdown. MCP connections carry only their configured connection credentials.
 - New entity IDs are UUIDv7, using PostgreSQL 18 defaults or the shared generator for preallocated IDs. Existing UUIDs and agent version ordinals remain valid. Lists use bounded, tenant-scoped keyset queries.
 - Operator-only provisioning creates the initial key atomically. The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
@@ -75,6 +75,64 @@ Migration 0011 adds the nineteenth business table and replaces two environment l
 - `tools.idempotency_key_supported` records the owning tenant's attestation about one remote contract. It is independent of `retry_safety` and is never derived from remote metadata. It is part of the tool definition hash, so a change invalidates definitions a worker already loaded.
 - Reconciliation resets the attestation in the same transaction that changes the schema or connection. Enabling validates the stored contract, then locks the server row at the validated revision. Either order of a concurrent refresh leaves no consent for a different contract.
 - One schema policy decides both whether support can be enabled and whether a worker can execute the tool.
+
+## Execution path
+
+This section follows one run from delivery to its committed result. The code uses the same names. It describes structure only. The milestone guides define the guarantees.
+
+### Processes
+
+Each `main.ts` reads top to bottom: load configuration, start tracing, open the database, compose, run, close. `ProcessLifecycle` owns SIGINT and SIGTERM, one abort signal, one shutdown deadline and the exit code. It closes resources in the order each role passes them.
+
+| Role | Composition | What runs |
+| --- | --- | --- |
+| API | `ApiBootstrap`, `App` | `HttpListener` serves until shutdown, then drains requests |
+| Coordinator | `CoordinatorBootstrap` | `Coordinator` polls: admit queued turns, dispatch one run, reconcile a batch |
+| Worker | `WorkerBootstrap` | `WorkerSupervisor` runs one `TenantWorker` per tenant mapping |
+
+A fatal error in one `TenantWorker` stops its siblings. The supervisor waits for all of them to drain before the process closes the shared database.
+
+### Responsibilities
+
+| Class | Owns |
+| --- | --- |
+| `TenantWorker` | One tenant's El Capitan credentials, task definitions and SDK worker. It creates a new SDK worker only after rejected credentials |
+| `ExecuteHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
+| `RunService` | Registering runs, pinning graphs and allocating session turns |
+| `RunExecution` | One attempt: admit, execute, commit |
+| `RunAttemptService` | Attempt transactions: admission, takeover, result and failure commits |
+| `AttemptOwnership` | The fence. Every execution write checks it under the run lock |
+| `RunInvocationRecorder` | Durable intent and observed outcome of model, tool and delegation calls |
+| `OpenAiRuntime`, `OpenAiAttempt` | The provider, and the SDK agents of one attempt |
+| `AttemptControl` | Stopping one attempt: its first fatal error, its limits and its unfinished operations |
+
+### Three deliveries
+
+`ExecuteHandler` checks the assignment, decodes the input once and loads the mapped tenant. The tenant always comes from the worker's trusted mapping. The input kind then selects one path.
+
+**API run (`existing_run`).** `RunService` has already committed the run and its outbox row. `Coordinator` reserves the row, records preparation, then submits the task outside any transaction. The handler goes straight to `RunExecution`.
+
+**External agent task (`agent`).** A workflow created the task, so no local run exists yet. The handler reads the task back from El Capitan to confirm it, and `RunService.admitExternalRun` registers the run or returns the existing one for that task. Execution follows.
+
+**External session turn (`session`).** Confirmation and registration work the same way, and registration also allocates the turn's place in the session.
+
+- If the turn cannot run yet, because an earlier turn is unfinished or the session is paused, `SessionWait` suspends the task. The worker is free and no attempt has started. When the turn is next, `Coordinator` reserves the slot in a transaction and then resumes the task. The redelivered task passes through the same path.
+- If the turn holds the slot, `SessionWait` acknowledges any resume and execution follows.
+
+### One attempt
+
+1. `RunAttemptService.admitAttempt` locks the run, then returns a stored result or grants a fenced attempt. A duplicate delivery of a finished run ends here.
+2. `RunExecution` loads the committed turns of a session and calls the runtime outside any transaction.
+3. `OpenAiAttempt` builds the agents and lets the SDK run the reasoning loop. `ManagedModel` and `ManagedMcpTools` reserve budget and record intent before each external call, then record its outcome.
+4. `RunAttemptService.commitSuccess` stores the output, session context and terminal event together, and only then does the handler report success. If the commit response is lost, `RunExecution` reads the committed result back.
+
+A runtime failure is committed before the handler reports it. A cancelled or replaced attempt commits no outcome and leaves the run to its next owner.
+
+### Two acknowledgements and two signals
+
+The El Capitan SDK acknowledges broker messages and completes tasks. AgenticVerse only commits its own result first. Those are separate steps, and a crash between them causes a redelivery that returns the stored result.
+
+The shutdown signal asks a worker to stop taking work and drain. The execution signal belongs to one assignment and comes from the SDK, which aborts it on lease loss, cancellation, deadline or an expired drain. The two are never connected directly.
 
 ## 1. Deployment and boundaries
 

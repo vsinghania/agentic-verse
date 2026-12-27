@@ -1,12 +1,16 @@
+import { RequestCancelledError } from 'el-capitan-sdk';
 import type {
   DefinitionReference, JsonSchema, RegisterTaskDefinitionRequest, TaskDefinitionPolicy, TaskDefinitionVersion,
-  TaskDefinitionClientInterface,
+  TaskDefinitionClientInterface, WorkerTask,
 } from 'el-capitan-sdk';
 import { z } from 'zod';
 
 import { JsonData } from '../../lib/json_data.js';
-import { SessionWait } from './session_wait.js';
 import { run_task_contract, session_task_contract } from '../../run/run.schemas.js';
+import type { TenantMapping } from '../el_capitan.types.js';
+import { SessionWait } from './session_wait.js';
+
+type AssignedDefinition = Pick<WorkerTask, 'definition' | 'definition_version_id'>;
 
 export class ExecuteDefinition {
   static readonly reference = { scope: 'tenant', name: 'agenticverse.execute', version: 1n } as const satisfies DefinitionReference;
@@ -26,6 +30,27 @@ export class ExecuteDefinition {
       throw new Error('El Capitan execute definition registration returned an unexpected version');
     }
     return this.verify(client, registered.version.id, registered.version.content_hash, undefined, version);
+  }
+
+  /** Verifies v1, and v2 when the mapping configures sessions. */
+  static async verifyMapping(
+    client: TaskDefinitionClientInterface,
+    mapping: TenantMapping,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      await this.verify(client, mapping.definition_version_id, mapping.content_hash, signal);
+      const session = mapping.session_definition;
+      if (session) {
+        await this.verify(client, session.definition_version_id, session.content_hash, signal, 2n);
+      }
+    } catch (error) {
+      // Surface the caller's own reason, so the process can tell shutdown from a failed verification.
+      if (error instanceof RequestCancelledError) {
+        signal.throwIfAborted();
+      }
+      throw error;
+    }
   }
 
   static async verify(
@@ -49,6 +74,11 @@ export class ExecuteDefinition {
       throw new Error('El Capitan execute definition does not match the configured tenant and contract');
     }
     return version;
+  }
+
+  /** Matches both the configured version ID and the exact reference. An unconfigured version never matches. */
+  static matchesVersion(task: AssignedDefinition, version_id: string | undefined, ordinal: 1n | 2n): boolean {
+    return task.definition_version_id === version_id && this.matchesReference(task.definition, ordinal);
   }
 
   static matchesReference(reference: DefinitionReference, ordinal: 1n | 2n = 1n): boolean {
