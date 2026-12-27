@@ -8,11 +8,16 @@ import { Id } from '../../lib/id.js';
 import { JsonData } from '../../lib/json_data.js';
 import type { JsonValue } from '../../lib/json.types.js';
 import type { ManagedTool, ManagedToolInterface } from '../../tool/managed_tool_interface.js';
-import type { ExecutionBudget } from '../execution_budget.js';
+import type { AttemptControl } from '../attempt_control.js';
 import type { Invocation, ToolStart } from '../invocation.types.js';
 import { PermanentRuntimeError } from '../runtime_error.js';
 import type { RuntimeExecutionContext } from '../runtime.types.js';
 
+const MAX_ARGUMENT_BYTES = 32 * 1024;
+
+type RecordedToolCall = Invocation & ToolStart;
+
+/** Exposes pinned MCP tools to the SDK and gates each call on authorization, budget and durable intent. */
 export class ManagedMcpTools {
   private readonly definitions = new Map<string, ManagedTool>();
   private readonly validator = new Ajv({ strict: true, ownProperties: true, addUsedSchema: false });
@@ -20,14 +25,12 @@ export class ManagedMcpTools {
   constructor(
     private readonly tools: ManagedToolInterface,
     private readonly context: RuntimeExecutionContext,
-    private readonly budget: ExecutionBudget,
+    private readonly control: AttemptControl,
     private readonly history: Invocation[],
-    private readonly checkExecution: () => void,
-    private readonly track: (operation: () => Promise<JsonValue>) => Promise<JsonValue>,
   ) {}
 
   async loadTool(id: string): Promise<string> {
-    this.checkExecution();
+    this.control.requireRunning();
     if (!this.definitions.has(id)) {
       const definition = await this.tools.loadTool(this.context.tenant, id);
       if (!definition) {
@@ -44,6 +47,18 @@ export class ManagedMcpTools {
     if (!definition) {
       throw new PermanentRuntimeError('unsupported_graph');
     }
+    return tool({
+      name: this.toolName(definition.id),
+      description: definition.description,
+      parameters: this.createModelParameters(definition),
+      strict: false,
+      errorFunction: null,
+      execute: async (args, _context, details) => this.control.track(() =>
+        this.callTool(node, parent_id, definition, args, details?.toolCall?.callId ?? null)),
+    });
+  }
+
+  private createModelParameters(definition: ManagedTool) {
     const schema = definition.schema;
     const properties = { ...z.record(z.string(), z.record(z.string(), z.unknown())).parse(schema.properties) };
     const required = z.array(z.string()).parse(schema.required ?? []);
@@ -55,20 +70,12 @@ export class ManagedMcpTools {
         description: 'Only for a deliberate retry, select the original invocation from your recovery facts.',
       };
     }
-    return tool({
-      name: this.toolName(definition.id),
-      description: definition.description,
-      parameters: {
-        type: 'object',
-        properties,
-        required: required.filter((key) => key !== 'idempotency_key'),
-        additionalProperties: true,
-      },
-      strict: false,
-      errorFunction: null,
-      execute: async (args, _context, details) =>
-        this.track(() => this.callTool(node, parent_id, definition, args, details?.toolCall?.callId ?? null)),
-    });
+    return {
+      type: 'object' as const,
+      properties,
+      required: required.filter((key) => key !== 'idempotency_key'),
+      additionalProperties: true as const,
+    };
   }
 
   private async callTool(
@@ -77,29 +84,20 @@ export class ManagedMcpTools {
     definition: ManagedTool,
     input: unknown,
     call_id: string | null,
-  ) {
-    this.checkExecution();
-    if (!JsonData.isBounded(input, 32 * 1024) || !input || typeof input !== 'object' || Array.isArray(input) ||
-        Object.hasOwn(input, 'idempotency_key')) {
+  ): Promise<JsonValue> {
+    this.control.requireRunning();
+    if (!this.isArguments(input)) {
       return { error: 'invalid_arguments' };
     }
-    if (!definition.keyed && Object.hasOwn(input, 'retry_of')) {
+    const { retry_of, ...args } = input;
+    const is_retry = Object.hasOwn(input, 'retry_of');
+    const original = is_retry ? this.findRetriedCall(node, definition, retry_of, args) : undefined;
+    if (is_retry && !original) {
       return { error: 'invalid_retry' };
     }
-    const { retry_of, ...args } = input;
+
     const id = Id.generate();
-    let operation_id = definition.keyed ? id : null;
-    let original: (Invocation & ToolStart) | undefined;
-    if (retry_of !== undefined) {
-      original = this.history.find((row): row is Invocation & ToolStart =>
-        row.kind === 'tool' && row.id === retry_of && row.operation_id === row.id &&
-        row.node_id === node.node_id && row.tool_id === definition.id
-      );
-      if (!definition.keyed || !original || JsonData.canonical(original.input) !== JsonData.canonical(args)) {
-        return { error: 'invalid_retry' };
-      }
-      operation_id = original.id;
-    }
+    const operation_id = this.selectOperationId(definition, id, original);
     const validation = operation_id ? { ...args, idempotency_key: operation_id } : args;
     if (!this.validator.validate(definition.schema, validation)) {
       return { error: 'invalid_arguments' };
@@ -108,8 +106,9 @@ export class ManagedMcpTools {
     if (!prepared || original && original.binding_hash !== prepared.binding_hash) {
       return { error: 'tool_unavailable' };
     }
-    this.checkExecution();
-    this.budget.reserve(node.node_id, 'tool');
+
+    this.control.requireRunning();
+    this.control.budget.reserve(node.node_id, 'tool');
     await this.context.recorder.start(id, {
       kind: 'tool',
       node_id: node.node_id,
@@ -124,10 +123,44 @@ export class ManagedMcpTools {
       retry_of: original?.id ?? null,
       binding_hash: prepared.binding_hash,
     });
-    this.checkExecution();
+    this.control.requireRunning();
     const outcome = await prepared.invoke(operation_id, this.context.execution_signal);
     await this.context.recorder.finish('tool', id, outcome);
     return outcome.output;
+  }
+
+  // The runtime owns the idempotency key, so the model may never supply one.
+  private isArguments(input: unknown): input is Record<string, JsonValue> {
+    return JsonData.isBounded(input, MAX_ARGUMENT_BYTES) && input !== null && typeof input === 'object' &&
+      !Array.isArray(input) && !Object.hasOwn(input, 'idempotency_key');
+  }
+
+  /** Finds the original keyed call from the same placement and tool with identical arguments. */
+  private findRetriedCall(
+    node: PinnedNode,
+    definition: ManagedTool,
+    retry_of: JsonValue | undefined,
+    args: Record<string, JsonValue>,
+  ): RecordedToolCall | undefined {
+    if (!definition.keyed) {
+      return undefined;
+    }
+    const original = this.history.find((row): row is RecordedToolCall =>
+      row.kind === 'tool' && row.id === retry_of && row.operation_id === row.id &&
+      row.node_id === node.node_id && row.tool_id === definition.id
+    );
+    return original && JsonData.canonical(original.input) === JsonData.canonical(args) ? original : undefined;
+  }
+
+  private selectOperationId(
+    definition: ManagedTool,
+    invocation_id: string,
+    original: RecordedToolCall | undefined,
+  ): string | null {
+    if (original) {
+      return original.id;
+    }
+    return definition.keyed ? invocation_id : null;
   }
 
   private toolName(id: string): string {

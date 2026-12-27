@@ -40,6 +40,9 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (orm && !source.includes('/repositories/') && !source.startsWith('src/platform/database/')) {
     return 'ORM imports are confined to persistence';
   }
+  if (source.startsWith('src/platform/lifecycle/') && specifier.startsWith('.') && !target.startsWith('src/platform/')) {
+    return 'process lifecycle is independent of roles and capabilities';
+  }
   if (feature === 'runtime' && target.startsWith('src/run/')) {
     return 'runtime is independent of run persistence and orchestration';
   }
@@ -121,6 +124,12 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
     ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],
+    ['src/platform/lifecycle/process_lifecycle.ts', "import { ElCapitanConfig } from '../../el_capitan/el_capitan.schemas.js';"],
+    ['src/worker/worker_supervisor.ts', "import { TenantWorker } from '../el_capitan/adapters/tenant_worker.js';"],
+    ['src/worker/worker_supervisor.ts', "import type { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/bootstrap/worker_bootstrap.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/runtime/attempt_control.ts', "import type { Runner } from '@openai/agents';"],
+    ['src/run/run_invocation_recorder.ts', "import type { OpenAiAttempt } from '../runtime/adapters/openai_attempt.js';"],
     ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
   ];
   for (const [source, contents] of cases) {
