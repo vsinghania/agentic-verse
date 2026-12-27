@@ -493,6 +493,66 @@ test('a contract changed after the durable start is recorded as failed without c
   ]);
 });
 
+test('dispatch uses the credential that is active after the durable start', async (context) => {
+  const remote = await startMockMcp(context);
+  const { submit, execute, request, auth, output, approveOrigin, dispatch_hook } = await setup(context, {
+    MCP_ALLOW_LOOPBACK: 'true',
+  });
+  await approveOrigin(remote.origin);
+  const [original_secret, rotated_secret] = [randomUUID(), randomUUID()];
+  const used: unknown[] = [];
+  remote.setCall((_args, headers) => {
+    used.push(headers.authorization);
+    return { content: [{ type: 'text', text: 'done' }] };
+  });
+
+  for (const scope of ['tenant', 'subject']) {
+    const credential = await request('/v1/credentials', 201, { ...auth, body: {
+      binding_key: 'dispatch', mechanism: 'bearer', allowed_origin: remote.origin, secret: original_secret,
+      ...(scope === 'subject' ? { subject_external_ref: 'worker' } : {}),
+    } });
+    const binding = scope === 'subject'
+      ? { scope, discovery_subject_id: credential.subject_id, binding_key: 'dispatch', mechanism: 'bearer' }
+      : { scope, credential_id: credential.id, mechanism: 'bearer' };
+    const server = await request('/v1/mcp-servers', 201, {
+      ...auth,
+      body: { name: scope, endpoint_url: remote.endpoint, auth: binding },
+    });
+    const tool = (await request('/v1/mcp-servers/' + server.id + '/tools', 200, auth)).items[0];
+    const name = 'tool_' + tool.id.replaceAll('-', '');
+    const credential_path = '/v1/credentials/' + credential.id;
+    const callOnce = async (change: () => Promise<unknown>) => {
+      const run = await submit({ tools: [{ tool_id: tool.id, permission: 'allow' }] }, 'worker');
+      const path = '/v1/runs/' + run.id + '/tool-invocations';
+      let contacts = 0;
+      dispatch_hook.run = async () => {
+        assert.equal((await request(path, 200, auth)).items[0].status, 'STARTED');
+        await change();
+        contacts = remote.requests;
+      };
+      await execute(run.id, new OpenAiFixture([
+        { calls: [{ name, arguments: '{"input":"x"}', call_id: 'one' }] },
+        { text: 'done' },
+      ]));
+      const [invocation] = (await request(path, 200, auth)).items;
+      return { invocation, contacts: remote.requests - contacts };
+    };
+
+    used.length = 0;
+    const rotated = await callOnce(() => request(credential_path, 200, {
+      ...auth, method: 'PATCH', body: { secret: rotated_secret },
+    }));
+    assert.equal(rotated.invocation.status, 'COMPLETED');
+    assert.deepEqual(used, ['Bearer ' + rotated_secret]);
+
+    const revoked = await callOnce(() => request(credential_path + '/revoke', 200, { ...auth, method: 'POST' }));
+    assert.deepEqual([revoked.invocation.status, revoked.invocation.error], ['FAILED', 'tool_unavailable']);
+    assert.equal(revoked.contacts, 0);
+    assert.equal(used.length, 1);
+  }
+  assert.ok(!output().includes(original_secret) && !output().includes(rotated_secret));
+});
+
 test('model preflight reserves input and clamps output before sending a request', async (context) => {
   const { submit, execute, request, auth } = await setup(context);
   for (const limits of [{ max_input_tokens: 100 }, { max_total_tokens: 100 }]) {

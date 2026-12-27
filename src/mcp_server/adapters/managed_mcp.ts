@@ -11,6 +11,7 @@ import { ToolInputSchema } from '../../tool/tool_input_schema.js';
 import type { McpServerRecord } from '../mcp_server.types.js';
 import type { McpServerRepositoryInterface } from '../repositories/mcp_server_repository_interface.js';
 import { McpCall } from './mcp_call.js';
+import type { McpConnection } from './mcp_call.js';
 import type { McpEgressPolicy } from './mcp_egress_policy.js';
 
 export class ManagedMcp implements ManagedToolInterface {
@@ -59,6 +60,20 @@ export class ManagedMcp implements ManagedToolInterface {
     if (Object.hasOwn(args, 'idempotency_key')) {
       return undefined;
     }
+    const authorize = () => this.authorizeConnection(tenant, subject_id, tool);
+    if (!await authorize()) {
+      return undefined;
+    }
+    const binding_hash = this.hash([tool.definition_hash, subject_id]);
+    return new McpCall(binding_hash, tool.name, args, authorize, this.egress, this.timeout_ms);
+  }
+
+  /** Checks the live contract, origin approval and credential. Preparation and dispatch both require it. */
+  private async authorizeConnection(
+    tenant: TenantIdentity,
+    subject_id: string | null,
+    tool: ManagedTool,
+  ): Promise<McpConnection | undefined> {
     const server = await this.findAuthorizedServer(tenant, tool);
     if (!server) {
       return undefined;
@@ -80,9 +95,7 @@ export class ManagedMcp implements ManagedToolInterface {
           binding_key: auth.binding_key,
         }, endpoint.origin);
       }
-      const binding_hash = this.hash([tool.definition_hash, subject_id]);
-      const isAuthorized = async () => await this.findAuthorizedServer(tenant, tool) !== undefined;
-      return new McpCall(binding_hash, endpoint, headers, tool.name, args, isAuthorized, this.egress, this.timeout_ms);
+      return { endpoint, headers };
     } catch (error) {
       if (error instanceof AppError) {
         return undefined;
