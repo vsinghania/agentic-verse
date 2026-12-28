@@ -1,47 +1,72 @@
 import { z } from 'zod';
 
+import { ValidationError } from '../lib/app_error.js';
+import type { JsonValue } from '../lib/json.types.js';
 import { InvalidConfigurationError } from '../platform/config/config.js';
-import type { ElCapitanCredentials, TenantMapping } from './el_capitan.types.js';
+import type {
+  ElCapitanCredentials, ElCapitanMappingSettings, MappingCredentialsInput, MappingUpdateInput,
+} from './el_capitan.types.js';
+
+export const MAX_MAPPING_INPUT_BYTES = 48 * 1024;
+export const MAX_ACTIVE_MAPPINGS = 16;
+
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 const endpoint = z.string().max(2048).refine((value) => {
   const url = URL.parse(value);
   return url !== null && (url.protocol === 'https:' ||
-    url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) &&
+    url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname)) &&
     !url.username && !url.password && !url.search && !url.hash;
 });
-const credentials = z.strictObject({ endpoint, api_key: z.string().min(1).max(512) });
-const broker_url = z.string().max(2048).refine((value) => {
+const api_key = z.string().min(1).max(512);
+const credentials = z.strictObject({ endpoint, api_key });
+const broker_url = z.string().max(2048).regex(/^[^\s\\#]+$/).refine((value) => {
   const url = URL.parse(value);
-  return url !== null && url.username.length > 0 && url.password.length > 0 && !url.hash &&
-    (url.protocol === 'amqps:' || url.protocol === 'amqp:' &&
-      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+  return url !== null && url.username.length > 0 && url.password.length > 0 && isDecodable(url) &&
+    (url.protocol === 'amqps:' || url.protocol === 'amqp:' && LOOPBACK_HOSTS.includes(url.hostname));
 });
 const definition = {
   definition_version_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   content_hash: z.string().regex(/^[a-f0-9]{64}$/),
 };
-const mapping = z.strictObject({
-  session_definition: z.strictObject({
-    ...definition,
-    suspension_timeout_ms: z.int().min(1).max(9_223_372_036_854).optional(),
-  }).optional(),
+const session_definition = z.strictObject({
+  ...definition,
+  suspension_timeout_ms: z.int().min(1).max(9_223_372_036_854).optional(),
+}).optional();
+const concurrency = z.int().min(1).max(8);
+
+// The shape operators used in EL_CAPITAN_TENANTS, so an existing document imports unchanged.
+const mapping_settings = z.strictObject({
+  session_definition,
   tenant_id: z.uuid(),
   el_capitan_tenant_id: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/),
   ...definition,
   credentials,
-  broker_url: broker_url.optional(),
-  concurrency: z.int().min(1).max(8).default(1),
-}) satisfies z.ZodType<TenantMapping>;
+  broker_url,
+  concurrency: concurrency.default(1),
+}) satisfies z.ZodType<ElCapitanMappingSettings>;
 
-export class ElCapitanConfig {
-  static parseMappings(env: NodeJS.ProcessEnv, role: 'coordinator' | 'worker'): TenantMapping[] {
-    const result = z.array(mapping).min(1).max(16).safeParse(this.readJson(env.EL_CAPITAN_TENANTS, 'EL_CAPITAN_TENANTS'));
-    if (!result.success || !this.isValidMappingSet(result.data, role)) {
-      throw new InvalidConfigurationError(['EL_CAPITAN_TENANTS']);
-    }
-    return result.data;
+const mapping_credentials = z.strictObject({ api_key, broker_url }) satisfies z.ZodType<MappingCredentialsInput>;
+const mapping_update = z.strictObject({
+  concurrency: concurrency.optional(),
+  session_definition,
+}).refine((value) => value.concurrency !== undefined || value.session_definition !== undefined) satisfies
+  z.ZodType<MappingUpdateInput>;
+
+const stored_configuration = z.strictObject({ endpoint, ...definition, session_definition, concurrency });
+export type StoredMappingConfiguration = z.infer<typeof stored_configuration>;
+
+function isDecodable(url: URL): boolean {
+  try {
+    decodeURIComponent(`${url.username}${url.password}${url.pathname}`);
+    return true;
+  } catch {
+    return false;
   }
+}
 
+/** Decodes operator input. Failures name fields only, because any value can be a secret. */
+export class ElCapitanInput {
   static parseSetup(env: NodeJS.ProcessEnv): ElCapitanCredentials {
     const result = credentials.safeParse({ endpoint: env.EL_CAPITAN_ENDPOINT, api_key: env.EL_CAPITAN_API_KEY });
     if (!result.success) {
@@ -50,52 +75,73 @@ export class ElCapitanConfig {
     return result.data;
   }
 
-  private static isValidMappingSet(mappings: TenantMapping[], role: 'coordinator' | 'worker'): boolean {
-    const av_ids = new Set<string>();
-    const ec_ids = new Set<string>();
-    const version_ids = new Set<string>();
-    const keys = new Set<string>();
-    const broker_users = new Set<string>();
-    let aggregate_concurrency = 0;
-    for (const entry of mappings) {
-      if (av_ids.has(entry.tenant_id) || ec_ids.has(entry.el_capitan_tenant_id) ||
-          version_ids.has(entry.definition_version_id) || keys.has(entry.credentials.api_key)) {
-        return false;
-      }
-      av_ids.add(entry.tenant_id);
-      ec_ids.add(entry.el_capitan_tenant_id);
-      version_ids.add(entry.definition_version_id);
-      if (entry.session_definition) {
-        if (version_ids.has(entry.session_definition.definition_version_id)) {
-          return false;
-        }
-        version_ids.add(entry.session_definition.definition_version_id);
-      }
-      keys.add(entry.credentials.api_key);
-      aggregate_concurrency += entry.concurrency;
-      if (role === 'worker') {
-        if (!entry.broker_url) {
-          return false;
-        }
-        const url = new URL(entry.broker_url);
-        const broker_user = JSON.stringify([url.host, url.username]);
-        if (broker_users.has(broker_user)) {
-          return false;
-        }
-        broker_users.add(broker_user);
-      }
-    }
-    return aggregate_concurrency <= 32;
+  static parseMapping(text: string): ElCapitanMappingSettings {
+    return this.parse(mapping_settings, text);
   }
 
-  private static readJson(value: string | undefined, field: string): unknown {
-    try {
-      if (!value || Buffer.byteLength(value) > 48 * 1024) {
-        throw new Error('Invalid configuration length');
-      }
-      return JSON.parse(value);
-    } catch {
-      throw new InvalidConfigurationError([field]);
+  static parseMappings(text: string): ElCapitanMappingSettings[] {
+    return this.parse(z.array(mapping_settings).min(1).max(MAX_ACTIVE_MAPPINGS), text);
+  }
+
+  static parseCredentials(text: string): MappingCredentialsInput {
+    return this.parse(mapping_credentials, text);
+  }
+
+  static parseUpdate(text: string): MappingUpdateInput {
+    return this.parse(mapping_update, text);
+  }
+
+  private static parse<Output>(schema: z.ZodType<Output>, text: string): Output {
+    const result = schema.safeParse(this.readJson(text));
+    if (!result.success) {
+      const fields = new Set(result.error.issues.map((issue) => issue.path.join('.') || 'input'));
+      throw new ValidationError(`Invalid mapping input: ${Array.from(fields).join(', ')}`);
     }
+    return result.data;
+  }
+
+  private static readJson(text: string): unknown {
+    try {
+      if (Buffer.byteLength(text) > MAX_MAPPING_INPUT_BYTES) {
+        throw new Error('Mapping input is too large');
+      }
+      return JSON.parse(text);
+    } catch {
+      throw new ValidationError('Mapping input must be a JSON document of at most 48 KiB');
+    }
+  }
+}
+
+/** Splits a mapping into its public configuration and its secret credentials, and validates both when read back. */
+export class ElCapitanMappingCodec {
+  static encodeConfiguration(settings: ElCapitanMappingSettings): JsonValue {
+    const session = settings.session_definition;
+    return {
+      endpoint: settings.credentials.endpoint,
+      definition_version_id: settings.definition_version_id,
+      content_hash: settings.content_hash,
+      concurrency: settings.concurrency,
+      ...(session ? {
+        session_definition: {
+          definition_version_id: session.definition_version_id,
+          content_hash: session.content_hash,
+          ...(session.suspension_timeout_ms === undefined ? {} : { suspension_timeout_ms: session.suspension_timeout_ms }),
+        },
+      } : {}),
+    };
+  }
+
+  static encodeCredentials(settings: ElCapitanMappingSettings): JsonValue {
+    return { api_key: settings.credentials.api_key, broker_url: settings.broker_url };
+  }
+
+  static decodeConfiguration(value: unknown): StoredMappingConfiguration | undefined {
+    const result = stored_configuration.safeParse(value);
+    return result.success ? result.data : undefined;
+  }
+
+  static decodeCredentials(value: unknown): MappingCredentialsInput | undefined {
+    const result = mapping_credentials.safeParse(value);
+    return result.success ? result.data : undefined;
   }
 }

@@ -17,6 +17,7 @@ import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_executi
 import { run_create } from '../../src/run/run.schemas.js';
 import type { RunView } from '../../src/run/run.types.js';
 import type { TenantIdentity } from '../../src/tenant/tenant.types.js';
+import { createMapping } from '../support/mappings.js';
 
 const V1 = 'definition-v1';
 const V2 = 'definition-v2';
@@ -44,11 +45,12 @@ function setup(context: TestContext) {
   const admissions: unknown[][] = [];
   const behavior: {
     tenant: TenantIdentity | undefined;
+    revision: bigint;
     waiting: boolean;
     metadata: Partial<TaskExecution>;
     admission_error?: Error;
     execution_error?: Error;
-  } = { tenant: { tenant_id: randomUUID(), kind: 'customer' }, waiting: false, metadata: {} };
+  } = { tenant: { tenant_id: randomUUID(), kind: 'customer' }, revision: 1n, waiting: false, metadata: {} };
   let current: WorkerTask | undefined;
 
   const tasks: TaskClientInterface = {
@@ -69,16 +71,19 @@ function setup(context: TestContext) {
     async list() { assert.fail('Unexpected task list'); },
     async listAttempts() { assert.fail('Unexpected attempt list'); },
   };
-  const mapped_tenant = randomUUID();
+  const mapping = createMapping(randomUUID(), {
+    definition_version_id: V1,
+    session_definition: { definition_version_id: V2, content_hash: 'b'.repeat(64), suspension_timeout_ms: 1500 },
+  });
   const handler = new AgentRunTaskHandler(
-    mapped_tenant,
+    mapping,
     'test-worker',
-    V1,
     {
-      async findActiveTenant(id) {
+      async loadMappings() { assert.fail('Unexpected mapping refresh'); },
+      async findActiveMapping(id) {
         calls.push('tenant');
-        assert.equal(id, mapped_tenant);
-        return behavior.tenant;
+        assert.equal(id, mapping.id);
+        return behavior.tenant && { tenant: behavior.tenant, revision: behavior.revision };
       },
     },
     tasks,
@@ -102,7 +107,7 @@ function setup(context: TestContext) {
         return { run_id, output: 'done' };
       },
     },
-    { definition_version_id: V2, content_hash: 'b'.repeat(64), suspension_timeout_ms: 1500 },
+    { retire: () => { calls.push('retire'); }, refresh_ms: 1 },
   );
 
   async function handle(overrides: Partial<WorkerTask>, signal = new AbortController().signal) {
@@ -214,7 +219,7 @@ test('invalid assignments, inputs and versions fail before any lookup', async (c
   }
 });
 
-test('an unavailable tenant and unexpected metadata fail before admission', async (context) => {
+test('unexpected metadata fails before admission', async (context) => {
   const { behavior, rejectPermanently } = setup(context);
   const mismatches: Partial<TaskExecution>[] = [
     { id: 'other-task' },
@@ -232,11 +237,20 @@ test('an unavailable tenant and unexpected metadata fail before admission', asyn
   await rejectPermanently({
     ...v2, input: session, suspension_count: 1, checkpoint_state: { ...marker, session_id: randomUUID() },
   }, ['tenant', 'metadata']);
+});
 
+test('a newer revision retires the worker but still runs the assignment', async (context) => {
+  const { behavior, calls, handle } = setup(context);
+  behavior.revision = 2n;
+  assert.equal((await handle({})).kind, 'success');
+  assert.deepEqual(calls, ['tenant', 'retire', 'execute']);
+});
+
+test('a disabled mapping retires the worker and returns the assignment as retryable', async (context) => {
+  const { behavior, calls, handle } = setup(context);
   behavior.tenant = undefined;
-  await rejectPermanently({ input: agent }, ['tenant']);
-  behavior.tenant = { tenant_id: randomUUID(), kind: 'platform' };
-  await rejectPermanently({}, ['tenant']);
+  await assert.rejects(handle({ input: agent }), (error) => !(error instanceof PermanentTaskError));
+  assert.deepEqual(calls, ['tenant', 'retire']);
 });
 
 test('only definitive domain errors become permanent and every span ends', async (context) => {

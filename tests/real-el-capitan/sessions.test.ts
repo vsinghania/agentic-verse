@@ -14,9 +14,9 @@ import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
 import { ElCapitanDispatch } from '../../src/el_capitan/adapters/el_capitan_dispatch.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { createMappingService } from '../support/mappings.js';
 import { fixture_schema, until } from '../support/el_capitan.js';
 import { createGate } from '../support/gate.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
@@ -27,7 +27,7 @@ const agent = {
 };
 const definition = AgentRunTaskDefinition.session_reference;
 
-async function setup(context: TestContext, suspension_timeout_ms?: number) {
+async function setup(context: TestContext, suspension_timeout_ms?: number, concurrency = 1) {
   const raw = process.env.EL_CAPITAN_TEST_TENANTS;
   assert.ok(raw);
   const [first, second] = fixture_schema.parse(JSON.parse(raw));
@@ -35,28 +35,32 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
   const { database, env, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
-  const mappings = ElCapitanConfig.parseMappings({
-    EL_CAPITAN_TENANTS: JSON.stringify([
-      {
-        ...first,
-        tenant_id: alpha.tenant_id,
-        session_definition: { ...first.session_definition, suspension_timeout_ms },
-      },
-      { ...second, tenant_id: beta.tenant_id },
-    ]),
-  }, 'worker');
+  const mapping_service = createMappingService(database, env);
+  await mapping_service.importMappings([
+    {
+      ...first,
+      tenant_id: alpha.tenant_id,
+      session_definition: { ...first.session_definition, suspension_timeout_ms },
+      concurrency,
+    },
+    { ...second, tenant_id: beta.tenant_id, concurrency: 1 },
+  ], new AbortController().signal);
+  const stored = await mapping_service.loadMappings();
+  const mapping = stored.find((entry) => entry.tenant_id === alpha.tenant_id)?.mapping;
+  const other_mapping = stored.find((entry) => entry.tenant_id === beta.tenant_id)?.mapping;
+  assert.ok(mapping?.session_definition && other_mapping?.session_definition);
   const auth = { api_key: alpha.api_key };
   const client = ElCapitanClient.create(first.credentials);
   const other = ElCapitanClient.create(second.credentials);
-  const coordinators = new CoordinatorBootstrap(database);
-  const worker_bootstrap = new WorkerBootstrap(database, Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' }));
-  const control_plane_dependencies = new ControlPlaneDependencies(database);
-  const local = new RunDependencies(database, control_plane_dependencies);
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  const coordinators = new CoordinatorBootstrap(database, app_config);
+  const worker_bootstrap = new WorkerBootstrap(database, app_config);
+  const local = new RunDependencies(database, new ControlPlaneDependencies(database));
   const shutdown = new AbortController();
   const signal = shutdown.signal;
   const session = await request('/v1/sessions', 201, { ...auth, body: { agent } });
   const path = '/v1/sessions/' + session.id;
-  const coordinator = await coordinators.createCoordinator(mappings, signal);
+  const coordinator = coordinators.createCoordinator();
   const gateway = new ElCapitanDispatch(
     client.tasks,
     first.definition_version_id,
@@ -64,7 +68,7 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
     client.suspensions,
   );
   function startWorkers(runtime: RuntimeFixture) {
-    const workers = worker_bootstrap.createSupervisor(mappings, runtime.registry).run(signal);
+    const workers = worker_bootstrap.createSupervisor(runtime.registry).run(signal);
     void workers.catch(() => shutdown.abort());
     context.after(async () => {
       shutdown.abort();
@@ -90,7 +94,8 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
   }
 
   return {
-    alpha, auth, client, other, session, path, local, control_plane_dependencies, request, coordinators, mappings, signal, gateway,
+    alpha, auth, client, other, session, path, local, request, coordinators, mapping_service, mapping, other_mapping,
+    signal, gateway,
     startWorkers, submit, pollUntil, coordinator,
   };
 }
@@ -99,12 +104,10 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
   timeout: 80_000,
 }, async (context) => {
   const {
-    alpha, auth, client, other, session, path, local, request, coordinators, mappings, signal, gateway,
+    alpha, auth, client, other, session, path, local, request, coordinators, mapping, other_mapping, signal, gateway,
     startWorkers, submit, pollUntil, coordinator,
   } = await setup(context);
-  const mapping = mappings[0];
-  const other_mapping = mappings[1];
-  assert.ok(mapping?.session_definition && other_mapping?.session_definition);
+  assert.ok(mapping.session_definition && other_mapping.session_definition);
   const v2 = mapping.session_definition;
   const registered = await AgentRunTaskDefinition.verify(
     client.task_definitions, v2.definition_version_id, v2.content_hash, signal, 2n,
@@ -180,7 +183,7 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
   assert.equal(await local.run_dispatch_service.reserveWaitingRun(bound), true);
   assert.equal((await request(path, 200, auth)).active_run_id, bound.id);
   // Lose the coordinator after reserving the slot. Both replacements can observe the same wait.
-  const replacement = await coordinators.createCoordinator(mappings, signal);
+  const replacement = coordinators.createCoordinator();
   await Promise.all([coordinator.poll(signal), replacement.poll(signal)]);
   const done = await pollUntil(node.task_id, 'succeeded');
   assert.equal(done.suspension_count, 1);
@@ -210,9 +213,10 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
 test('a coordinator waits for committed suspension when the previous owner finishes first', {
   timeout: 40_000,
 }, async (context) => {
-  const { alpha, auth, client, path, request, local, control_plane_dependencies, mappings, submit, pollUntil, coordinator, signal } = await setup(context);
-  const mapping = mappings[0];
-  assert.ok(mapping?.session_definition && mapping.broker_url);
+  const {
+    auth, client, path, request, local, mapping_service, mapping, submit, pollUntil, coordinator, signal,
+  } = await setup(context);
+  assert.ok(mapping.session_definition);
   const worker_id = 'av-' + randomUUID();
   const active = createGate();
   const release = createGate();
@@ -225,14 +229,13 @@ test('a coordinator waits for committed suspension when the previous owner finis
     }
   });
   const handler = new AgentRunTaskHandler(
-    alpha.tenant_id,
+    mapping,
     worker_id,
-    mapping.definition_version_id,
-    control_plane_dependencies.tenant_service,
+    mapping_service,
     client.tasks,
     local.run_service,
     new RunExecutor(local.run_attempt_service, fixture.registry),
-    mapping.session_definition,
+    { retire() { assert.fail('Unexpected retirement'); }, refresh_ms: 1 },
   );
   const worker = WorkflowWorker.create({
     ...mapping.credentials,
@@ -279,10 +282,7 @@ test('a coordinator waits for committed suspension when the previous owner finis
 });
 
 test('finite suspension expiry skips the waiting turn while retaining the active owner', { timeout: 45_000 }, async (context) => {
-  const { auth, client, path, request, startWorkers, submit, pollUntil, mappings, coordinators, signal } = await setup(context, 1500);
-  const mapping = mappings[0];
-  assert.ok(mapping);
-  mapping.concurrency = 2;
+  const { auth, client, path, request, startWorkers, submit, pollUntil, coordinators, signal } = await setup(context, 1500, 2);
   const started = createGate();
   const release = createGate();
   const fixture = new RuntimeFixture(async (_execution, _call, input) => {
@@ -309,7 +309,7 @@ test('finite suspension expiry skips the waiting turn while retaining the active
   assert.equal(fixture.invocations.length, 1);
   release.resolve();
   await pollUntil(first, 'succeeded');
-  const coordinator = await coordinators.createCoordinator(mappings, signal);
+  const coordinator = coordinators.createCoordinator();
   await coordinator.poll(signal);
   assert.equal((await request(path, 200, auth)).active_run_id, null);
 });

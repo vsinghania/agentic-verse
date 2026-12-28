@@ -85,6 +85,13 @@
       "when": 1798371501210,
       "tag": "0011_mcp_registry_config",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798459812438,
+      "tag": "0012_tenant_mappings",
+      "breakpoints": true
     }
   ]
 }

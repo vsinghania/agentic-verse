@@ -4,9 +4,9 @@ import { SpanStatusCode, trace } from '@opentelemetry/api';
 import type { Span } from '@opentelemetry/api';
 
 import { logger } from '../platform/logging/logger.js';
-import type { TenantIdentityLookup } from '../tenant/tenant_identity_interface.js';
 import type { BoundRun, DispatchReservation } from '../run/run.types.js';
 import type { RunDispatchInterface } from '../run/run_dispatch_interface.js';
+import type { TaskGatewayDirectory } from './task_gateway_directory.js';
 import type { AdmissionWait, TaskGateway } from './task_gateway_interface.js';
 
 const RECONCILE_BATCH_SIZE = 8;
@@ -14,17 +14,13 @@ const RECONCILE_BATCH_SIZE = 8;
 export class Coordinator {
   private readonly after_queued = new Map<string, string | undefined>();
   private after_run: string | undefined;
-  private readonly tenant_ids: string[];
-  private next_tenant = 0;
+  private last_tenant_id: string | undefined;
 
   constructor(
     private readonly run_dispatch_service: RunDispatchInterface,
-    private readonly task_gateways: ReadonlyMap<string, TaskGateway>,
-    private readonly tenant_identity_lookup: TenantIdentityLookup,
+    private readonly task_gateway_directory: TaskGatewayDirectory,
     private readonly poll_ms = 500,
-  ) {
-    this.tenant_ids = Array.from(task_gateways.keys());
-  }
+  ) {}
 
   async run(shutdown_signal: AbortSignal): Promise<void> {
     while (!shutdown_signal.aborted) {
@@ -44,9 +40,14 @@ export class Coordinator {
   }
 
   async poll(signal: AbortSignal): Promise<void> {
-    const tenant_id = this.tenant_ids[this.next_tenant];
-    this.next_tenant = (this.next_tenant + 1) % this.tenant_ids.length;
-    if (tenant_id && !signal.aborted) {
+    if (await this.task_gateway_directory.refreshWhenDue()) {
+      await this.handleMappingRefresh();
+    }
+    if (signal.aborted) {
+      return;
+    }
+    const tenant_id = this.selectNextTenant();
+    if (tenant_id) {
       await this.dispatchNext(tenant_id, signal);
     }
     if (!signal.aborted) {
@@ -54,9 +55,31 @@ export class Coordinator {
     }
   }
 
+  private async handleMappingRefresh(): Promise<void> {
+    const dispatchable = new Set(this.task_gateway_directory.dispatchable_tenant_ids);
+    for (const tenant_id of this.after_queued.keys()) {
+      if (!dispatchable.has(tenant_id)) {
+        this.after_queued.delete(tenant_id);
+      }
+    }
+    const tenant_id = await this.run_dispatch_service.findUnmappedPending(this.task_gateway_directory.mapped_tenant_ids);
+    if (tenant_id) {
+      logger.warn({ tenant_id }, 'Pending runs have no El Capitan tenant mapping');
+    }
+  }
+
+  // The cursor is a tenant ID, not a position, so adding or removing mappings never skips the others.
+  private selectNextTenant(): string | undefined {
+    const tenant_ids = this.task_gateway_directory.dispatchable_tenant_ids;
+    const last_tenant_id = this.last_tenant_id;
+    const following = tenant_ids.find((tenant_id) => last_tenant_id === undefined || tenant_id > last_tenant_id);
+    this.last_tenant_id = following ?? tenant_ids[0];
+    return this.last_tenant_id;
+  }
+
   private async dispatchNext(tenant_id: string, signal: AbortSignal): Promise<void> {
-    const gateway = this.task_gateways.get(tenant_id);
-    if (!gateway || !await this.isTenantEligible(tenant_id)) {
+    const gateway = await this.task_gateway_directory.findGateway(tenant_id, signal);
+    if (!gateway || signal.aborted || !await this.task_gateway_directory.confirmDispatch(tenant_id)) {
       return;
     }
     await this.admitQueuedSessionRuns(tenant_id);
@@ -70,18 +93,13 @@ export class Coordinator {
     if (!prepared || signal.aborted) {
       return;
     }
+    // Without authority, the prepared run stays pending and its reservation expires. A later replay uses the same key.
+    if (!await this.task_gateway_directory.confirmDispatch(tenant_id)) {
+      return;
+    }
 
     const tracer = trace.getTracer('agenticverse.coordinator');
     await tracer.startActiveSpan('run.dispatch', (span) => this.submitPrepared(reservation, gateway, signal, span));
-  }
-
-  private async isTenantEligible(tenant_id: string): Promise<boolean> {
-    const tenant = await this.tenant_identity_lookup.findActiveTenant(tenant_id);
-    if (tenant?.kind === 'customer') {
-      return true;
-    }
-    logger.warn({ tenant_id }, 'Mapped tenant was unavailable for dispatch');
-    return false;
   }
 
   private async admitQueuedSessionRuns(tenant_id: string): Promise<void> {
@@ -118,35 +136,35 @@ export class Coordinator {
   }
 
   private async reconcileBatch(signal: AbortSignal): Promise<void> {
-    const rows = await this.run_dispatch_service.scanBoundRuns(this.tenant_ids, this.after_run, RECONCILE_BATCH_SIZE);
+    const tenant_ids = this.task_gateway_directory.observable_tenant_ids;
+    if (tenant_ids.length === 0) {
+      return;
+    }
+    const rows = await this.run_dispatch_service.scanBoundRuns(tenant_ids, this.after_run, RECONCILE_BATCH_SIZE);
     const tracer = trace.getTracer('agenticverse.coordinator');
     for (const run of rows) {
       if (signal.aborted) {
         return;
       }
-      const gateway = this.task_gateways.get(run.tenant_id);
-      if (gateway) {
-        await tracer.startActiveSpan('run.reconcile', (span) => this.reconcileRun(run, gateway, signal, span));
-      }
+      await tracer.startActiveSpan('run.reconcile', (span) => this.reconcileRun(run, signal, span));
       this.after_run = run.id;
     }
     if (rows.length < RECONCILE_BATCH_SIZE) {
       this.after_run = undefined;
-      const tenant_id = await this.run_dispatch_service.findUnmappedPending(this.tenant_ids);
-      if (tenant_id) {
-        logger.warn({ tenant_id }, 'Pending runs have no El Capitan tenant mapping');
-      }
     }
   }
 
   private async reconcileRun(
     run: BoundRun,
-    gateway: TaskGateway,
     signal: AbortSignal,
     span: Span,
   ): Promise<void> {
     const fields = { run_id: run.id, tenant_id: run.tenant_id, task_id: run.el_capitan_task_id };
     try {
+      const gateway = await this.task_gateway_directory.findGateway(run.tenant_id, signal);
+      if (!gateway || signal.aborted) {
+        return;
+      }
       const observation = await gateway.observeTask(run.el_capitan_task_id, signal, run);
       const suspended = typeof observation === 'object';
       span.setAttribute('reconciliation.observed', suspended ? 'suspended' : observation);
@@ -173,17 +191,24 @@ export class Coordinator {
     }
   }
 
-  // The local slot is reserved first. A lost resume is repeated with the same key on a later poll.
+  /**
+   * A disabled mapping is still observed, but it never resumes work. The local slot is reserved first, and a lost
+   * resume is repeated with the same key on a later poll.
+   */
   private async resumeSuspendedRun(
     run: BoundRun,
     wait: AdmissionWait,
     gateway: TaskGateway,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!gateway.resumeAdmission || !await this.run_dispatch_service.reserveWaitingRun(run)) {
+    if (!gateway.resumeAdmission || !await this.task_gateway_directory.confirmDispatch(run.tenant_id) ||
+        !await this.run_dispatch_service.reserveWaitingRun(run)) {
       return;
     }
     signal.throwIfAborted();
+    if (!await this.task_gateway_directory.confirmDispatch(run.tenant_id)) {
+      return;
+    }
     await gateway.resumeAdmission(run, wait, signal);
   }
 }

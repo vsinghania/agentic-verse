@@ -49,6 +49,9 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (target === 'src/runtime/runtime_registry.ts' && feature !== 'bootstrap') {
     return 'composition fixes the runtime registry and consumers use its contract';
   }
+  if (feature === 'tenant_mapping' && target.startsWith('src/el_capitan/')) {
+    return 'tenant mappings are independent of the products they target';
+  }
   if (/^(@openai\/agents|openai)/.test(specifier) && !source.startsWith('src/runtime/adapters/')) {
     return 'OpenAI SDK stays inside runtime adapters';
   }
@@ -146,6 +149,11 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
       'src/worker/worker_supervisor.ts',
       "import type { TenantRepositoryInterface } from '../tenant/repositories/tenant_repository_interface.js';",
     ],
+    [
+      'src/tenant_mapping/tenant_mapping_service.ts',
+      "import type { ElCapitanMapping } from '../el_capitan/el_capitan.types.js';",
+    ],
+    ['src/coordinator/coordinator.ts', "import { ElCapitanClient } from '../el_capitan/adapters/el_capitan_client.js';"],
     ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
   ];
   for (const [source, contents] of cases) {

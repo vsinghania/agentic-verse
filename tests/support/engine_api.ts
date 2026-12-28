@@ -6,7 +6,8 @@ import { WorkflowClient } from 'el-capitan-sdk';
 import type { RegisterTaskDefinitionRequest } from 'el-capitan-sdk';
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import type { TenantMapping } from '../../src/el_capitan/el_capitan.types.js';
+import type { ElCapitanMapping } from '../../src/el_capitan/el_capitan.types.js';
+import { createMapping } from './mappings.js';
 
 type Reply = { status: number; body?: unknown };
 
@@ -46,17 +47,13 @@ export class EngineApi {
     return WorkflowClient.create({ endpoint: this.endpoint, api_key: 'fixture-key' });
   }
 
-  createMapping(tenant_id: string, overrides: Partial<TenantMapping> = {}): TenantMapping {
-    return {
-      tenant_id,
-      el_capitan_tenant_id: 'engine-tenant',
+  createMapping(tenant_id: string, overrides: Partial<ElCapitanMapping> = {}): ElCapitanMapping {
+    return createMapping(tenant_id, {
       definition_version_id: DEFINITION_IDS.v1,
       content_hash: CONTENT_HASHES.v1,
       credentials: { endpoint: this.endpoint, api_key: 'private-key-marker' },
-      broker_url: 'amqp://worker:private-broker-marker@127.0.0.1:1/',
-      concurrency: 1,
       ...overrides,
-    };
+    });
   }
 
   // Provisioning captures the exact contract production registers, so the fixture cannot drift from it.

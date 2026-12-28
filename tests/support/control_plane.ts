@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { devNull } from 'node:os';
 import type { TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
@@ -39,7 +40,7 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
 
   async function provisionFromCli(kind: 'customer' | 'platform', name: string) {
     const { stdout, stderr } = await execFileAsync(process.execPath, ['--import', 'tsx', 'scripts/provision_tenant.ts', kind, name], {
-      env: { DATABASE_URL: database_url, NODE_ENV: 'test', PATH: process.env.PATH },
+      env: { DATABASE_URL: database_url, NODE_ENV: 'test', PATH: process.env.PATH, DOTENV_PATH: devNull },
       timeout: 5000,
     });
     assert.equal(stderr, '');

@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "tenant:provision": "node --import tsx scripts/provision_tenant.ts",
+    "tenant-mapping": "node --import tsx scripts/tenant_mapping.ts",
     "start:coordinator": "node --enable-source-maps dist/coordinator/main.js",
     "start:worker": "node --enable-source-maps dist/worker/main.js",
     "el-capitan:provision": "node --import tsx scripts/provision_execute_definition.ts",

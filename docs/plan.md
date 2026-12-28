@@ -47,7 +47,7 @@ The unit suite checks that repeated MCP schema loads retain nothing. The Postgre
 
 M5 is parked. Artifact Vault and Dark are the next priorities, and both live outside this repository. The following work is deferred.
 
-- Dark integration: tenant provisioning and El Capitan mappings are static and use the CLI and process configuration today. Dark will need privileged idempotent product provisioning, a tenant-specific El Capitan mapping with secure credentials, a per-tenant worker lifecycle and admission that depends on readiness. Dark provisions only the products a tenant is entitled to. Settle the tenant identity relationship when the integration starts.
+- Dark integration: tenant provisioning and [El Capitan mappings](tenant_mappings.md) use operator commands today. Mappings are stored with encrypted credentials, and running roles follow their changes. Dark will still need privileged idempotent product provisioning over an API and admission that depends on readiness. Dark provisions only the products a tenant is entitled to. Settle the tenant identity relationship when the integration starts.
 - Run cancellation by users, which needs semantics compatible with El Capitan.
 - Credential provisioning again after revocation, which needs a binding policy decision.
 - Run filtering and additional inspection fields and timestamps for Dark.

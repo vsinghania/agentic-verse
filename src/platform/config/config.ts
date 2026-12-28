@@ -4,10 +4,19 @@ import { z } from 'zod';
 const integerSetting = (minimum: number, maximum: number) =>
   z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(minimum).max(maximum));
 
-// Ignoring these would silently drop an operator's previous MCP policy during an upgrade.
-const RETIRED_SETTINGS = ['MCP_ALLOWED_ORIGINS', 'MCP_IDEMPOTENT_TOOL_IDS'] as const;
-const RETIRED_GUIDANCE = 'Unset retired settings and configure MCP origins and tool idempotency through the API. ' +
-  'See docs/m1_control_plane.md';
+// Ignoring these would silently drop an operator's previous configuration during an upgrade.
+const RETIRED_SETTINGS = [
+  {
+    names: ['MCP_ALLOWED_ORIGINS', 'MCP_IDEMPOTENT_TOOL_IDS'],
+    guidance: 'Unset retired settings and configure MCP origins and tool idempotency through the API. ' +
+      'See docs/m1_control_plane.md',
+  },
+  {
+    names: ['EL_CAPITAN_TENANTS'],
+    guidance: 'Import the mappings with the tenant-mapping command, then unset EL_CAPITAN_TENANTS. ' +
+      'See docs/tenant_mappings.md',
+  },
+];
 
 const environment_schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -27,6 +36,7 @@ const environment_schema = z.object({
     Buffer.from(value, 'base64url').toString('base64url') === value
   ).optional(),
   CREDENTIAL_ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).default('local-v1'),
+  TENANT_MAPPING_REFRESH_MS: integerSetting(100, 60_000).prefault('5000'),
   MCP_ALLOW_LOOPBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   OPENAI_API_KEY: z.string().min(1).max(512).regex(/^[!-~]+$/).optional(),
   MCP_TOOL_TIMEOUT_MS: integerSetting(100, 60_000).prefault('10000'),
@@ -74,15 +84,18 @@ export interface AppConfig {
     tool_timeout_ms: number;
   }>;
   readonly credential_encryption: Readonly<{ key: string; key_id: string }> | undefined;
+  readonly tenant_mappings: Readonly<{ refresh_ms: number }>;
   readonly tracing: TracingConfig;
   readonly openai_api_key: string | undefined;
 }
 
 export class Config {
   static parse(env: NodeJS.ProcessEnv): AppConfig {
-    const retired = RETIRED_SETTINGS.filter((name) => env[name]?.trim());
-    if (retired.length > 0) {
-      throw new InvalidConfigurationError(retired, RETIRED_GUIDANCE);
+    for (const { names, guidance } of RETIRED_SETTINGS) {
+      const present = names.filter((name) => env[name]?.trim());
+      if (present.length > 0) {
+        throw new InvalidConfigurationError(present, guidance);
+      }
     }
 
     const result = environment_schema.safeParse(env);
@@ -113,6 +126,7 @@ export class Config {
         key: values.CREDENTIAL_ENCRYPTION_KEY,
         key_id: values.CREDENTIAL_ENCRYPTION_KEY_ID,
       },
+      tenant_mappings: { refresh_ms: values.TENANT_MAPPING_REFRESH_MS },
       tracing: {
         service_name: values.OTEL_SERVICE_NAME,
         endpoint: values.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
