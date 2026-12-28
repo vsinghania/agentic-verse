@@ -6,37 +6,33 @@ import type { JsonValue } from '../../lib/json.types.js';
 import { JsonData } from '../../lib/json_data.js';
 import type { TenantIdentity } from '../../tenant/tenant.types.js';
 import type { ManagedTool, ManagedToolInterface, PreparedTool } from '../../tool/managed_tool_interface.js';
-import type { ToolRepositoryInterface } from '../../tool/repositories/tool_repository_interface.js';
-import { ToolInputSchema } from '../../tool/tool_input_schema.js';
+import type { ExecutableToolLookup } from '../../tool/tool_service_interface.js';
 import type { McpServerRecord } from '../mcp_server.types.js';
-import type { McpServerRepositoryInterface } from '../repositories/mcp_server_repository_interface.js';
-import { McpCall } from './mcp_call.js';
-import type { McpConnection } from './mcp_call.js';
+import type { McpServerLookup } from '../repositories/mcp_server_repository_interface.js';
+import { PreparedMcpToolCall } from './prepared_mcp_tool_call.js';
+import type { McpConnection } from './prepared_mcp_tool_call.js';
 import type { McpEgressPolicy } from './mcp_egress_policy.js';
 
-export class ManagedMcp implements ManagedToolInterface {
+/** Loads executable tool definitions and prepares calls that are authorized again before dispatch. */
+export class McpToolProvider implements ManagedToolInterface {
   constructor(
-    private readonly tools: ToolRepositoryInterface,
-    private readonly servers: McpServerRepositoryInterface,
-    private readonly credentials: CredentialResolver,
-    private readonly egress: McpEgressPolicy,
+    private readonly executable_tool_lookup: ExecutableToolLookup,
+    private readonly mcp_server_lookup: McpServerLookup,
+    private readonly credential_resolver: CredentialResolver,
+    private readonly egress_policy: McpEgressPolicy,
     private readonly timeout_ms: number,
   ) {}
 
   async loadTool(tenant: TenantIdentity, id: string): Promise<ManagedTool | undefined> {
-    const tool = await this.tools.findTool(tenant.tenant_id, id);
-    if (!tool?.mcp_server_id || !tool.enabled || !tool.available || tool.server_status !== 'active') {
+    const tool = await this.executable_tool_lookup.findExecutableTool(tenant, id);
+    if (!tool) {
       return undefined;
     }
-    const server = await this.servers.findServer(tenant.tenant_id, tool.mcp_server_id);
+    const server = await this.mcp_server_lookup.findServer(tenant.tenant_id, tool.mcp_server_id);
     if (!server || server.status !== 'active') {
       return undefined;
     }
-    const schema = tool.input_schema;
-    const keyed = tool.idempotency_key_supported;
-    if (!ToolInputSchema.isSupported(schema, keyed)) {
-      return undefined;
-    }
+    const { input_schema: schema, idempotency_key_supported: keyed } = tool;
     return {
       id,
       name: tool.native_name,
@@ -65,7 +61,7 @@ export class ManagedMcp implements ManagedToolInterface {
       return undefined;
     }
     const binding_hash = this.hash([tool.definition_hash, subject_id]);
-    return new McpCall(binding_hash, tool.name, args, authorize, this.egress, this.timeout_ms);
+    return new PreparedMcpToolCall(binding_hash, tool.name, args, authorize, this.egress_policy, this.timeout_ms);
   }
 
   /** Checks the live contract, origin approval and credential. Preparation and dispatch both require it. */
@@ -83,12 +79,12 @@ export class ManagedMcp implements ManagedToolInterface {
       return undefined;
     }
     try {
-      const endpoint = await this.egress.requireEndpoint(server.endpoint_url);
+      const endpoint = await this.egress_policy.requireEndpoint(server.endpoint_url);
       let headers = new Headers();
       if (auth.scope === 'tenant') {
-        headers = await this.credentials.resolveCredential(tenant, auth, endpoint.origin);
+        headers = await this.credential_resolver.resolveCredential(tenant, auth, endpoint.origin);
       } else if (auth.scope === 'subject' && subject_id) {
-        headers = await this.credentials.resolveCredential(tenant, {
+        headers = await this.credential_resolver.resolveCredential(tenant, {
           scope: 'subject',
           subject_id,
           mechanism: auth.mechanism,
@@ -110,7 +106,7 @@ export class ManagedMcp implements ManagedToolInterface {
     if (current?.definition_hash !== tool.definition_hash) {
       return undefined;
     }
-    const server = await this.servers.findServer(tenant.tenant_id, tool.server_id);
+    const server = await this.mcp_server_lookup.findServer(tenant.tenant_id, tool.server_id);
     if (!server || server.status !== 'active' ||
         this.hash([tool.server_id, tool.name, tool.schema, tool.retry_safety, tool.keyed, server.endpoint_url, server.auth])
           !== tool.definition_hash) {

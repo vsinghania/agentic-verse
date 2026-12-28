@@ -1,5 +1,5 @@
 import type { PageQuery } from '../../lib/pagination.js';
-import type { TenantContext, TenantKey, TenantKeyInput, TenantKind } from '../tenant.types.js';
+import type { TenantContext, TenantIdentity, TenantKey, TenantKeyInput, TenantKind } from '../tenant.types.js';
 
 export interface NewTenant {
   id: string;
@@ -13,6 +13,7 @@ export interface NewKey extends TenantKeyInput {
 
 export interface TenantRepositoryInterface {
   provisionTenant(tenant: NewTenant, key: NewKey): Promise<TenantKey | null>;
+  findActiveTenant(tenant_id: string): Promise<TenantIdentity | undefined>;
   findActiveKey(key_digest: string): Promise<TenantContext | undefined>;
   listKeys(tenant_id: string, page: PageQuery): Promise<TenantKey[]>;
   issueKey(tenant_id: string, key: NewKey): Promise<TenantKey>;

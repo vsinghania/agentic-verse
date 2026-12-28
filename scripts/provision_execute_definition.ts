@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 
 import { ElCapitanClient } from '../src/el_capitan/adapters/el_capitan_client.js';
-import { ExecuteDefinition } from '../src/el_capitan/adapters/execute_definition.js';
+import { AgentRunTaskDefinition } from '../src/el_capitan/adapters/agent_run_task_definition.js';
 import { ElCapitanConfig } from '../src/el_capitan/el_capitan.schemas.js';
 
 try {
@@ -11,7 +11,7 @@ try {
   if (process.argv.length > 2 && (!session || process.argv.length > 3)) {
     throw new Error('Expected --sessions or no arguments');
   }
-  const version = await ExecuteDefinition.provision(client.task_definitions, session ? 2n : 1n);
+  const version = await AgentRunTaskDefinition.provision(client.task_definitions, session ? 2n : 1n);
   process.stdout.write(JSON.stringify({
     definition_version_id: version.id,
     content_hash: version.content_hash,

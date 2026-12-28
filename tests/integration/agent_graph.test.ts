@@ -1,4 +1,4 @@
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -27,7 +27,7 @@ function inline(instructions: string, patch: Partial<AgentConfig> = {}): AgentSe
 test('publishes immutable versions and pins bounded typed graphs with tenant-owned references', { timeout: 30_000 }, async (context) => {
   const { provision, request, database, output } = await setupControlPlane(context);
   const db = database.db;
-  const service = new RegistryDependencies(database).agents;
+  const service = new ControlPlaneDependencies(database).agent_service;
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
   const auth = { api_key: alpha.api_key };
@@ -167,7 +167,7 @@ test('publishes immutable versions and pins bounded typed graphs with tenant-own
 test('imports portable global graphs once per tenant and upgrades without moving dependency defaults', { timeout: 30_000 }, async (context) => {
   const { provision, request, database } = await setupControlPlane(context);
   const db = database.db;
-  const service = new RegistryDependencies(database).agents;
+  const service = new ControlPlaneDependencies(database).agent_service;
   const platform = await provision('platform', 'Registry');
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');

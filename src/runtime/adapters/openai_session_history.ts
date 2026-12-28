@@ -45,12 +45,12 @@ const turn = z.strictObject({
   items: z.array(z.union([assistant, call, result, reasoning])).min(1),
 });
 
-export class OpenAiHistory {
+export class OpenAiSessionHistory {
   static serializeInput(input: JsonValue): string {
     return typeof input === 'string' ? input : JsonData.canonical(input);
   }
 
-  static restore(turns: CommittedTurn[]): AgentInputItem[] {
+  static restoreConversationHistory(turns: CommittedTurn[]): AgentInputItem[] {
     const history: AgentInputItem[] = [];
     for (const prior of turns) {
       const parsed = this.validate(prior.context, prior.output);
@@ -62,7 +62,7 @@ export class OpenAiHistory {
     return history;
   }
 
-  static capture(text: string, items: AgentInputItem[], output: JsonValue): JsonValue {
+  static captureTurnContext(text: string, items: AgentInputItem[], output: JsonValue): JsonValue {
     // Only retain supported root-visible data. Responses IDs and provider metadata are request-local.
     const context = {
       format: 'openai_agents.v1',

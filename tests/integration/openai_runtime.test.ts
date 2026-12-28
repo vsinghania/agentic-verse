@@ -6,13 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { eq } from 'drizzle-orm';
 
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { Config } from '../../src/platform/config/config.js';
 import { model_invocations } from '../../src/run/repositories/invocation.schema.js';
 import { raw_run_events, runs } from '../../src/run/repositories/run.schema.js';
-import { RunExecution } from '../../src/run/run_execution.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
 import type { ManagedToolInterface } from '../../src/tool/managed_tool_interface.js';
@@ -35,11 +35,11 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
   const auth = { api_key: alpha.api_key };
-  const dependencies = new RunDependencies(database, new RegistryDependencies(database));
-  const attempts = dependencies.attempt_service;
-  const dispatch = dependencies.dispatch;
+  const dependencies = new RunDependencies(database, new ControlPlaneDependencies(database));
+  const attempts = dependencies.run_attempt_service;
+  const dispatch = dependencies.run_dispatch_service;
   // One long-lived adapter, created before any approval or opt-in, stands in for a running worker.
-  const managed = new WorkerBootstrap(database, Config.parse(plane.env)).createManagedTools();
+  const managed = new WorkerBootstrap(database, Config.parse(plane.env)).createToolProvider();
   // Runs after preparation and the durable start, immediately before the real invocation.
   const dispatch_hook: { run?: () => Promise<void> } = {};
   const tools: ManagedToolInterface = {
@@ -67,11 +67,11 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
     });
   }
   async function execute(id: string, fixture: OpenAiFixture, fence = 1n, signal = AbortSignal.timeout(8000)) {
-    const execution = new RunExecution(attempts, new OpenAiRuntime(fixture.provider, tools));
+    const execution = new RunExecutor(attempts, new OpenAiRuntime(fixture.provider, tools));
     return execution.executeRun(alpha.context, id, 'api', {
-      task_id: id,
+      el_capitan_task_id: id,
       worker_id: randomUUID(),
-      attempt_id: randomUUID(),
+      el_capitan_attempt_id: randomUUID(),
       fencing_token: fence,
     }, signal);
   }
@@ -82,16 +82,16 @@ test('a replacement can start after admission with verified zero invocations', a
   const { submit, execute, dependencies, alpha, request, auth } = await setup(context);
   const run = await submit({ instructions: 'Pinned instructions' });
   const signal = AbortSignal.timeout(8000);
-  const state = dependencies.attempt_service;
+  const state = dependencies.run_attempt_service;
   const first = await state.admitAttempt(alpha.tenant_id, run.id, 'api', {
-    task_id: run.id,
+    el_capitan_task_id: run.id,
     worker_id: randomUUID(),
-    attempt_id: randomUUID(),
+    el_capitan_attempt_id: randomUUID(),
     fencing_token: 1n,
   }, signal);
   assert.equal(first.kind, 'admitted');
-  const stale = state.createRecorder(first.owner, signal);
-  assert.deepEqual(await stale.history(), []);
+  const stale = state.createInvocationRecorder(first.owner, signal);
+  assert.deepEqual(await stale.readInvocationHistory(), []);
 
   const fixture = new OpenAiFixture([{ text: 'recovered' }]);
   assert.equal((await execute(run.id, fixture, 2n)).output, 'recovered');
@@ -100,7 +100,7 @@ test('a replacement can start after admission with verified zero invocations', a
     role: 'user',
     content: JSON.stringify({ original_input: '{"question":"go"}', recovery_facts: [] }),
   }]);
-  await assert.rejects(stale.flush({
+  await assert.rejects(stale.recordStreamBatch({
     runtime: 'openai_agents',
     model_id: randomUUID(),
     text: 'stale',
@@ -595,7 +595,7 @@ test('sibling model calls share outstanding input reservations', async (context)
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         while (true) {
           deadline.throwIfAborted();
-          const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 32);
+          const events = await dependencies.run_repository.listEvents(alpha.tenant_id, run.id, 0n, 32);
           if (events.some((event) => event.event_type === 'tool.failed')) {
             return;
           }
@@ -611,7 +611,7 @@ test('sibling model calls share outstanding input reservations', async (context)
   assert.equal(rows.length, 2);
   assert.ok(rows[1].input.estimated_input_tokens > 550);
   assert.ok(fixture.requests.length <= 2);
-  const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 32);
+  const events = await dependencies.run_repository.listEvents(alpha.tenant_id, run.id, 0n, 32);
   const denied = events.findIndex((event) => event.event_type === 'tool.failed');
   assert.ok(denied > 0);
   assert.ok(events.slice(denied + 1).some((event) => event.event_type.startsWith('model.')));
@@ -684,7 +684,7 @@ test('a failed or cancelled delegate ends its attempt with correlated records', 
   assert.equal(agents[1].parent_id, agents[0].id);
   assert.equal(agents[1].origin_tool_id, tool.id);
   assert.equal(agents[1].error, 'delegation_failed');
-  const events = await dependencies.runs.listEvents(alpha.tenant_id, failed.id, 0n, 50);
+  const events = await dependencies.run_repository.listEvents(alpha.tenant_id, failed.id, 0n, 50);
   assert.deepEqual(events.map((event) => event.event_type), [
     'run.queued', 'attempt.started', 'agent.started', 'model.started', 'model.completed', 'tool.started',
     'agent.started', 'model.started', 'model.unknown', 'agent.failed', 'tool.failed', 'agent.failed', 'attempt.failed',
@@ -738,7 +738,7 @@ test('a stream beyond the raw event limit keeps its text, usage, output and sess
   assert.deepEqual(raw.map((row) => row.sequence), Array.from({ length: 256 }, (_, index) => BigInt(index + 1)));
   assert.ok(raw.every((row) => row.event_type !== 'response_done'));
 
-  const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 500);
+  const events = await dependencies.run_repository.listEvents(alpha.tenant_id, run.id, 0n, 500);
   const deltas = events.filter((event) => event.event_type === 'text.delta')
     .map((event) => (event.payload as { text: string }).text);
   assert.equal(deltas.join(''), text);
@@ -763,7 +763,7 @@ test('failed-attempt provisional text stays separate from the replacement result
   const replacement = new OpenAiFixture([{ text: 'complete' }]);
   const result = await execute(run.id, replacement, 2n);
   assert.equal(result.output, 'complete');
-  const events = await dependencies.runs.listEvents(alpha.tenant_id, run.id, 0n, 50);
+  const events = await dependencies.run_repository.listEvents(alpha.tenant_id, run.id, 0n, 50);
   const provisional = events.filter((event) => event.event_type === 'text.delta');
   assert.equal(provisional.length, 2);
   assert.notEqual(provisional[0]?.attempt_id, provisional[1]?.attempt_id);

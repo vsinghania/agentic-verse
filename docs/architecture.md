@@ -62,7 +62,7 @@ Migration 0010 adds the eighteenth business table. A session pins its graph and 
 These amendments apply to the M2–M4 behavior described above.
 
 - Reconciliation treats standalone and session runs alike. Engine success for a nonterminal run with no committed result fails the run with `missing_local_result` and keeps the engine observation. The [M2 guide](m2_execution.md#ownership-and-recovery) covers the transition and older rows.
-- `AttemptFinalizationService` owns the policy for ending an attempt. Success, failure, takeover and reconciliation all use it inside the caller's transaction and run lock. The attempt repository only performs the guarded update.
+- `RunAttemptFinalizationService` owns the policy for ending an attempt. Success, failure, takeover and reconciliation all use it inside the caller's transaction and run lock. The attempt repository only performs the guarded update.
 - Each attempt retains at most 256 raw events across single and batched writes. A full attempt drops later diagnostics and continues. Canonical events, invocations, usage and output have no dependency on raw events.
 - MCP schema checks use a validator that lives for one check. Ajv holds every schema it compiles by object identity, including after `removeSchema`, and each load decodes a new object. The validators inside one execution attempt stay attempt-local.
 
@@ -88,43 +88,53 @@ Each `main.ts` reads top to bottom: load configuration, start tracing, open the 
 | --- | --- | --- |
 | API | `ApiBootstrap`, `App` | `HttpListener` serves until shutdown, then drains requests |
 | Coordinator | `CoordinatorBootstrap` | `Coordinator` polls: admit queued turns, dispatch one run, reconcile a batch |
-| Worker | `WorkerBootstrap` | `WorkerSupervisor` runs one `TenantWorker` per tenant mapping |
+| Worker | `WorkerBootstrap` | `WorkerSupervisor` runs one `ElCapitanTenantWorker` per tenant mapping |
 
-A fatal error in one `TenantWorker` stops its siblings. The supervisor waits for all of them to drain before the process closes the shared database.
+A fatal error in one `ElCapitanTenantWorker` stops its siblings. The supervisor waits for all of them to drain before the process closes the shared database.
 
 ### Responsibilities
 
 | Class | Owns |
 | --- | --- |
-| `TenantWorker` | One tenant's El Capitan credentials, task definitions and SDK worker. It creates a new SDK worker only after rejected credentials |
-| `ExecuteHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
+| `ElCapitanTenantWorker` | One tenant's El Capitan credentials, task definitions and SDK worker. It creates a new SDK worker only after rejected credentials |
+| `AgentRunTaskHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
 | `RunService` | Registering runs, pinning graphs and allocating session turns |
-| `RunExecution` | One attempt: admit, execute, commit |
+| `RunExecutor` | One attempt: admit, execute, commit |
 | `RunAttemptService` | Attempt transactions: admission, takeover, result and failure commits |
-| `AttemptOwnership` | The fence. Every execution write checks it under the run lock |
-| `RunInvocationRecorder` | Durable intent and observed outcome of model, tool and delegation calls |
-| `OpenAiRuntime`, `OpenAiAttempt` | The provider, and the SDK agents of one attempt |
-| `AttemptControl` | Stopping one attempt: its first fatal error, its limits and its unfinished operations |
+| `RunAttemptOwnershipGuard` | The fence. Every execution write checks it under the run lock |
+| `RunAttemptInvocationRecorder` | Durable intent and observed outcome of model, tool and delegation calls |
+| `OpenAiRuntime`, `OpenAiExecution` | The provider, and the SDK agents of one attempt |
+| `RuntimeExecutionControl` | Stopping one attempt: its first fatal error, its limits and its unfinished operations |
+
+### Service boundaries
+
+`ControlPlaneDependencies` assembles one set of tenant, tool, agent and subject services for each process role. It is a composition object, not a runtime registry. A capability reaches another through that capability's service contract. `ElCapitanTenantWorker`, `AgentRunTaskHandler` and `Coordinator` check a tenant through `TenantIdentityLookup`, which `TenantService` implements. `McpToolProvider` loads tools through `ExecutableToolLookup`, which `ToolService` implements.
+
+Direct access to another capability's repository remains only where one transaction needs it:
+
+- Admission and publication take the tenant row lock through `TenantLockInterface` in the caller's transaction.
+- Agent publication checks its tool and policy references in the transaction that stores the version.
+- Server registration and refresh reconcile the server row and its tool catalogue together.
 
 ### Three deliveries
 
-`ExecuteHandler` checks the assignment, decodes the input once and loads the mapped tenant. The tenant always comes from the worker's trusted mapping. The input kind then selects one path.
+`AgentRunTaskHandler` checks the assignment, decodes the input once and loads the mapped tenant. The tenant always comes from the worker's trusted mapping. The input kind then selects one path.
 
-**API run (`existing_run`).** `RunService` has already committed the run and its outbox row. `Coordinator` reserves the row, records preparation, then submits the task outside any transaction. The handler goes straight to `RunExecution`.
+**API run (`existing_run`).** `RunService` has already committed the run and its outbox row. `Coordinator` reserves the row, records preparation, then submits the task outside any transaction. The handler goes straight to `RunExecutor`.
 
 **External agent task (`agent`).** A workflow created the task, so no local run exists yet. The handler reads the task back from El Capitan to confirm it, and `RunService.admitExternalRun` registers the run or returns the existing one for that task. Execution follows.
 
 **External session turn (`session`).** Confirmation and registration work the same way, and registration also allocates the turn's place in the session.
 
-- If the turn cannot run yet, because an earlier turn is unfinished or the session is paused, `SessionWait` suspends the task. The worker is free and no attempt has started. When the turn is next, `Coordinator` reserves the slot in a transaction and then resumes the task. The redelivered task passes through the same path.
-- If the turn holds the slot, `SessionWait` acknowledges any resume and execution follows.
+- If the turn cannot run yet, because an earlier turn is unfinished or the session is paused, `SessionAdmissionSuspension` suspends the task. The worker is free and no attempt has started. When the turn is next, `Coordinator` reserves the slot in a transaction and then resumes the task. The redelivered task passes through the same path.
+- If the turn holds the slot, `SessionAdmissionSuspension` acknowledges any resume and execution follows.
 
 ### One attempt
 
 1. `RunAttemptService.admitAttempt` locks the run, then returns a stored result or grants a fenced attempt. A duplicate delivery of a finished run ends here.
-2. `RunExecution` loads the committed turns of a session and calls the runtime outside any transaction.
-3. `OpenAiAttempt` builds the agents and lets the SDK run the reasoning loop. `ManagedModel` and `ManagedMcpTools` reserve budget and record intent before each external call, then record its outcome.
-4. `RunAttemptService.commitSuccess` stores the output, session context and terminal event together, and only then does the handler report success. If the commit response is lost, `RunExecution` reads the committed result back.
+2. `RunExecutor` loads the committed turns of a session and calls the runtime outside any transaction.
+3. `OpenAiExecution` builds the agents and lets the SDK run the reasoning loop. `OpenAiManagedModel` and `OpenAiMcpToolAdapter` reserve budget and record intent before each external call, then record its outcome.
+4. `RunAttemptService.commitSuccess` stores the output, session context and terminal event together, and only then does the handler report success. If the commit response is lost, `RunExecutor` reads the committed result back.
 
 A runtime failure is committed before the handler reports it. A cancelled or replaced attempt commits no outcome and leaves the run to its next owner.
 

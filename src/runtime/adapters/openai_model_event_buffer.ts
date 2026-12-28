@@ -2,9 +2,9 @@ import type { StreamEvent } from '@openai/agents';
 
 import type { InvocationRecorder } from '../invocation_interface.js';
 import type { StreamBatch } from '../invocation.types.js';
-import { ModelDiagnostics } from './model_diagnostics.js';
+import { OpenAiModelDiagnostics } from './openai_model_diagnostics.js';
 
-export class ModelEvents {
+export class OpenAiModelEventBuffer {
   private events: StreamBatch['events'] = [];
   private text = '';
   private batch_bytes = 0;
@@ -13,12 +13,12 @@ export class ModelEvents {
   private failure: unknown;
 
   constructor(
-    private readonly recorder: InvocationRecorder,
-    private readonly model_id: string,
-    private readonly root: boolean,
+    private readonly invocation_recorder: InvocationRecorder,
+    private readonly model_invocation_id: string,
+    private readonly is_root_agent: boolean,
   ) {}
 
-  async observe(event: StreamEvent) {
+  async bufferEvent(event: StreamEvent) {
     if (this.failure) {
       throw this.failure;
     }
@@ -30,32 +30,32 @@ export class ModelEvents {
     }
     const delta = event.type === 'output_text_delta' ? event.delta : '';
     if (Buffer.byteLength(delta) > 1024 || Buffer.byteLength(this.text + delta) > 1024) {
-      await this.flush();
+      await this.flushEvents();
     }
     const text = Array.from(delta).slice(0, 1024).join('');
     const payload = {
-      model_id: this.model_id,
-      ...ModelDiagnostics.project(event),
+      model_id: this.model_invocation_id,
+      ...OpenAiModelDiagnostics.project(event),
       ...(delta ? { delta: text } : {}),
       ...(text !== delta ? { truncated: true } : {}),
     };
     const bytes = Buffer.byteLength(JSON.stringify(payload));
     if (this.batch_bytes + bytes > 16 * 1024) {
-      await this.flush();
+      await this.flushEvents();
     }
     this.batch_bytes += bytes;
     this.events.push({ event_type: event.type, payload });
-    if (this.root) {
+    if (this.is_root_agent) {
       this.text += text;
     }
     if (this.events.length >= 32 || Buffer.byteLength(this.text) >= 1024) {
-      await this.flush();
+      await this.flushEvents();
     } else {
       this.timer ??= setTimeout(() => this.schedule(), 150);
     }
   }
 
-  async flush() {
+  async flushEvents() {
     this.schedule();
     await this.pending;
     if (this.failure) {
@@ -71,7 +71,7 @@ export class ModelEvents {
     }
     const batch: StreamBatch = {
       runtime: 'openai_agents',
-      model_id: this.model_id,
+      model_id: this.model_invocation_id,
       events: this.events,
       text: this.text,
     };
@@ -80,7 +80,7 @@ export class ModelEvents {
     this.text = '';
     this.pending = this.pending.then(async () => {
       if (!this.failure) {
-        await this.recorder.flush(batch);
+        await this.invocation_recorder.recordStreamBatch(batch);
       }
     }).catch((error: unknown) => {
       this.failure = error;

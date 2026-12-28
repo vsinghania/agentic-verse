@@ -11,13 +11,13 @@ export interface McpConnection {
   headers: Headers;
 }
 
-export class McpCall implements PreparedTool {
+export class PreparedMcpToolCall implements PreparedTool {
   constructor(
     readonly binding_hash: string,
     private readonly name: string,
     private readonly args: Record<string, JsonValue>,
     private readonly authorize: () => Promise<McpConnection | undefined>,
-    private readonly egress: McpEgressPolicy,
+    private readonly egress_policy: McpEgressPolicy,
     private readonly timeout_ms: number,
   ) {}
 
@@ -29,7 +29,7 @@ export class McpCall implements PreparedTool {
     }
     const { endpoint, headers } = target;
     const client = new Client({ name: 'agenticverse-worker', version: '1.0.0' });
-    const connection = new McpTransport(endpoint, this.egress.createDispatcher(), signal, headers);
+    const connection = new McpTransport(endpoint, this.egress_policy.createDispatcher(), signal, headers);
     let dispatched = false;
     try {
       await client.connect(connection.transport, { signal, timeout: this.timeout_ms });

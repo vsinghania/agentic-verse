@@ -58,6 +58,10 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (controller && (persistence || repository || concrete_service)) {
     return 'HTTP handlers depend on service contracts';
   }
+  if (repository && feature !== target.split('/')[1] && !source.includes('/repositories/') &&
+      !SHARED_SOURCE_DIRECTORIES.has(feature ?? '')) {
+    return 'other capabilities are reached through services, except inside one persistence transaction';
+  }
   if (domain && (persistence || ((repository || adapter) && !contract) ||
       (concrete_service && !target.startsWith(`src/${feature}/`)) || zod)) {
     return 'domain code depends on explicit interfaces and feature decoders';
@@ -110,7 +114,7 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/session/session_service.ts', "import { SessionRepository } from './repositories/session_repository.js';"],
     ['src/run/run_service.ts', "import type { SessionService } from '../session/session_service.js';"],
     ['src/session/session.types.ts', "import type { WorkerTask } from 'el-capitan-sdk';"],
-    ['src/runtime/adapters/openai_history.ts', "import type { RunRecord } from '../../run/run.types.js';"],
+    ['src/runtime/adapters/openai_session_history.ts', "import type { RunRecord } from '../../run/run.types.js';"],
     ['src/run/repositories/run_attempt_repository.ts', "import { InvocationRepository } from './invocation_repository.js';"],
     ['src/agent/agent.types.ts', "import type { z } from 'zod';"],
     ['src/agent/agent.types.ts', "import type { AgentGraph } from './agent_graph.js';"],
@@ -120,16 +124,24 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/lib/decorators/transaction_decorators.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
     ['src/runtime/runtime.schemas.ts', "import { run_task_input } from '../run/run.schemas.js';"],
     ['src/runtime/runtime_error.ts', "import type { RunError } from '../run/run.types.js';"],
-    ['src/run/run_execution.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/run/run_executor.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
     ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],
     ['src/platform/lifecycle/process_lifecycle.ts', "import { ElCapitanConfig } from '../../el_capitan/el_capitan.schemas.js';"],
-    ['src/worker/worker_supervisor.ts', "import { TenantWorker } from '../el_capitan/adapters/tenant_worker.js';"],
+    ['src/worker/worker_supervisor.ts', "import { ElCapitanTenantWorker } from '../el_capitan/adapters/el_capitan_tenant_worker.js';"],
     ['src/worker/worker_supervisor.ts', "import type { WorkflowWorker } from 'el-capitan-sdk';"],
     ['src/bootstrap/worker_bootstrap.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
-    ['src/runtime/attempt_control.ts', "import type { Runner } from '@openai/agents';"],
-    ['src/run/run_invocation_recorder.ts', "import type { OpenAiAttempt } from '../runtime/adapters/openai_attempt.js';"],
+    ['src/runtime/runtime_execution_control.ts', "import type { Runner } from '@openai/agents';"],
+    ['src/run/run_attempt_invocation_recorder.ts', "import type { OpenAiExecution } from '../runtime/adapters/openai_execution.js';"],
+    [
+      'src/mcp_server/adapters/mcp_tool_provider.ts',
+      "import type { ToolRepositoryInterface } from '../../tool/repositories/tool_repository_interface.js';",
+    ],
+    [
+      'src/worker/worker_supervisor.ts',
+      "import type { TenantRepositoryInterface } from '../tenant/repositories/tenant_repository_interface.js';",
+    ],
     ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
   ];
   for (const [source, contents] of cases) {

@@ -85,7 +85,7 @@ async function createWorker(context: TestContext, env: NodeJS.ProcessEnv) {
   const settings = Config.parse(env);
   const database = Database.create(settings.database);
   context.after(() => database.close());
-  return new WorkerBootstrap(database, settings).createManagedTools();
+  return new WorkerBootstrap(database, settings).createToolProvider();
 }
 
 test('running API and worker replicas follow approval, revocation and registry failure', { timeout: 30_000 }, async (context) => {

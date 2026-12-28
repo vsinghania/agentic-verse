@@ -5,15 +5,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { WorkflowWorker } from 'el-capitan-sdk';
 
-import { RunExecution } from '../../src/run/run_execution.js';
-import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
+import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
 import { ElCapitanDispatch } from '../../src/el_capitan/adapters/el_capitan_dispatch.js';
-import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
+import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -25,7 +25,7 @@ const agent = {
   kind: 'inline',
   config: { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Session fixture' },
 };
-const definition = ExecuteDefinition.session_reference;
+const definition = AgentRunTaskDefinition.session_reference;
 
 async function setup(context: TestContext, suspension_timeout_ms?: number) {
   const raw = process.env.EL_CAPITAN_TEST_TENANTS;
@@ -50,8 +50,8 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
   const other = ElCapitanClient.create(second.credentials);
   const coordinators = new CoordinatorBootstrap(database);
   const worker_bootstrap = new WorkerBootstrap(database, Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' }));
-  const registry = new RegistryDependencies(database);
-  const local = new RunDependencies(database, registry);
+  const control_plane_dependencies = new ControlPlaneDependencies(database);
+  const local = new RunDependencies(database, control_plane_dependencies);
   const shutdown = new AbortController();
   const signal = shutdown.signal;
   const session = await request('/v1/sessions', 201, { ...auth, body: { agent } });
@@ -90,7 +90,7 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
   }
 
   return {
-    alpha, auth, client, other, session, path, local, registry, request, coordinators, mappings, signal, gateway,
+    alpha, auth, client, other, session, path, local, control_plane_dependencies, request, coordinators, mappings, signal, gateway,
     startWorkers, submit, pollUntil, coordinator,
   };
 }
@@ -106,15 +106,15 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
   const other_mapping = mappings[1];
   assert.ok(mapping?.session_definition && other_mapping?.session_definition);
   const v2 = mapping.session_definition;
-  const registered = await ExecuteDefinition.verify(
+  const registered = await AgentRunTaskDefinition.verify(
     client.task_definitions, v2.definition_version_id, v2.content_hash, signal, 2n,
   );
   assert.equal(registered.default_execution_policy.max_suspensions, 1);
-  assert.equal((await ExecuteDefinition.provision(client.task_definitions, 2n)).id, registered.id);
-  await assert.rejects(ExecuteDefinition.verify(
+  assert.equal((await AgentRunTaskDefinition.provision(client.task_definitions, 2n)).id, registered.id);
+  await assert.rejects(AgentRunTaskDefinition.verify(
     client.task_definitions, other_mapping.session_definition.definition_version_id, v2.content_hash, signal, 2n,
   ));
-  await assert.rejects(ExecuteDefinition.verify(
+  await assert.rejects(AgentRunTaskDefinition.verify(
     client.task_definitions, v2.definition_version_id, '0'.repeat(64), signal, 2n,
   ));
   const fixture = new RuntimeFixture();
@@ -151,11 +151,11 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
   const waiting = await pollUntil(node.task_id, 'suspended');
   assert.ok(waiting.suspension);
   assert.equal(waiting.suspension.expires_at, null);
-  const rows = await local.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 10);
+  const rows = await local.run_dispatch_service.scanBoundRuns([alpha.tenant_id], undefined, 10);
   const bound = rows.find((run) => run.el_capitan_task_id === node.task_id);
   assert.ok(bound);
   assert.equal(bound.active_attempt_id, null);
-  assert.deepEqual(await local.attempts.listAttempts(alpha.tenant_id, bound.id, { limit: 10 }), []);
+  assert.deepEqual(await local.run_attempt_repository.listAttempts(alpha.tenant_id, bound.id, { limit: 10 }), []);
   const api = await request('/v1/runs', 202, {
     ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { session_id: session.id, input: 'interactive' },
   });
@@ -177,7 +177,7 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
   await request(path + '/resume', 200, { ...auth, method: 'POST' });
   const wait = await gateway.observeTask(node.task_id, signal, bound);
   assert.ok(typeof wait === 'object');
-  assert.equal(await local.dispatch.reserveWaitingRun(bound), true);
+  assert.equal(await local.run_dispatch_service.reserveWaitingRun(bound), true);
   assert.equal((await request(path, 200, auth)).active_run_id, bound.id);
   // Lose the coordinator after reserving the slot. Both replacements can observe the same wait.
   const replacement = await coordinators.createCoordinator(mappings, signal);
@@ -210,7 +210,7 @@ test('v2 waits durably, frees the worker, resumes once after coordinator replace
 test('a coordinator waits for committed suspension when the previous owner finishes first', {
   timeout: 40_000,
 }, async (context) => {
-  const { alpha, auth, client, path, request, local, registry, mappings, submit, pollUntil, coordinator, signal } = await setup(context);
+  const { alpha, auth, client, path, request, local, control_plane_dependencies, mappings, submit, pollUntil, coordinator, signal } = await setup(context);
   const mapping = mappings[0];
   assert.ok(mapping?.session_definition && mapping.broker_url);
   const worker_id = 'av-' + randomUUID();
@@ -224,14 +224,14 @@ test('a coordinator waits for committed suspension when the previous owner finis
       await release.promise;
     }
   });
-  const handler = new ExecuteHandler(
+  const handler = new AgentRunTaskHandler(
     alpha.tenant_id,
     worker_id,
     mapping.definition_version_id,
-    registry.tenants,
+    control_plane_dependencies.tenant_service,
     client.tasks,
-    local.admission,
-    new RunExecution(local.attempt_service, fixture),
+    local.run_service,
+    new RunExecutor(local.run_attempt_service, fixture),
     mapping.session_definition,
   );
   const worker = WorkflowWorker.create({
@@ -333,9 +333,9 @@ test('the overall deadline excludes durable wait and continues the counted budge
   const fast = await submit('quick', { task_timeout_ms: 2500 });
   const suspended = await pollUntil(fast, 'suspended');
   assert.ok(suspended.suspension);
-  const queued = await local.runs.findRunByTask(alpha.tenant_id, fast);
+  const queued = await local.run_repository.findRunByTask(alpha.tenant_id, fast);
   assert.ok(queued);
-  assert.deepEqual(await local.attempts.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 }), []);
+  assert.deepEqual(await local.run_attempt_repository.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 }), []);
   const after = performance.now() + 3000;
   const waited = await until(() => client.tasks.get(fast), (task) => performance.now() > after || task.status === 'failed');
   assert.equal(waited.status, 'suspended', waited.error_code);
@@ -353,7 +353,7 @@ test('the overall deadline excludes durable wait and continues the counted budge
   assert.ok(excluded_ms >= 2500);
   assert.ok(Math.abs(shifted_ms - excluded_ms) <= 1, 'Deadline must shift by the committed suspension duration');
   assert.ok(Date.parse(resumed.deadline_at) - Date.parse(resumed.started_at) < 2500);
-  assert.equal((await local.attempts.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 })).length, 1);
+  assert.equal((await local.run_attempt_repository.listAttempts(alpha.tenant_id, queued.run.id, { limit: 10 })).length, 1);
   await pollUntil(await submit('permanent'), 'failed');
   const slow = await submit('slow', { task_timeout_ms: 3000 });
   await pollUntil(slow, 'suspended');

@@ -8,11 +8,11 @@ import { z } from 'zod';
 import { JsonData } from '../../lib/json_data.js';
 import { run_task_contract, session_task_contract } from '../../run/run.schemas.js';
 import type { TenantMapping } from '../el_capitan.types.js';
-import { SessionWait } from './session_wait.js';
+import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
 type AssignedDefinition = Pick<WorkerTask, 'definition' | 'definition_version_id'>;
 
-export class ExecuteDefinition {
+export class AgentRunTaskDefinition {
   static readonly reference = { scope: 'tenant', name: 'agenticverse.execute', version: 1n } as const satisfies DefinitionReference;
 
   static readonly session_reference = { ...this.reference, version: 2n } as const;
@@ -110,8 +110,11 @@ export class ExecuteDefinition {
       output_schema: output,
       default_execution_policy: ordinal === 1n ? this.policy : { ...this.policy, max_suspensions: 1 },
       ...(ordinal === 2n ? {
-        checkpoint_schema: SessionWait.schema,
-        suspension: { request_schema: SessionWait.schema, resume_input_schema: SessionWait.schema },
+        checkpoint_schema: SessionAdmissionSuspension.schema,
+        suspension: {
+          request_schema: SessionAdmissionSuspension.schema,
+          resume_input_schema: SessionAdmissionSuspension.schema,
+        },
       } : {}),
     };
   }

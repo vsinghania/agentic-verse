@@ -7,8 +7,8 @@ import timers from 'node:timers/promises';
 
 import { WorkerAuthenticationError, WorkflowSdkError, WorkflowWorker } from 'el-capitan-sdk';
 
-import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
-import { TenantWorker } from '../../src/el_capitan/adapters/tenant_worker.js';
+import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
+import { ElCapitanTenantWorker } from '../../src/el_capitan/adapters/el_capitan_tenant_worker.js';
 import type { TenantMapping } from '../../src/el_capitan/el_capitan.types.js';
 import { Logging } from '../../src/platform/logging/logger.js';
 import type { TenantIdentity } from '../../src/tenant/tenant.types.js';
@@ -27,7 +27,7 @@ async function setup(context: TestContext) {
   context.after(() => shutdown.abort());
 
   function createWorker(overrides: Partial<TenantMapping> = {}, kind: TenantIdentity['kind'] | null = 'customer') {
-    return new TenantWorker(
+    return new ElCapitanTenantWorker(
       engine.createMapping(tenant_id, overrides),
       { async findActiveTenant(id) { return kind ? { tenant_id: id, kind } : undefined; } },
       { async admitExternalRun() { assert.fail('Unexpected admission'); } },
@@ -107,7 +107,7 @@ test('shutdown during verification stops before a worker registers', async (cont
   const reason = new Error('stopping');
   cancelled.abort(reason);
   await assert.rejects(
-    ExecuteDefinition.verifyMapping(engine.client.task_definitions, engine.createMapping(randomUUID()), cancelled.signal),
+    AgentRunTaskDefinition.verifyMapping(engine.client.task_definitions, engine.createMapping(randomUUID()), cancelled.signal),
     (error) => error === reason,
   );
 });

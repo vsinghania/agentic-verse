@@ -38,6 +38,17 @@ export interface ToolWithServerStatus extends ToolRecord {
   server_revision: number | null;
 }
 
+/** A tool whose stored state permits execution now. The caller still checks the live connection and credentials. */
+export interface ExecutableTool {
+  id: string;
+  mcp_server_id: string;
+  native_name: string;
+  description: string | null;
+  input_schema: Record<string, unknown>;
+  retry_safety: RetrySafety;
+  idempotency_key_supported: boolean;
+}
+
 export interface ToolDetail extends ToolRecord {
   status: 'disabled' | 'available' | 'unavailable';
 }
