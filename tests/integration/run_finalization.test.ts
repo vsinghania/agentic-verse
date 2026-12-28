@@ -154,7 +154,7 @@ test('engine success without a local result fails queued and retrying standalone
   assert.deepEqual(await readEvents(queued.id), ['run.queued', 'run.failed']);
 
   const retrying = await register('exhaust');
-  const execution = new RunExecutor(a.run_attempt_service, new RuntimeFixture());
+  const execution = new RunExecutor(a.run_attempt_service, new RuntimeFixture().registry);
   const before_attempt = await snapshot(retrying.id);
   await assert.rejects(execution.executeRun(alpha.context, retrying.id, 'el_capitan', identity(retrying.task), signal));
   assert.equal(await a.run_dispatch_service.reconcile(before_attempt, 'succeeded'), undefined);

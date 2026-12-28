@@ -1,6 +1,6 @@
 import type { JsonValue } from '../lib/json.types.js';
 import { PermanentRuntimeError } from '../runtime/runtime_error.js';
-import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
+import type { RuntimeRegistryInterface } from '../runtime/runtime_registry_interface.js';
 import { runtime_observation, runtime_result } from '../runtime/runtime.schemas.js';
 import type { RuntimeKind, RuntimeObservation, RuntimeRequest, RuntimeResult } from '../runtime/runtime.types.js';
 import type { TenantIdentity } from '../tenant/tenant.types.js';
@@ -11,7 +11,10 @@ import type { RunExecutorInterface } from './run_executor_interface.js';
 
 /** Admits, executes and commits one fenced attempt. The caller reports success only after the result commits. */
 export class RunExecutor implements RunExecutorInterface {
-  constructor(private readonly run_attempt_service: RunAttemptServiceInterface, private readonly runtime_adapter: RuntimeAdapter) {}
+  constructor(
+    private readonly run_attempt_service: RunAttemptServiceInterface,
+    private readonly runtime_registry: RuntimeRegistryInterface,
+  ) {}
 
   async executeRun(
     context: TenantIdentity,
@@ -91,6 +94,8 @@ export class RunExecutor implements RunExecutorInterface {
     if (!entry) {
       throw new Error('Pinned entry node is missing');
     }
+    // The pinned version selects the runtime. A stored result never reaches this lookup.
+    const runtime_adapter = this.runtime_registry.requireAdapter(entry.runtime.kind);
     const history = run.session_id ? await this.run_attempt_service.readCommittedSessionTurns(run, execution_signal) : undefined;
     execution_signal.throwIfAborted();
 
@@ -100,7 +105,7 @@ export class RunExecutor implements RunExecutorInterface {
       input: run.input,
       ...(history ? { history } : {}),
     };
-    return this.runtime_adapter.execute(request, {
+    return runtime_adapter.execute(request, {
       tenant,
       tenant_id: run.tenant_id,
       subject_id: run.subject_id,

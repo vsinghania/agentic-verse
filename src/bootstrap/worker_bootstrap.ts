@@ -9,8 +9,9 @@ import type { AppConfig } from '../platform/config/config.js';
 import type { Database } from '../platform/database/database.js';
 import { RunExecutor } from '../run/run_executor.js';
 import { OpenAiRuntime } from '../runtime/adapters/openai_runtime.js';
-import { UnavailableRuntime } from '../runtime/adapters/unavailable_runtime.js';
-import type { RuntimeAdapter } from '../runtime/runtime_interface.js';
+import { RuntimeRegistry } from '../runtime/runtime_registry.js';
+import type { RuntimeRegistration } from '../runtime/runtime_registry.js';
+import type { RuntimeRegistryInterface } from '../runtime/runtime_registry_interface.js';
 import type { ManagedToolInterface } from '../tool/managed_tool_interface.js';
 import { WorkerSupervisor } from '../worker/worker_supervisor.js';
 import { ControlPlaneDependencies } from './control_plane_dependencies.js';
@@ -28,10 +29,13 @@ export class WorkerBootstrap {
     this.run_dependencies = new RunDependencies(database, this.control_plane_dependencies);
   }
 
-  createSupervisor(mappings: TenantMapping[], runtime_adapter = this.createRuntime()): WorkerSupervisor {
+  createSupervisor(
+    mappings: TenantMapping[],
+    runtime_registry: RuntimeRegistryInterface = this.createRuntimeRegistry(),
+  ): WorkerSupervisor {
     const { tenant_service } = this.control_plane_dependencies;
     const { run_service, run_attempt_service } = this.run_dependencies;
-    const run_executor = new RunExecutor(run_attempt_service, runtime_adapter);
+    const run_executor = new RunExecutor(run_attempt_service, runtime_registry);
     const drain_ms = Math.max(1, this.app_config.process.shutdown_timeout_ms - CLEANUP_ALLOWANCE_MS);
     const workers = mappings.map((mapping) =>
       new ElCapitanTenantWorker(mapping, tenant_service, run_service, run_executor, drain_ms)
@@ -39,11 +43,17 @@ export class WorkerBootstrap {
     return new WorkerSupervisor(workers);
   }
 
-  createRuntime(): RuntimeAdapter {
-    if (!this.app_config.openai_api_key) {
-      return new UnavailableRuntime();
+  /** Registers a runtime only when its provider is configured. A worker without any still starts and rejects those runs. */
+  createRuntimeRegistry(): RuntimeRegistry {
+    const registrations: RuntimeRegistration[] = [];
+    const { openai_api_key } = this.app_config;
+    if (openai_api_key) {
+      registrations.push({
+        kind: 'openai_agents',
+        adapter: OpenAiRuntime.create(openai_api_key, this.createToolProvider()),
+      });
     }
-    return OpenAiRuntime.create(this.app_config.openai_api_key, this.createToolProvider());
+    return new RuntimeRegistry(registrations);
   }
 
   createToolProvider(): ManagedToolInterface {

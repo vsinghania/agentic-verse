@@ -107,7 +107,7 @@ test('explicit sessions pin transitive versions and subject and scope all HTTP o
   assert.equal(detail.entry_agent_version_id, local.default_version.id);
   assert.equal(detail.input, null);
   const fixture = new RuntimeFixture();
-  const execution = new RunExecutor(deps.run_attempt_service, fixture);
+  const execution = new RunExecutor(deps.run_attempt_service, fixture.registry);
   await execution.executeRun(alpha.context, first.id, 'api', identity(randomUUID()), AbortSignal.timeout(5000));
   assert.deepEqual(fixture.invocations[0]?.request.graph.nodes.map((node) => node.instructions), ['Pinned', 'Pinned']);
   assert.equal(fixture.invocations[0]?.context.subject_id, session.subject_id);
@@ -139,8 +139,8 @@ test('mixed origins serialize under independent replicas and terminal observatio
       await gate.promise;
     }
   });
-  const worker = new RunExecutor(a.run_attempt_service, fixture);
-  const replacement = new RunExecutor(b.run_attempt_service, fixture);
+  const worker = new RunExecutor(a.run_attempt_service, fixture.registry);
+  const replacement = new RunExecutor(b.run_attempt_service, fixture.registry);
   const first_task = randomUUID();
   const first_input = { session_id: session.id, input: 'first' };
   const first = await a.run_service.admitExternalRun(alpha.context, first_input, first_task, 'workflow-one');
@@ -236,7 +236,7 @@ test('a failed terminal write rolls back output, history, event and slot, and a 
   const task = randomUUID();
   const input = { session_id: session.id, input: 'atomic' };
   const { run } = await deps.run_service.admitExternalRun(alpha.context, input, task, undefined);
-  const worker = new RunExecutor(deps.run_attempt_service, new RuntimeFixture());
+  const worker = new RunExecutor(deps.run_attempt_service, new RuntimeFixture().registry);
   const signal = AbortSignal.timeout(8000);
   await database.db.execute(sql`ALTER TABLE run_events ADD CONSTRAINT reject_success CHECK (event_type <> 'run.succeeded')`);
   await assert.rejects(worker.executeRun(alpha.context, run.id, 'el_capitan', identity(task), signal));
@@ -264,7 +264,7 @@ test('history spans page boundaries and a missing turn fails before execution', 
   const deps = new RunDependencies(database, new ControlPlaneDependencies(database));
   const session = await request('/v1/sessions', 201, { ...auth, body: { agent } });
   const fixture = new RuntimeFixture();
-  const worker = new RunExecutor(deps.run_attempt_service, fixture);
+  const worker = new RunExecutor(deps.run_attempt_service, fixture.registry);
   const signal = AbortSignal.timeout(12_000);
 
   async function execute(input: string) {
@@ -323,7 +323,7 @@ test('missing session results retire exactly once and preserve FIFO, ownership a
   const a = new RunDependencies(database, new ControlPlaneDependencies(database));
   const b = new RunDependencies(database, new ControlPlaneDependencies(database));
   const fixture = new RuntimeFixture();
-  const worker = new RunExecutor(a.run_attempt_service, fixture);
+  const worker = new RunExecutor(a.run_attempt_service, fixture.registry);
   const signal = AbortSignal.timeout(12_000);
   async function register(input: string) {
     const task = randomUUID();

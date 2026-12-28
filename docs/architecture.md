@@ -99,7 +99,8 @@ A fatal error in one `ElCapitanTenantWorker` stops its siblings. The supervisor 
 | `ElCapitanTenantWorker` | One tenant's El Capitan credentials, task definitions and SDK worker. It creates a new SDK worker only after rejected credentials |
 | `AgentRunTaskHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
 | `RunService` | Registering runs, pinning graphs and allocating session turns |
-| `RunExecutor` | One attempt: admit, execute, commit |
+| `RunExecutor` | One attempt: admit, resolve the runtime, execute, commit |
+| `RuntimeRegistry` | The adapters this process can run, keyed by runtime kind |
 | `RunAttemptService` | Attempt transactions: admission, takeover, result and failure commits |
 | `RunAttemptOwnershipGuard` | The fence. Every execution write checks it under the run lock |
 | `RunAttemptInvocationRecorder` | Durable intent and observed outcome of model, tool and delegation calls |
@@ -132,11 +133,21 @@ Direct access to another capability's repository remains only where one transact
 ### One attempt
 
 1. `RunAttemptService.admitAttempt` locks the run, then returns a stored result or grants a fenced attempt. A duplicate delivery of a finished run ends here.
-2. `RunExecutor` loads the committed turns of a session and calls the runtime outside any transaction.
+2. `RunExecutor` resolves the adapter for the pinned entry agent's runtime kind, loads the committed turns of a session and calls the runtime outside any transaction.
 3. `OpenAiExecution` builds the agents and lets the SDK run the reasoning loop. `OpenAiManagedModel` and `OpenAiMcpToolAdapter` reserve budget and record intent before each external call, then record its outcome.
 4. `RunAttemptService.commitSuccess` stores the output, session context and terminal event together, and only then does the handler report success. If the commit response is lost, `RunExecutor` reads the committed result back.
 
 A runtime failure is committed before the handler reports it. A cancelled or replaced attempt commits no outcome and leaves the run to its next owner.
+
+### Runtime registry
+
+`WorkerBootstrap` builds one `RuntimeRegistry` per worker process and registers each runtime whose provider is configured. The set is fixed after construction, and registering a kind twice fails startup. A worker with no registered runtime still starts.
+
+The kind comes from the pinned entry agent, never from the latest agent version, the task payload or a default. The lookup happens after attempt admission, so a duplicate delivery of a finished run returns its stored result even when no adapter is registered. A missing kind fails the run permanently with `runtime_unavailable`. Nothing falls back to another runtime.
+
+An adapter is shared by concurrent attempts. Graphs, agents, budgets, history, tool definitions and signals belong to one attempt. Each adapter still rejects graphs it cannot run, including mixed-runtime graphs.
+
+The registry is a fixed map of adapters in this repository. It is not a plugin framework, it loads no code dynamically, and it adds no cross-runtime delegation. Codex is a valid configured kind with no adapter yet.
 
 ### Two acknowledgements and two signals
 

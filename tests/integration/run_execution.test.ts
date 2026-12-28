@@ -13,6 +13,7 @@ import type { TaskObservation } from '../../src/coordinator/task_gateway_interfa
 import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ValidationError } from '../../src/lib/app_error.js';
+import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
 import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
@@ -157,7 +158,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
       await hold_first.promise;
     }
   });
-  const execution = new RunExecutor(attempts, runtime);
+  const execution = new RunExecutor(attempts, runtime.registry);
   const signal = new AbortController().signal;
   const task_id = randomUUID();
   const first_identity = identity(task_id);
@@ -186,7 +187,8 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   await assert.rejects(execution.executeRun(alpha.context, created.id, 'api', first_identity, signal), RunDeliveryRejected);
   const restarted = new RunExecutor(
     new RunDependencies(database, new ControlPlaneDependencies(database)).run_attempt_service,
-    runtime,
+    // A replay of a committed run needs no adapter at all.
+    new RuntimeRegistry([]),
   );
   assert.deepEqual(await restarted.executeRun(alpha.context, created.id, 'api', identity(task_id, second.fencing_token + 1n), signal), {
     run_id: created.id, output: null,
@@ -357,7 +359,7 @@ test('terminal engine observations retire only matching current runs and preserv
   const dependencies = new RunDependencies(database, control_plane_dependencies);
   const dispatch = dependencies.run_dispatch_service;
   const attempts = dependencies.run_attempt_service;
-  const execution = new RunExecutor(attempts, new RuntimeFixture());
+  const execution = new RunExecutor(attempts, new RuntimeFixture().registry);
   const signal = new AbortController().signal;
   let observation: TaskObservation | Error = new ValidationError('private reconciliation response');
   const observed_tasks: string[] = [];

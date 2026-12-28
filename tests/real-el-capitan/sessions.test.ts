@@ -64,7 +64,7 @@ async function setup(context: TestContext, suspension_timeout_ms?: number) {
     client.suspensions,
   );
   function startWorkers(runtime: RuntimeFixture) {
-    const workers = worker_bootstrap.createSupervisor(mappings, runtime).run(signal);
+    const workers = worker_bootstrap.createSupervisor(mappings, runtime.registry).run(signal);
     void workers.catch(() => shutdown.abort());
     context.after(async () => {
       shutdown.abort();
@@ -231,7 +231,7 @@ test('a coordinator waits for committed suspension when the previous owner finis
     control_plane_dependencies.tenant_service,
     client.tasks,
     local.run_service,
-    new RunExecutor(local.run_attempt_service, fixture),
+    new RunExecutor(local.run_attempt_service, fixture.registry),
     mapping.session_definition,
   );
   const worker = WorkflowWorker.create({

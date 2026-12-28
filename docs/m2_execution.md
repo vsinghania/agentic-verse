@@ -32,7 +32,7 @@ npm run start:worker
 
 Remote endpoints require HTTPS and AMQPS. Plain HTTP and AMQP are accepted at loopback for development. Each worker SDK instance authenticates for one tenant, and worker IDs are generated per live instance. Each process allows up to 16 mappings, up to 8 executions per instance, and 32 in aggregate. SIGINT and SIGTERM stop intake and drain owned work within the configured shutdown deadline. Workers recreate the SDK instance with bounded delay after authentication loss. A queued run with no mapping remains pending, and the coordinator reports the missing mapping. Inject updated credentials and restart the processes when rotating them.
 
-Production has two configured runtime kinds, OpenAI Agents and Codex. Both fail permanently with `runtime_unavailable` in M2. Only the test composition injects the deterministic adapter.
+Production has two configured runtime kinds, OpenAI Agents and Codex. A worker runs a kind only when its [runtime registry](architecture.md#runtime-registry) has an adapter for it. Any other kind fails permanently with `runtime_unavailable`. M2 registered none. Tests inject deterministic adapters at composition.
 
 ## HTTP contract
 

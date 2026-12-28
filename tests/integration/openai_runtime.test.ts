@@ -15,6 +15,7 @@ import { raw_run_events, runs } from '../../src/run/repositories/run.schema.js';
 import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
+import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
 import type { ManagedToolInterface } from '../../src/tool/managed_tool_interface.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { createGate } from '../support/gate.js';
@@ -67,7 +68,8 @@ async function setup(context: TestContext, env: NodeJS.ProcessEnv = {}) {
     });
   }
   async function execute(id: string, fixture: OpenAiFixture, fence = 1n, signal = AbortSignal.timeout(8000)) {
-    const execution = new RunExecutor(attempts, new OpenAiRuntime(fixture.provider, tools));
+    const adapter = new OpenAiRuntime(fixture.provider, tools);
+    const execution = new RunExecutor(attempts, new RuntimeRegistry([{ kind: 'openai_agents', adapter }]));
     return execution.executeRun(alpha.context, id, 'api', {
       el_capitan_task_id: id,
       worker_id: randomUUID(),
@@ -224,7 +226,17 @@ test('structured result validation and unsupported graphs fail permanently befor
   await assert.rejects(execute(codex.id, fixture), RunDeliveryRejected);
   const handoff = await submit({ edges: [{ kind: 'handoff', placement: 'child', agent: { kind: 'inline', config } }] });
   await assert.rejects(execute(handoff.id, fixture), RunDeliveryRejected);
+  const mixed = await submit({
+    edges: [{
+      kind: 'delegation',
+      placement: 'child',
+      agent: { kind: 'inline', config: { ...config, runtime: { kind: 'codex', model: 'fixture' } } },
+    }],
+  });
+  await assert.rejects(execute(mixed.id, fixture), RunDeliveryRejected);
   assert.equal(fixture.requests.length, 2);
+  assert.equal((await request('/v1/runs/' + codex.id, 200, auth)).error.code, 'runtime_unavailable');
+  assert.equal((await request('/v1/runs/' + mixed.id, 200, auth)).error.code, 'unsupported_graph');
   assert.equal((await request('/v1/runs/' + handoff.id, 200, auth)).error.code, 'unsupported_graph');
 });
 
