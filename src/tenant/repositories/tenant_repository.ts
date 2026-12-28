@@ -3,7 +3,6 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { Transactional } from '../../lib/decorators/transaction_decorators.js';
 import { NotFoundError } from '../../lib/app_error.js';
-import type { TenantIdentityLookup } from '../tenant_identity_interface.js';
 import type { TenantLockInterface } from '../tenant_lock_interface.js';
 import type { ConnectionProviderInterface, TransactionManagerInterface } from '../../platform/transaction/transaction_interface.js';
 
@@ -21,7 +20,7 @@ const key_metadata = {
   created_at: tenant_api_keys.created_at,
 };
 
-export class TenantRepository implements TenantRepositoryInterface, TenantLockInterface, TenantIdentityLookup {
+export class TenantRepository implements TenantRepositoryInterface, TenantLockInterface {
   constructor(
     private readonly connections: ConnectionProviderInterface<NodePgDatabase>,
     private readonly transactions: TransactionManagerInterface,

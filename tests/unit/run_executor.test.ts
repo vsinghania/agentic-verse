@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
-import { RunExecution } from '../../src/run/run_execution.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import type { AttemptOwner, RunRecord } from '../../src/run/run.types.js';
-import type { RunAttemptInterface } from '../../src/run/run_attempt_interface.js';
+import type { RunAttemptServiceInterface } from '../../src/run/run_attempt_service_interface.js';
 import { PermanentRuntimeError } from '../../src/runtime/runtime_error.js';
 import type { RuntimeResult } from '../../src/runtime/runtime.types.js';
 
 const run_id = randomUUID();
-const identity = { task_id: 'task', attempt_id: 'attempt', fencing_token: 1n, worker_id: 'worker' };
+const identity = { el_capitan_task_id: 'task', el_capitan_attempt_id: 'attempt', fencing_token: 1n, worker_id: 'worker' };
 const tenant = { tenant_id: randomUUID(), kind: 'customer' as const };
 const owner: AttemptOwner = {
   ...identity, tenant_id: tenant.tenant_id, run_id, local_attempt_id: randomUUID(), attempt_number: 1,
@@ -36,13 +36,13 @@ interface Scenario {
 function setup(scenario: Scenario) {
   const calls: unknown[] = [];
   const shutdown = new AbortController();
-  const attempts: RunAttemptInterface = {
+  const attempts: RunAttemptServiceInterface = {
     async admitAttempt() {
       return scenario.stored_replay
         ? { kind: 'stored', output: 'stored' }
         : { kind: 'admitted', run: { ...run, ...scenario.run }, owner };
     },
-    async readPriorTurns() {
+    async readCommittedSessionTurns() {
       calls.push('history');
       return [];
     },
@@ -60,17 +60,17 @@ function setup(scenario: Scenario) {
       assert.equal(target, owner);
       calls.push(['failure', error.code, permanent]);
     },
-    createRecorder() {
+    createInvocationRecorder() {
       return {
-        async history() { return []; },
-        async start() { assert.fail('Unexpected invocation'); },
-        async finish() { assert.fail('Unexpected invocation'); },
-        async flush() { assert.fail('Unexpected batch'); },
+        async readInvocationHistory() { return []; },
+        async recordInvocationStart() { assert.fail('Unexpected invocation'); },
+        async recordInvocationOutcome() { assert.fail('Unexpected invocation'); },
+        async recordStreamBatch() { assert.fail('Unexpected batch'); },
       };
     },
     async recordNativeEvent() { assert.fail('Unexpected native event'); },
   };
-  const execution = new RunExecution(attempts, {
+  const execution = new RunExecutor(attempts, {
     async execute() {
       calls.push('runtime');
       return scenario.execute ? scenario.execute(shutdown) : { output: 'done', final_node_id: 'root' };

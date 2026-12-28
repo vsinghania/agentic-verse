@@ -10,11 +10,11 @@ import { version as uuidVersion } from 'uuid';
 
 import { Coordinator } from '../../src/coordinator/coordinator.js';
 import type { TaskObservation } from '../../src/coordinator/task_gateway_interface.js';
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { ValidationError } from '../../src/lib/app_error.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
-import { RunExecution } from '../../src/run/run_execution.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import type { AttemptIdentity } from '../../src/run/run.types.js';
 import { dispatch_outbox, raw_run_events, run_attempts, run_events, runs } from '../../src/run/repositories/run.schema.js';
@@ -28,7 +28,7 @@ const config = { runtime: { kind: 'openai_agents', model: 'fixture' }, instructi
 const inline = { kind: 'inline', config };
 
 function identity(task_id: string, fence = 9_007_199_254_740_993n): AttemptIdentity {
-  return { task_id, attempt_id: randomUUID(), worker_id: 'integration-worker', fencing_token: fence };
+  return { el_capitan_task_id: task_id, el_capitan_attempt_id: randomUUID(), worker_id: 'integration-worker', fencing_token: fence };
 }
 
 test('run HTTP admission scopes authorization, normalizes replay, pins versions and rolls back partial writes', {
@@ -146,9 +146,9 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   const created = await request('/v1/runs', 202, {
     ...auth, headers: { 'Idempotency-Key': 'worker-binding' }, body: { agent: inline, input: null },
   });
-  const dependencies = new RunDependencies(database, new RegistryDependencies(database));
-  const attempts = dependencies.attempt_service;
-  const dispatch = dependencies.dispatch;
+  const dependencies = new RunDependencies(database, new ControlPlaneDependencies(database));
+  const attempts = dependencies.run_attempt_service;
+  const dispatch = dependencies.run_dispatch_service;
   const first_fixture_call = createGate();
   const hold_first = createGate();
   const runtime = new RuntimeFixture(async (_context, call) => {
@@ -157,7 +157,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
       await hold_first.promise;
     }
   });
-  const execution = new RunExecution(attempts, runtime);
+  const execution = new RunExecutor(attempts, runtime);
   const signal = new AbortController().signal;
   const task_id = randomUUID();
   const first_identity = identity(task_id);
@@ -184,8 +184,8 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   hold_first.resolve();
   await stale;
   await assert.rejects(execution.executeRun(alpha.context, created.id, 'api', first_identity, signal), RunDeliveryRejected);
-  const restarted = new RunExecution(
-    new RunDependencies(database, new RegistryDependencies(database)).attempt_service,
+  const restarted = new RunExecutor(
+    new RunDependencies(database, new ControlPlaneDependencies(database)).run_attempt_service,
     runtime,
   );
   assert.deepEqual(await restarted.executeRun(alpha.context, created.id, 'api', identity(task_id, second.fencing_token + 1n), signal), {
@@ -205,7 +205,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   const raw = await database.db.select().from(raw_run_events).where(eq(raw_run_events.tenant_id, alpha.tenant_id));
   assert.deepEqual(raw.map((event) => event.sequence), [1n, 1n]);
   assert.equal(raw.length, 2);
-  const row = await dependencies.runs.findRun(alpha.tenant_id, created.id);
+  const row = await dependencies.run_repository.findRun(alpha.tenant_id, created.id);
   assert.equal(row?.el_capitan_task_id, task_id);
   const local_attempts = await database.db.select().from(run_attempts).where(and(
     eq(run_attempts.tenant_id, alpha.tenant_id), eq(run_attempts.run_id, created.id),
@@ -216,7 +216,7 @@ test('worker binding, exact fences, replacement and commit-before-ack keep runs 
   const observations = await Promise.all([dispatch.reconcile(snapshot, 'failed'), dispatch.reconcile(snapshot, 'failed')]);
   assert.equal(observations.filter((outcome) => outcome === 'terminal_divergence').length, 1);
   assert.equal(await dispatch.reconcile(snapshot, 'succeeded'), undefined);
-  const confirmed = await dependencies.runs.findRunDetail(alpha.tenant_id, created.id);
+  const confirmed = await dependencies.run_repository.findRunDetail(alpha.tenant_id, created.id);
   assert.equal(confirmed?.status, 'SUCCEEDED');
   assert.equal(confirmed?.el_capitan_terminal_status, 'failed');
   assert.equal(confirmed?.output, null);
@@ -244,10 +244,10 @@ test('dispatch separates expired reservations, prepared submissions, and definit
     assert.ok(row);
     return row;
   };
-  const registry = new RegistryDependencies(database);
-  const dependencies = new RunDependencies(database, registry);
-  const dispatch_a = dependencies.dispatch;
-  const dispatch_b = dependencies.dispatch;
+  const control_plane_dependencies = new ControlPlaneDependencies(database);
+  const dependencies = new RunDependencies(database, control_plane_dependencies);
+  const dispatch_a = dependencies.run_dispatch_service;
+  const dispatch_b = dependencies.run_dispatch_service;
 
   const rejected = await submitRun('expired-before-preparation');
   const reservations = await Promise.all([dispatch_a.reserve(alpha.tenant_id), dispatch_b.reserve(alpha.tenant_id)]);
@@ -300,14 +300,14 @@ test('dispatch separates expired reservations, prepared submissions, and definit
   assert.equal(await dispatch_a.prepare(redelivery), true);
   const engine_task = randomUUID();
   await dispatch_a.finish(redelivery, { kind: 'accepted', task_id: engine_task });
-  assert.equal((await dependencies.runs.findRun(alpha.tenant_id, ambiguous.id))?.el_capitan_task_id, engine_task);
+  assert.equal((await dependencies.run_repository.findRun(alpha.tenant_id, ambiguous.id))?.el_capitan_task_id, engine_task);
 
   const racing = await submitRun('bound-before-rejection');
   const in_flight = await dispatch_a.reserve(alpha.tenant_id);
   assert.ok(in_flight);
   assert.equal(await dispatch_a.prepare(in_flight), true);
   const engine_winner = randomUUID();
-  const worker = dependencies.attempt_service;
+  const worker = dependencies.run_attempt_service;
   await worker.admitAttempt(alpha.tenant_id, racing.id, 'api', identity(engine_winner), new AbortController().signal);
   assert.equal(await dispatch_a.finish(in_flight, { kind: 'idempotency_conflict' }), undefined);
   assert.equal((await outboxForRun(racing.id)).status, 'DISPATCHED');
@@ -330,7 +330,7 @@ test('dispatch separates expired reservations, prepared submissions, and definit
       return { outcome: { kind: 'rejected' }, error: new ValidationError('private submission response') };
     },
     async observeTask() { return 'nonterminal'; },
-  }]]), registry.tenants);
+  }]]), control_plane_dependencies.tenant_service);
   await coordinator.poll(new AbortController().signal);
   const span = exporter.getFinishedSpans().find((entry) => entry.name === 'run.dispatch');
   assert.ok(span);
@@ -353,11 +353,11 @@ test('terminal engine observations retire only matching current runs and preserv
   const { database, output, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Alpha');
   const auth = { api_key: alpha.api_key };
-  const registry = new RegistryDependencies(database);
-  const dependencies = new RunDependencies(database, registry);
-  const dispatch = dependencies.dispatch;
-  const attempts = dependencies.attempt_service;
-  const execution = new RunExecution(attempts, new RuntimeFixture());
+  const control_plane_dependencies = new ControlPlaneDependencies(database);
+  const dependencies = new RunDependencies(database, control_plane_dependencies);
+  const dispatch = dependencies.run_dispatch_service;
+  const attempts = dependencies.run_attempt_service;
+  const execution = new RunExecutor(attempts, new RuntimeFixture());
   const signal = new AbortController().signal;
   let observation: TaskObservation | Error = new ValidationError('private reconciliation response');
   const observed_tasks: string[] = [];
@@ -370,7 +370,7 @@ test('terminal engine observations retire only matching current runs and preserv
       }
       return observation;
     },
-  }]]), registry.tenants);
+  }]]), control_plane_dependencies.tenant_service);
 
   async function createBoundRun(key: string, input: string) {
     const run = await request('/v1/runs', 202, {
@@ -381,7 +381,7 @@ test('terminal engine observations retire only matching current runs and preserv
     assert.equal(reservation.run_id, run.id);
     assert.equal(await dispatch.prepare(reservation), true);
     const task = identity(randomUUID());
-    await dispatch.finish(reservation, { kind: 'accepted', task_id: task.task_id });
+    await dispatch.finish(reservation, { kind: 'accepted', task_id: task.el_capitan_task_id });
     return { id: reservation.run_id, task };
   }
 
@@ -395,7 +395,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal((await request(`/v1/runs/${completed.id}`, 200, auth)).el_capitan_terminal_status, null);
   observation = 'succeeded';
   await coordinator.poll(signal);
-  assert.deepEqual(observed_tasks, [completed.task.task_id, completed.task.task_id, completed.task.task_id]);
+  assert.deepEqual(observed_tasks, [completed.task.el_capitan_task_id, completed.task.el_capitan_task_id, completed.task.el_capitan_task_id]);
   const confirmed = await request(`/v1/runs/${completed.id}`, 200, auth);
   assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
   assert.equal(confirmed.output, 'durable output');
@@ -411,7 +411,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(diagnostic?.trace_id, failure_span.spanContext().traceId);
   assert.equal(diagnostic?.span_id, failure_span.spanContext().spanId);
   assert.equal((await database.db.select().from(run_events).where(eq(run_events.run_id, completed.id))).length, 4);
-  const restarted = dependencies.dispatch;
+  const restarted = dependencies.run_dispatch_service;
   assert.deepEqual(await restarted.scanBoundRuns([alpha.tenant_id], undefined, 1), []);
   for (const key of ['older-confirmed-run', 'another-confirmed-run']) {
     const historical = await createBoundRun(key, 'historical output');
@@ -437,8 +437,8 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(expired.status, 'FAILED');
   assert.equal(expired.el_capitan_terminal_status, 'failed');
   assert.equal(expired.error.code, 'task_timeout');
-  assert.equal(observed_tasks.filter((task) => task === timed.task.task_id).length, 1);
-  const events = await dependencies.runs.listEvents(alpha.tenant_id, timed.id, 0n, 10);
+  assert.equal(observed_tasks.filter((task) => task === timed.task.el_capitan_task_id).length, 1);
+  const events = await dependencies.run_repository.listEvents(alpha.tenant_id, timed.id, 0n, 10);
   assert.equal(events.at(-1)?.event_type, 'run.failed');
   assert.deepEqual(events.at(-1)?.payload, { error_code: 'task_timeout' });
 
@@ -451,7 +451,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(divergence.status, 'FAILED');
   assert.equal(divergence.el_capitan_terminal_status, 'succeeded');
   assert.equal(divergence.error.code, 'runtime_failed');
-  assert.equal(observed_tasks.filter((task) => task === failed.task.task_id).length, 1);
+  assert.equal(observed_tasks.filter((task) => task === failed.task.el_capitan_task_id).length, 1);
   assert.equal(output().match(/terminal_divergence/g)?.length, 2);
 
   const missing = await createBoundRun('missing-local-result', 'none');
@@ -462,7 +462,7 @@ test('terminal engine observations retire only matching current runs and preserv
   assert.equal(unreported.error.code, 'missing_local_result');
   assert.equal(unreported.el_capitan_terminal_status, 'succeeded');
   assert.equal(unreported.output, null);
-  assert.equal(observed_tasks.filter((task) => task === missing.task.task_id).length, 1);
+  assert.equal(observed_tasks.filter((task) => task === missing.task.el_capitan_task_id).length, 1);
   assert.equal(output().match(/"discrepancy":"missing_local_result"/g)?.length, 1);
   assert.deepEqual(await dispatch.scanBoundRuns([alpha.tenant_id], undefined, 1), []);
 
@@ -508,8 +508,8 @@ test('attempt lifecycle rolls back both the state and allocated event sequence o
   const created = await request('/v1/runs', 202, {
     ...auth, headers: { 'Idempotency-Key': 'event-failure' }, body: { agent: inline, input: 'output' },
   });
-  const dependencies = new RunDependencies(database, new RegistryDependencies(database));
-  const state = dependencies.attempt_service;
+  const dependencies = new RunDependencies(database, new ControlPlaneDependencies(database));
+  const state = dependencies.run_attempt_service;
   const task = identity(randomUUID());
   const signal = new AbortController().signal;
   const admitted = await state.admitAttempt(alpha.tenant_id, created.id, 'api', task, signal);

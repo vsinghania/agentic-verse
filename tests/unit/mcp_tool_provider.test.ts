@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ValidationError } from '../../src/lib/app_error.js';
-import { ManagedMcp } from '../../src/mcp_server/adapters/managed_mcp.js';
+import { McpToolProvider } from '../../src/mcp_server/adapters/mcp_tool_provider.js';
 import { McpEgressPolicy } from '../../src/mcp_server/adapters/mcp_egress_policy.js';
 import type { McpServerRecord } from '../../src/mcp_server/mcp_server.types.js';
 import type { McpServerRepositoryInterface } from '../../src/mcp_server/repositories/mcp_server_repository_interface.js';
 import type { ToolRepositoryInterface } from '../../src/tool/repositories/tool_repository_interface.js';
+import { ToolService } from '../../src/tool/tool_service.js';
 import type { ToolWithServerStatus } from '../../src/tool/tool.types.js';
 
 const tenant = { tenant_id: 'tenant', kind: 'customer' as const };
@@ -86,8 +87,8 @@ function setup() {
   };
   const failures: { tool?: Error; server?: Error; credential?: Error } = {};
   const approval = { check: async (origin: string) => origin === 'https://tools.example' };
-  const managed = new ManagedMcp(
-    tools,
+  const managed = new McpToolProvider(
+    new ToolService(tools),
     servers,
     {
       async resolveCredential() {

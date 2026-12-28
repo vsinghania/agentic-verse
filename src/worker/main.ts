@@ -10,34 +10,34 @@ import { logger, Logging } from '../platform/logging/logger.js';
 import { Tracing } from '../platform/tracing/tracing.js';
 
 async function main(): Promise<void> {
-  let config: AppConfig;
+  let app_config: AppConfig;
   let mappings: TenantMapping[];
   try {
     dotenv.config({ quiet: true });
-    config = Config.parse(process.env);
+    app_config = Config.parse(process.env);
     mappings = ElCapitanConfig.parseMappings(process.env, 'worker');
   } catch (error) {
     ProcessLifecycle.rejectConfiguration('Worker', error);
     return;
   }
-  Logging.configure(config.logging.level);
+  Logging.configure(app_config.logging.level);
 
-  const lifecycle = ProcessLifecycle.start('Worker', config.process.shutdown_timeout_ms);
+  const process_lifecycle = ProcessLifecycle.start('Worker', app_config.process.shutdown_timeout_ms);
   let tracing: Tracing | undefined;
   let database: Database | undefined;
   try {
     // Tracing starts before the instrumented modules load.
-    tracing = Tracing.start(config.tracing);
+    tracing = Tracing.start(app_config.tracing);
     const { WorkerBootstrap } = await import('../bootstrap/worker_bootstrap.js');
-    database = Database.create(config.database);
-    const supervisor = new WorkerBootstrap(database, config).createSupervisor(mappings);
+    database = Database.create(app_config.database);
+    const worker_supervisor = new WorkerBootstrap(database, app_config).createSupervisor(mappings);
 
     logger.info({ tenant_count: mappings.length }, 'Worker process started');
-    await supervisor.run(lifecycle.signal);
+    await worker_supervisor.run(process_lifecycle.signal);
   } catch (error) {
-    lifecycle.recordFailure(error);
+    process_lifecycle.recordFailure(error);
   } finally {
-    await lifecycle.close([database, tracing]);
+    await process_lifecycle.close([database, tracing]);
   }
 }
 

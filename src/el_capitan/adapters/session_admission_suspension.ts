@@ -9,7 +9,7 @@ const marker = z.strictObject({
   run_id: z.uuid(),
 });
 
-export class SessionWait {
+export class SessionAdmissionSuspension {
   static get schema(): JsonSchema {
     const schema: unknown = JSON.parse(JSON.stringify(z.toJSONSchema(marker)));
     if (!JsonData.isBounded(schema, 4096) || schema === null || typeof schema !== 'object' || Array.isArray(schema)) {
@@ -39,7 +39,7 @@ export class SessionWait {
     });
   }
 
-  static resumedRun(task: WorkerTask, session_id: string): string | undefined {
+  static readResumedRunId(task: WorkerTask, session_id: string): string | undefined {
     if (task.suspension_count === 0 && !task.pending_resume && task.checkpoint_state === undefined) {
       return;
     }
@@ -54,7 +54,7 @@ export class SessionWait {
     return run_id;
   }
 
-  static async acknowledge(task: WorkerTask, session_id: string, run_id: string, signal: AbortSignal) {
+  static async acknowledgeResume(task: WorkerTask, session_id: string, run_id: string, signal: AbortSignal) {
     if (task.pending_resume) {
       // A later delivery can already have acknowledged the same resume on a previous attempt.
       await task.checkpoint({ state: this.marker(session_id, run_id), consume_resume_input: true }, signal);

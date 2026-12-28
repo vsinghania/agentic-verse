@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { PinnedGraph } from '../../src/agent/agent.types.js';
-import { AttemptControl } from '../../src/runtime/attempt_control.js';
+import { RuntimeExecutionControl } from '../../src/runtime/runtime_execution_control.js';
 import { ExecutionBudget, LocalLimitExceeded } from '../../src/runtime/execution_budget.js';
 import { PermanentRuntimeError } from '../../src/runtime/runtime_error.js';
 import { createGate } from '../support/gate.js';
@@ -16,14 +16,14 @@ function setup() {
     ],
   } as unknown as PinnedGraph;
   const budget = new ExecutionBudget(graph, []);
-  return { execution, budget, control: new AttemptControl(budget, execution.signal) };
+  return { execution, budget, control: new RuntimeExecutionControl(budget, execution.signal) };
 }
 
 test('the first fatal failure stops the attempt and later failures never replace it', async () => {
   const { control } = setup();
   const first = new Error('first');
   control.requireRunning();
-  await assert.rejects(control.track(async () => { throw first; }), (error) => error === first);
+  await assert.rejects(control.trackToolOperation(async () => { throw first; }), (error) => error === first);
   control.recordModelFailure('root-agent', new Error('second'));
   assert.throws(() => control.requireRunning(), (error) => error === first);
 });
@@ -33,7 +33,7 @@ test('a delegate limit becomes parent output and leaves the attempt running', as
   control.recordModelFailure('child-agent', new LocalLimitExceeded());
   assert.equal(control.hasReachedLimit('child-agent'), true);
   assert.equal(control.hasReachedLimit('root-agent'), false);
-  assert.deepEqual(await control.track(async () => { throw new LocalLimitExceeded(); }), {
+  assert.deepEqual(await control.trackToolOperation(async () => { throw new LocalLimitExceeded(); }), {
     error: 'delegation_limit_exceeded',
   });
   control.requireRunning();
@@ -54,16 +54,16 @@ test('drain waits for running operations and the ones they start', async () => {
   const release = createGate();
   const nested_release = createGate();
   let nested: Promise<unknown> | undefined;
-  const failed = assert.rejects(control.track(async () => {
+  const failed = assert.rejects(control.trackToolOperation(async () => {
     await release.promise;
-    nested = control.track(async () => {
+    nested = control.trackToolOperation(async () => {
       await nested_release.promise;
       return 'nested';
     });
     throw new Error('outer failed');
   }));
   let drained = false;
-  const draining = control.drain().then(() => { drained = true; });
+  const draining = control.drainActiveOperations().then(() => { drained = true; });
   release.resolve();
   await failed;
   await new Promise((resolve) => setImmediate(resolve));

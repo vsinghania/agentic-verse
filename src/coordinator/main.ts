@@ -10,34 +10,34 @@ import { logger, Logging } from '../platform/logging/logger.js';
 import { Tracing } from '../platform/tracing/tracing.js';
 
 async function main(): Promise<void> {
-  let config: AppConfig;
+  let app_config: AppConfig;
   let mappings: TenantMapping[];
   try {
     dotenv.config({ quiet: true });
-    config = Config.parse(process.env);
+    app_config = Config.parse(process.env);
     mappings = ElCapitanConfig.parseMappings(process.env, 'coordinator');
   } catch (error) {
     ProcessLifecycle.rejectConfiguration('Coordinator', error);
     return;
   }
-  Logging.configure(config.logging.level);
+  Logging.configure(app_config.logging.level);
 
-  const lifecycle = ProcessLifecycle.start('Coordinator', config.process.shutdown_timeout_ms);
+  const process_lifecycle = ProcessLifecycle.start('Coordinator', app_config.process.shutdown_timeout_ms);
   let tracing: Tracing | undefined;
   let database: Database | undefined;
   try {
     // Tracing starts before the instrumented modules load.
-    tracing = Tracing.start(config.tracing);
+    tracing = Tracing.start(app_config.tracing);
     const { CoordinatorBootstrap } = await import('../bootstrap/coordinator_bootstrap.js');
-    database = Database.create(config.database);
-    const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, lifecycle.signal);
+    database = Database.create(app_config.database);
+    const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, process_lifecycle.signal);
 
     logger.info({ tenant_count: mappings.length }, 'Coordinator started');
-    await coordinator.run(lifecycle.signal);
+    await coordinator.run(process_lifecycle.signal);
   } catch (error) {
-    lifecycle.recordFailure(error);
+    process_lifecycle.recordFailure(error);
   } finally {
-    await lifecycle.close([database, tracing]);
+    await process_lifecycle.close([database, tracing]);
   }
 }
 

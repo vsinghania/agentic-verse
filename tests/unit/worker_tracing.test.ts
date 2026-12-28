@@ -7,8 +7,8 @@ import { InMemorySpanExporter } from '@opentelemetry/sdk-trace';
 import { APIError, WorkflowClient } from 'el-capitan-sdk';
 import type { WorkerTask } from 'el-capitan-sdk';
 
-import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
-import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
+import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
+import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
 import { logger, Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
 
@@ -30,7 +30,7 @@ test('worker execution finishes correlated spans on success, failure, and cancel
   const task: WorkerTask = {
     task_id: 'test-task',
     attempt_id: 'test-attempt',
-    definition: ExecuteDefinition.reference,
+    definition: AgentRunTaskDefinition.reference,
     definition_version_id: 'test-version',
     correlation_id: 'private-correlation-marker',
     input: { kind: 'existing_run', run_id },
@@ -44,7 +44,7 @@ test('worker execution finishes correlated spans on success, failure, and cancel
     max_suspensions: 0,
     async checkpoint() { assert.fail('Unexpected checkpoint'); },
   };
-  const handler = new ExecuteHandler(
+  const handler = new AgentRunTaskHandler(
     tenant_id,
     'test-worker',
     task.definition_version_id,

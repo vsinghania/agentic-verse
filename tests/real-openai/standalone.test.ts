@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { Config } from '../../src/platform/config/config.js';
-import { RunExecution } from '../../src/run/run_execution.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
 import { setupControlPlane } from '../support/control_plane.js';
 
 test('opt-in OpenAI Responses smoke run', { timeout: 45_000 }, async (context) => {
@@ -29,15 +29,15 @@ test('opt-in OpenAI Responses smoke run', { timeout: 45_000 }, async (context) =
       },
     },
   });
-  const deps = new RunDependencies(database, new RegistryDependencies(database));
-  const attempts = deps.attempt_service;
+  const deps = new RunDependencies(database, new ControlPlaneDependencies(database));
+  const attempts = deps.run_attempt_service;
   const runtime = new WorkerBootstrap(database, Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }))
     .createRuntime();
-  const execution = new RunExecution(attempts, runtime);
+  const execution = new RunExecutor(attempts, runtime);
   const result = await execution.executeRun(tenant.context, run.id, 'api', {
     worker_id: 'smoke',
-    task_id: randomUUID(),
-    attempt_id: randomUUID(),
+    el_capitan_task_id: randomUUID(),
+    el_capitan_attempt_id: randomUUID(),
     fencing_token: 1n,
   }, AbortSignal.timeout(30_000));
   assert.equal(result.output, 'OK');

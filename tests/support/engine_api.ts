@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import { WorkflowClient } from 'el-capitan-sdk';
 import type { RegisterTaskDefinitionRequest } from 'el-capitan-sdk';
 
-import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
+import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import type { TenantMapping } from '../../src/el_capitan/el_capitan.types.js';
 
 type Reply = { status: number; body?: unknown };
@@ -61,8 +61,8 @@ export class EngineApi {
 
   // Provisioning captures the exact contract production registers, so the fixture cannot drift from it.
   private async registerDefinitions(): Promise<void> {
-    await ExecuteDefinition.provision(this.client.task_definitions, 1n);
-    await ExecuteDefinition.provision(this.client.task_definitions, 2n);
+    await AgentRunTaskDefinition.provision(this.client.task_definitions, 1n);
+    await AgentRunTaskDefinition.provision(this.client.task_definitions, 2n);
     this.lookups.length = 0;
   }
 

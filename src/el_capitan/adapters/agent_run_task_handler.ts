@@ -8,15 +8,15 @@ import type { JsonValue } from '../../lib/json.types.js';
 import { JsonData } from '../../lib/json_data.js';
 import { logger } from '../../platform/logging/logger.js';
 import { RunDeliveryRejected } from '../../run/run_execution_error.js';
-import type { RunExecutionInterface } from '../../run/run_execution_interface.js';
+import type { RunExecutorInterface } from '../../run/run_executor_interface.js';
 import { run_task_input } from '../../run/run.schemas.js';
 import type { RunCreate, RunSource, RunTaskInput } from '../../run/run.types.js';
 import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
 import type { TenantIdentityLookup } from '../../tenant/tenant_identity_interface.js';
 import type { TenantIdentity } from '../../tenant/tenant.types.js';
 import type { SessionDefinition } from '../el_capitan.types.js';
-import { ExecuteDefinition } from './execute_definition.js';
-import { SessionWait } from './session_wait.js';
+import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
+import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
 const ENGINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_FENCING_TOKEN = 9_223_372_036_854_775_807n;
@@ -28,15 +28,15 @@ type AgentInput = Extract<RunTaskInput, { kind: 'agent' }>;
 type SessionInput = Extract<RunTaskInput, { kind: 'session' }>;
 
 /** Translates one SDK assignment into local run admission and execution, and domain errors into task outcomes. */
-export class ExecuteHandler {
+export class AgentRunTaskHandler {
   constructor(
     private readonly tenant_id: string,
     private readonly worker_id: string,
     private readonly definition_version_id: string,
-    private readonly tenants: TenantIdentityLookup,
-    private readonly tasks: TaskClientInterface,
-    private readonly admission: ExternalRunAdmission,
-    private readonly execution: RunExecutionInterface,
+    private readonly tenant_identity_lookup: TenantIdentityLookup,
+    private readonly task_client: TaskClientInterface,
+    private readonly external_run_admission: ExternalRunAdmission,
+    private readonly run_executor: RunExecutorInterface,
     private readonly session_definition?: SessionDefinition,
   ) {}
 
@@ -100,7 +100,7 @@ export class ExecuteHandler {
   ): Promise<HandlerOutcome> {
     const metadata = await this.readExternalTaskMetadata(task, execution_signal);
     const { kind: _kind, ...create } = input;
-    const resumed_run_id = SessionWait.resumedRun(task, input.session_id);
+    const resumed_run_id = SessionAdmissionSuspension.readResumedRunId(task, input.session_id);
     const { run, waiting } = await this.admitExternalRun(
       tenant,
       task,
@@ -109,10 +109,15 @@ export class ExecuteHandler {
       resumed_run_id,
     );
     if (waiting) {
-      return SessionWait.suspend(task, input.session_id, run.id, this.session_definition?.suspension_timeout_ms);
+      return SessionAdmissionSuspension.suspend(
+        task,
+        input.session_id,
+        run.id,
+        this.session_definition?.suspension_timeout_ms,
+      );
     }
 
-    await SessionWait.acknowledge(task, input.session_id, run.id, execution_signal);
+    await SessionAdmissionSuspension.acknowledgeResume(task, input.session_id, run.id, execution_signal);
     return this.executeRun(tenant, task, run.id, 'el_capitan', execution_signal);
   }
 
@@ -123,14 +128,14 @@ export class ExecuteHandler {
     source: RunSource,
     execution_signal: AbortSignal,
   ): Promise<HandlerOutcome> {
-    const attempt = {
-      task_id: task.task_id,
-      attempt_id: task.attempt_id,
+    const attempt_identity = {
+      el_capitan_task_id: task.task_id,
+      el_capitan_attempt_id: task.attempt_id,
       fencing_token: task.fencing_token,
       worker_id: this.worker_id,
     };
     try {
-      const outcome = await this.execution.executeRun(tenant, run_id, source, attempt, execution_signal);
+      const outcome = await this.run_executor.executeRun(tenant, run_id, source, attempt_identity, execution_signal);
       return WorkerOutcome.success(outcome);
     } catch (error) {
       if (error instanceof RunDeliveryRejected || error instanceof AppError && error.code === 'conflict') {
@@ -142,8 +147,8 @@ export class ExecuteHandler {
 
   private validateAssignment(task: WorkerTask): void {
     const has_safe_ids = ENGINE_ID.test(task.task_id) && ENGINE_ID.test(task.attempt_id);
-    const has_known_definition = ExecuteDefinition.matchesVersion(task, this.definition_version_id, 1n) ||
-      ExecuteDefinition.matchesVersion(task, this.session_definition?.definition_version_id, 2n);
+    const has_known_definition = AgentRunTaskDefinition.matchesVersion(task, this.definition_version_id, 1n) ||
+      AgentRunTaskDefinition.matchesVersion(task, this.session_definition?.definition_version_id, 2n);
     const has_valid_fence = typeof task.fencing_token === 'bigint' &&
       task.fencing_token >= 1n && task.fencing_token <= MAX_FENCING_TOKEN;
     if (!has_safe_ids || !has_known_definition || !has_valid_fence) {
@@ -178,7 +183,7 @@ export class ExecuteHandler {
 
   private async requireTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
     execution_signal.throwIfAborted();
-    const tenant = await this.tenants.findActiveTenant(this.tenant_id);
+    const tenant = await this.tenant_identity_lookup.findActiveTenant(this.tenant_id);
     if (tenant?.kind !== 'customer') {
       throw new PermanentTaskError('Mapped tenant is unavailable');
     }
@@ -187,10 +192,10 @@ export class ExecuteHandler {
 
   /** Confirms with the engine, under the mapped tenant's credentials, that this is the task it assigned. */
   private async readExternalTaskMetadata(task: WorkerTask, execution_signal: AbortSignal): Promise<TaskExecution> {
-    const metadata = await this.tasks.get(task.task_id, { signal: execution_signal });
+    const metadata = await this.task_client.get(task.task_id, { signal: execution_signal });
     const ordinal = task.definition.version === 2n ? 2n : 1n;
     const is_assigned_task = metadata.id === task.task_id && metadata.status === 'running' &&
-      ExecuteDefinition.matchesVersion(metadata, task.definition_version_id, ordinal);
+      AgentRunTaskDefinition.matchesVersion(metadata, task.definition_version_id, ordinal);
     const has_assigned_input = this.isBoundedInput(task.input) && this.isBoundedInput(metadata.input) &&
       JsonData.canonical(metadata.input) === JsonData.canonical(task.input);
     const has_safe_origin = metadata.workflow_run_id === undefined || ENGINE_ID.test(metadata.workflow_run_id);
@@ -209,7 +214,13 @@ export class ExecuteHandler {
     resumed_run_id?: string,
   ) {
     try {
-      return await this.admission.admitExternalRun(tenant, input, task.task_id, workflow_run_id, resumed_run_id);
+      return await this.external_run_admission.admitExternalRun(
+        tenant,
+        input,
+        task.task_id,
+        workflow_run_id,
+        resumed_run_id,
+      );
     } catch (error) {
       if (error instanceof AppError && PERMANENT_ADMISSION_ERRORS.has(error.code)) {
         throw this.permanentFailure('Execute task could not be admitted', error);

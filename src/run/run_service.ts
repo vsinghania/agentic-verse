@@ -33,11 +33,11 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     private readonly tenant_lock: TenantLockInterface,
     private readonly subjects: SubjectServiceInterface,
     private readonly graphs: AgentGraphPinning,
-    private readonly runs: RunRepositoryInterface,
-    private readonly attempts: RunAttemptRepositoryInterface,
-    private readonly invocations: InvocationRepositoryInterface,
-    private readonly outbox: DispatchRepositoryInterface,
-    private readonly sessions: SessionAdmission,
+    private readonly run_repository: RunRepositoryInterface,
+    private readonly run_attempt_repository: RunAttemptRepositoryInterface,
+    private readonly invocation_repository: InvocationRepositoryInterface,
+    private readonly dispatch_repository: DispatchRepositoryInterface,
+    private readonly session_admission: SessionAdmission,
   ) {}
 
   @Transactional((service: RunService) => service.transactions)
@@ -45,7 +45,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     this.requireCustomerTenant(context);
     await this.tenant_lock.acquire(context.tenant_id);
     const request_hash = this.hashRequest(input);
-    const existing = await this.runs.findRunByKey(context.tenant_id, key);
+    const existing = await this.run_repository.findRunByKey(context.tenant_id, key);
     if (existing) {
       if (existing.request_hash !== request_hash) {
         throw new ConflictError('Idempotency-Key has already been used for a different run');
@@ -66,7 +66,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   ) {
     this.requireCustomerTenant(context);
     await this.tenant_lock.acquire(context.tenant_id);
-    const registered = await this.runs.findRunByTask(context.tenant_id, task_id);
+    const registered = await this.run_repository.findRunByTask(context.tenant_id, task_id);
     if (resumed_run_id !== undefined && registered?.run.id !== resumed_run_id) {
       throw new ConflictError('Resume does not identify a registered run');
     }
@@ -114,7 +114,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
 
   @Transactional((service: RunService) => service.transactions)
   async reserveSessionRun(tenant_id: string, run_id: string, task_id?: string) {
-    const run = await this.runs.lockRunState(tenant_id, run_id);
+    const run = await this.run_repository.lockRunState(tenant_id, run_id);
     const session = run?.session;
     if (!run || !session || run.status !== 'QUEUED' || run.el_capitan_terminal_status !== null) {
       return false;
@@ -129,12 +129,12 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
       return true;
     }
     const can_take_slot = session.status === 'OPEN' && session.active_run_id === null && run.entry_node_id === null;
-    if (!can_take_slot || await this.runs.findQueueHead(tenant_id, session.id) !== run.id) {
+    if (!can_take_slot || await this.run_repository.findQueueHead(tenant_id, session.id) !== run.id) {
       return false;
     }
 
-    const { graph, entry_node_id } = await this.sessions.activateRun(session, run.id);
-    await this.runs.setEntryNode(run, entry_node_id);
+    const { graph, entry_node_id } = await this.session_admission.activateRun(session, run.id);
+    await this.run_repository.setEntryNode(run, entry_node_id);
     if (run.source === 'api') {
       await this.enqueueRun(tenant_id, run.id, graph, entry_node_id);
     }
@@ -142,14 +142,14 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   }
 
   async listSessionRuns(context: TenantIdentity, id: string, page: PageQuery) {
-    const session = await this.sessions.getSession(context, id);
-    const rows = await this.runs.listSessionRuns(context.tenant_id, session, page);
+    const session = await this.session_admission.getSession(context, id);
+    const rows = await this.run_repository.listSessionRuns(context.tenant_id, session, page);
     const items = rows.slice(0, page.limit);
     return { items, next_cursor: rows.length > page.limit ? items.at(-1)?.session_sequence ?? null : null };
   }
 
   async getRun(context: TenantIdentity, id: string) {
-    const run = await this.runs.findRunDetail(context.tenant_id, id);
+    const run = await this.run_repository.findRunDetail(context.tenant_id, id);
     if (!run) {
       throw new NotFoundError();
     }
@@ -157,12 +157,12 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   }
 
   async listRuns(context: TenantIdentity, page: PageQuery) {
-    return Pagination.fromRows(await this.runs.listRuns(context.tenant_id, page), page.limit);
+    return Pagination.fromRows(await this.run_repository.listRuns(context.tenant_id, page), page.limit);
   }
 
   async listInvocations(context: TenantIdentity, id: string, kind: InvocationKind, page: PageQuery) {
     const run = await this.requireRun(context, id);
-    const rows = await this.invocations.list(run, kind, page);
+    const rows = await this.invocation_repository.list(run, kind, page);
     return Pagination.fromRows(rows.map((row) => {
       if (row.kind === 'tool') {
         const { binding_hash: _binding, ...tool } = row;
@@ -173,16 +173,16 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   }
 
   async readEvents(context: TenantIdentity, id: string, after: bigint) {
-    const run = await this.runs.findRun(context.tenant_id, id);
+    const run = await this.run_repository.findRun(context.tenant_id, id);
     if (!run) {
       throw new NotFoundError();
     }
-    const events = await this.runs.listEvents(context.tenant_id, id, after, 50);
+    const events = await this.run_repository.listEvents(context.tenant_id, id, after, 50);
     return { events, terminal: run.status === 'SUCCEEDED' || run.status === 'FAILED' };
   }
 
   private async requireRun(context: TenantIdentity, id: string) {
-    if (!await this.runs.findRun(context.tenant_id, id)) {
+    if (!await this.run_repository.findRun(context.tenant_id, id)) {
       throw new NotFoundError();
     }
     return { tenant_id: context.tenant_id, id };
@@ -190,7 +190,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
 
   async listAttempts(context: TenantIdentity, id: string, page: AttemptPage) {
     await this.requireRun(context, id);
-    const rows = await this.attempts.listAttempts(context.tenant_id, id, page);
+    const rows = await this.run_attempt_repository.listAttempts(context.tenant_id, id, page);
     const items = rows.slice(0, page.limit);
     return { items, next_cursor: rows.length > page.limit ? items.at(-1)?.attempt_number ?? null : null };
   }
@@ -211,15 +211,15 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     const run = 'session_id' in input
       ? await this.registerSessionTurn(record, input.session_id)
       : await this.createStandaloneRun(context, record, input);
-    await this.runs.appendRunEvent(identity, 'run.queued');
+    await this.run_repository.appendRunEvent(identity, 'run.queued');
     return run;
   }
 
   // The turn takes its FIFO place now. Its graph entry and dispatch wait for the session slot.
   private async registerSessionTurn(record: RunRegistration, session_id: string): Promise<RunView> {
-    const session = await this.sessions.lockSession({ tenant_id: record.tenant_id, id: session_id });
-    const session_sequence = await this.sessions.allocateSequence(session);
-    return this.runs.createRun({
+    const session = await this.session_admission.lockSession({ tenant_id: record.tenant_id, id: session_id });
+    const session_sequence = await this.session_admission.allocateSequence(session);
+    return this.run_repository.createRun({
       ...record,
       session_id: session.id,
       session_sequence,
@@ -236,7 +236,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
       ? undefined
       : await this.subjects.resolveSubject(context, input.subject_external_ref);
     const graph = await this.graphs.pinAgentGraph(context, input.agent);
-    const run = await this.runs.createRun({ ...record, graph, subject_id: subject?.id ?? null });
+    const run = await this.run_repository.createRun({ ...record, graph, subject_id: subject?.id ?? null });
     if (record.source === 'api') {
       await this.enqueueRun(context.tenant_id, run.id, graph, graph.entry_node_id);
     }
@@ -249,7 +249,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
       throw new Error('Missing entry node');
     }
     const limits = entry.limits;
-    await this.outbox.enqueue(tenant_id, run_id, {
+    await this.dispatch_repository.enqueue(tenant_id, run_id, {
       max_attempts: limits.max_attempts ?? 3,
       max_suspensions: 0,
       attempt_timeout_ms: limits.attempt_timeout_ms ?? limits.timeout_ms ?? 30_000,

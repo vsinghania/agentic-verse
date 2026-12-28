@@ -5,10 +5,11 @@ import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, UnauthenticatedError, ValidationError } from '../lib/app_error.js';
 import type { TenantRepositoryInterface } from './repositories/tenant_repository_interface.js';
-import type { TenantContext, TenantKeyInput } from './tenant.types.js';
+import type { TenantIdentityLookup } from './tenant_identity_interface.js';
+import type { TenantContext, TenantIdentity, TenantKeyInput } from './tenant.types.js';
 import type { TenantServiceInterface } from './tenant_service_interface.js';
 
-export class TenantService implements TenantServiceInterface {
+export class TenantService implements TenantServiceInterface, TenantIdentityLookup {
   constructor(private readonly repository: TenantRepositoryInterface) {}
 
   async provisionTenant(name: string, kind: TenantContext['kind']) {
@@ -38,6 +39,10 @@ export class TenantService implements TenantServiceInterface {
       throw new UnauthenticatedError();
     }
     return context;
+  }
+
+  findActiveTenant(tenant_id: string): Promise<TenantIdentity | undefined> {
+    return this.repository.findActiveTenant(tenant_id);
   }
 
   async issueKey(context: TenantContext, input: TenantKeyInput) {

@@ -5,12 +5,12 @@ import type { TestContext } from 'node:test';
 
 import { eq, sql } from 'drizzle-orm';
 
-import { RegistryDependencies } from '../../src/bootstrap/registry_dependencies.js';
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { Id } from '../../src/lib/id.js';
 import { raw_run_events, run_attempts, runs } from '../../src/run/repositories/run.schema.js';
 import type { AttemptOwner, RunError } from '../../src/run/run.types.js';
-import { RunExecution } from '../../src/run/run_execution.js';
+import { RunExecutor } from '../../src/run/run_executor.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
@@ -28,8 +28,8 @@ const agent = {
 };
 const failure: RunError = { code: 'runtime_failed', message: 'The runtime attempt failed' };
 const identity = (task_id: string, fencing_token = 1n) => ({
-  task_id,
-  attempt_id: randomUUID(),
+  el_capitan_task_id: task_id,
+  el_capitan_attempt_id: randomUUID(),
   worker_id: randomUUID(),
   fencing_token,
 });
@@ -39,17 +39,17 @@ async function setup(context: TestContext) {
   const { database, provision } = plane;
   const alpha = await provision('customer', 'Alpha');
   const signal = AbortSignal.timeout(20_000);
-  const a = new RunDependencies(database, new RegistryDependencies(database));
-  const b = new RunDependencies(database, new RegistryDependencies(database));
+  const a = new RunDependencies(database, new ControlPlaneDependencies(database));
+  const b = new RunDependencies(database, new ControlPlaneDependencies(database));
 
   async function register(input = 'input', tenant = alpha) {
     const task = randomUUID();
-    const { run } = await a.admission.admitExternalRun(tenant.context, { agent, input }, task, undefined);
+    const { run } = await a.run_service.admitExternalRun(tenant.context, { agent, input }, task, undefined);
     return { id: run.id, task };
   }
 
   async function admit(run: { id: string; task: string }, fence = 1n, tenant = alpha): Promise<AttemptOwner> {
-    const admitted = await a.attempt_service.admitAttempt(
+    const admitted = await a.run_attempt_service.admitAttempt(
       tenant.tenant_id, run.id, 'el_capitan', identity(run.task, fence), signal,
     );
     assert.equal(admitted.kind, 'admitted');
@@ -57,18 +57,18 @@ async function setup(context: TestContext) {
   }
 
   async function snapshot(id: string) {
-    const bound = (await a.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 50)).find((row) => row.id === id);
+    const bound = (await a.run_dispatch_service.scanBoundRuns([alpha.tenant_id], undefined, 50)).find((row) => row.id === id);
     assert.ok(bound);
     return bound;
   }
 
   // One completed tool call, with its agent and a model call still in flight.
   async function startInvocations(owner: AttemptOwner) {
-    const recorder = a.attempt_service.createRecorder(owner, signal);
+    const recorder = a.run_attempt_service.createInvocationRecorder(owner, signal);
     const agent_id = Id.generate();
     const tool_id = Id.generate();
     const model_id = Id.generate();
-    await recorder.start(agent_id, {
+    await recorder.recordInvocationStart(agent_id, {
       kind: 'agent',
       node_id: 'root',
       parent_id: null,
@@ -77,7 +77,7 @@ async function setup(context: TestContext) {
       origin_tool_id: null,
       input: 'input',
     });
-    await recorder.start(tool_id, {
+    await recorder.recordInvocationStart(tool_id, {
       kind: 'tool',
       name: 'lookup',
       node_id: 'root',
@@ -91,8 +91,8 @@ async function setup(context: TestContext) {
       retry_of: null,
       binding_hash: null,
     });
-    await recorder.finish('tool', tool_id, { status: 'COMPLETED', output: 'found' });
-    await recorder.start(model_id, { kind: 'model', node_id: 'root', parent_id: agent_id, model: 'fixture', input: {} });
+    await recorder.recordInvocationOutcome('tool', tool_id, { status: 'COMPLETED', output: 'found' });
+    await recorder.recordInvocationStart(model_id, { kind: 'model', node_id: 'root', parent_id: agent_id, model: 'fixture', input: {} });
     return { recorder, model_id };
   }
 
@@ -100,7 +100,7 @@ async function setup(context: TestContext) {
     const page = { limit: 10 };
     const rows = [];
     for (const kind of ['agent', 'tool', 'model'] as const) {
-      rows.push(...await a.admission.listInvocations(alpha.context, id, kind, page).then((result) => result.items));
+      rows.push(...await a.run_service.listInvocations(alpha.context, id, kind, page).then((result) => result.items));
     }
     return rows;
   }
@@ -110,7 +110,7 @@ async function setup(context: TestContext) {
   }
 
   async function readEvents(id: string) {
-    return (await a.runs.listEvents(alpha.tenant_id, id, 0n, 100)).map((event) => event.event_type);
+    return (await a.run_repository.listEvents(alpha.tenant_id, id, 0n, 100)).map((event) => event.event_type);
   }
 
   async function readState(id: string) {
@@ -141,10 +141,10 @@ test('engine success without a local result fails queued and retrying standalone
   const { a, b, alpha, signal, register, snapshot, readEvents, admit } = await setup(context);
   const queued = await register();
   const bound = await snapshot(queued.id);
-  const outcomes = await Promise.all([a.dispatch.reconcile(bound, 'succeeded'), b.dispatch.reconcile(bound, 'succeeded')]);
+  const outcomes = await Promise.all([a.run_dispatch_service.reconcile(bound, 'succeeded'), b.run_dispatch_service.reconcile(bound, 'succeeded')]);
   assert.deepEqual(outcomes.filter(Boolean), ['missing_local_result']);
-  assert.equal(await a.dispatch.reconcile(bound, 'succeeded'), undefined);
-  const failed = await a.admission.getRun(alpha.context, queued.id);
+  assert.equal(await a.run_dispatch_service.reconcile(bound, 'succeeded'), undefined);
+  const failed = await a.run_service.getRun(alpha.context, queued.id);
   assert.equal(failed.status, 'FAILED');
   assert.equal(failed.session_id, null);
   assert.equal(failed.error?.code, 'missing_local_result');
@@ -154,15 +154,15 @@ test('engine success without a local result fails queued and retrying standalone
   assert.deepEqual(await readEvents(queued.id), ['run.queued', 'run.failed']);
 
   const retrying = await register('exhaust');
-  const execution = new RunExecution(a.attempt_service, new RuntimeFixture());
+  const execution = new RunExecutor(a.run_attempt_service, new RuntimeFixture());
   const before_attempt = await snapshot(retrying.id);
   await assert.rejects(execution.executeRun(alpha.context, retrying.id, 'el_capitan', identity(retrying.task), signal));
-  assert.equal(await a.dispatch.reconcile(before_attempt, 'succeeded'), undefined);
+  assert.equal(await a.run_dispatch_service.reconcile(before_attempt, 'succeeded'), undefined);
   const between_attempts = await snapshot(retrying.id);
   assert.equal(between_attempts.status, 'RETRYING');
-  assert.equal(await a.dispatch.reconcile(between_attempts, 'succeeded'), 'missing_local_result');
+  assert.equal(await a.run_dispatch_service.reconcile(between_attempts, 'succeeded'), 'missing_local_result');
   assert.deepEqual(await readEvents(retrying.id), ['run.queued', 'attempt.started', 'attempt.failed', 'run.failed']);
-  const [attempt] = await a.attempts.listAttempts(alpha.tenant_id, retrying.id, { limit: 5 });
+  const [attempt] = await a.run_attempt_repository.listAttempts(alpha.tenant_id, retrying.id, { limit: 5 });
   assert.equal(attempt?.status, 'FAILED');
   assert.equal(attempt?.error?.code, 'runtime_failed');
 
@@ -170,11 +170,11 @@ test('engine success without a local result fails queued and retrying standalone
   await assert.rejects(execution.executeRun(alpha.context, replaced.id, 'el_capitan', identity(replaced.task), signal));
   const stale = await snapshot(replaced.id);
   await admit(replaced, 2n);
-  assert.equal(await a.dispatch.reconcile(stale, 'succeeded'), undefined);
-  const current = await a.admission.getRun(alpha.context, replaced.id);
+  assert.equal(await a.run_dispatch_service.reconcile(stale, 'succeeded'), undefined);
+  const current = await a.run_service.getRun(alpha.context, replaced.id);
   assert.equal(current.status, 'RUNNING');
   assert.equal(current.el_capitan_terminal_status, null);
-  assert.deepEqual((await a.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 50)).map((row) => row.id), [replaced.id]);
+  assert.deepEqual((await a.run_dispatch_service.scanBoundRuns([alpha.tenant_id], undefined, 50)).map((row) => row.id), [replaced.id]);
 });
 
 test('engine success without a local result abandons the running attempt atomically and rejects its late writes', async (context) => {
@@ -188,11 +188,11 @@ test('engine success without a local result abandons the running attempt atomica
   const bound = await snapshot(run.id);
   const before = await readState(run.id);
   for (const event_type of ['model.unknown', 'attempt.abandoned', 'run.failed']) {
-    await rejectingEvent(event_type, () => a.dispatch.reconcile(bound, 'succeeded'));
+    await rejectingEvent(event_type, () => a.run_dispatch_service.reconcile(bound, 'succeeded'));
     assert.deepEqual(await readState(run.id), before, event_type);
   }
 
-  const outcomes = await Promise.all([a.dispatch.reconcile(bound, 'succeeded'), b.dispatch.reconcile(bound, 'succeeded')]);
+  const outcomes = await Promise.all([a.run_dispatch_service.reconcile(bound, 'succeeded'), b.run_dispatch_service.reconcile(bound, 'succeeded')]);
   assert.deepEqual(outcomes.filter(Boolean), ['missing_local_result']);
   assert.deepEqual((await readEvents(run.id)).slice(before.events.length), [
     'agent.unknown', 'model.unknown', 'attempt.abandoned', 'run.failed',
@@ -200,21 +200,21 @@ test('engine success without a local result abandons the running attempt atomica
   assert.deepEqual(await readStatuses(run.id), { agent: 'UNKNOWN', tool: 'COMPLETED', model: 'UNKNOWN' });
   const findTool = (rows: Awaited<ReturnType<typeof readInvocations>>) => rows.find((row) => row.kind === 'tool');
   assert.deepEqual(findTool(await readInvocations(run.id)), findTool(before.invocations));
-  assert.equal((await a.attempts.listAttempts(alpha.tenant_id, run.id, { limit: 5 }))[0]?.status, 'ABANDONED');
+  assert.equal((await a.run_attempt_repository.listAttempts(alpha.tenant_id, run.id, { limit: 5 }))[0]?.status, 'ABANDONED');
 
   const terminal = await readState(run.id);
   const result = { output: 'late', final_node_id: 'root' };
-  await assert.rejects(recorder.finish('model', model_id, { status: 'COMPLETED', output: 'late' }), RunOwnershipLost);
-  await assert.rejects(a.attempt_service.commitSuccess(owner, result, signal), RunOwnershipLost);
-  await assert.rejects(a.attempt_service.commitFailure(owner, failure, false, signal), RunOwnershipLost);
+  await assert.rejects(recorder.recordInvocationOutcome('model', model_id, { status: 'COMPLETED', output: 'late' }), RunOwnershipLost);
+  await assert.rejects(a.run_attempt_service.commitSuccess(owner, result, signal), RunOwnershipLost);
+  await assert.rejects(a.run_attempt_service.commitFailure(owner, failure, false, signal), RunOwnershipLost);
   await assert.rejects(
-    a.attempt_service.admitAttempt(alpha.tenant_id, run.id, 'el_capitan', identity(run.task, 2n), signal),
+    a.run_attempt_service.admitAttempt(alpha.tenant_id, run.id, 'el_capitan', identity(run.task, 2n), signal),
     RunDeliveryRejected,
   );
   assert.deepEqual(await readState(run.id), terminal);
   assert.equal(terminal.run?.status, 'FAILED');
   assert.equal(terminal.run?.output, null);
-  assert.deepEqual(await a.dispatch.scanBoundRuns([alpha.tenant_id], undefined, 5), []);
+  assert.deepEqual(await a.run_dispatch_service.scanBoundRuns([alpha.tenant_id], undefined, 5), []);
 });
 
 test('every attempt outcome shares one finalization policy and rolls back as a whole', async (context) => {
@@ -228,10 +228,10 @@ test('every attempt outcome shares one finalization policy and rolls back as a w
   await startInvocations(failed_owner);
   const running = await readState(failed.id);
   for (const event_type of ['agent.unknown', 'attempt.failed']) {
-    await rejectingEvent(event_type, () => a.attempt_service.commitFailure(failed_owner, failure, false, signal));
+    await rejectingEvent(event_type, () => a.run_attempt_service.commitFailure(failed_owner, failure, false, signal));
     assert.deepEqual(await readState(failed.id), running, event_type);
   }
-  await a.attempt_service.commitFailure(failed_owner, failure, false, signal);
+  await a.run_attempt_service.commitFailure(failed_owner, failure, false, signal);
   assert.deepEqual(await readStatuses(failed.id), unknown);
   assert.deepEqual((await readEvents(failed.id)).slice(running.events.length), [
     'agent.unknown', 'model.unknown', 'attempt.failed',
@@ -253,9 +253,9 @@ test('every attempt outcome shares one finalization policy and rolls back as a w
   await startInvocations(owner);
   const pending = await readState(succeeded.id);
   const result = { output: 'answer', final_node_id: 'root', streamed: true, usage: { total_tokens: 2 } };
-  await rejectingEvent('attempt.succeeded', () => a.attempt_service.commitSuccess(owner, result, signal));
+  await rejectingEvent('attempt.succeeded', () => a.run_attempt_service.commitSuccess(owner, result, signal));
   assert.deepEqual(await readState(succeeded.id), pending);
-  await a.attempt_service.commitSuccess(owner, result, signal);
+  await a.run_attempt_service.commitSuccess(owner, result, signal);
   const committed = await readState(succeeded.id);
   assert.deepEqual(committed.invocations, pending.invocations);
   assert.deepEqual(committed.events.slice(pending.events.length), ['text.final', 'attempt.succeeded', 'run.succeeded']);
@@ -267,7 +267,7 @@ test('single and batched raw events share one limit per attempt and fail without
   const { a, database, alpha, provision, signal, register, admit, readEvents } = await setup(context);
   const run = await register();
   const owner = await admit(run);
-  const recorder = a.attempt_service.createRecorder(owner, signal);
+  const recorder = a.run_attempt_service.createInvocationRecorder(owner, signal);
   let observed = 0;
 
   function observe(count: number) {
@@ -275,12 +275,12 @@ test('single and batched raw events share one limit per attempt and fail without
   }
 
   function flush(count: number, text = '') {
-    return recorder.flush({ runtime: 'openai_agents', model_id: randomUUID(), events: observe(count), text });
+    return recorder.recordStreamBatch({ runtime: 'openai_agents', model_id: randomUUID(), events: observe(count), text });
   }
 
   function record(target = owner) {
     const event = { runtime: 'codex' as const, event_type: 'fixture.single', payload: { index: ++observed } };
-    return a.attempt_service.recordNativeEvent(target, event, signal);
+    return a.run_attempt_service.recordNativeEvent(target, event, signal);
   }
 
   async function read(attempt_id = owner.local_attempt_id) {
@@ -297,7 +297,7 @@ test('single and batched raw events share one limit per attempt and fail without
   await flush(0);
   assert.equal((await read()).next, 103n);
   const oversized = [...observe(2), { event_type: 'fixture.oversized', payload: 'x'.repeat(9000) }];
-  await assert.rejects(recorder.flush({ runtime: 'openai_agents', model_id: randomUUID(), events: oversized, text: 'x' }));
+  await assert.rejects(recorder.recordStreamBatch({ runtime: 'openai_agents', model_id: randomUUID(), events: oversized, text: 'x' }));
   assert.equal((await read()).next, 103n);
   assert.equal((await read()).rows.length, 102);
   observed -= 2;

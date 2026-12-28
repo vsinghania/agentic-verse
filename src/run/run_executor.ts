@@ -5,13 +5,13 @@ import { runtime_observation, runtime_result } from '../runtime/runtime.schemas.
 import type { RuntimeKind, RuntimeObservation, RuntimeRequest, RuntimeResult } from '../runtime/runtime.types.js';
 import type { TenantIdentity } from '../tenant/tenant.types.js';
 import type { AttemptIdentity, AttemptOwner, RunError, RunRecord, RunSource } from './run.types.js';
-import type { RunAttemptInterface } from './run_attempt_interface.js';
+import type { RunAttemptServiceInterface } from './run_attempt_service_interface.js';
 import { RunDeliveryRejected, RunOwnershipLost } from './run_execution_error.js';
-import type { RunExecutionInterface } from './run_execution_interface.js';
+import type { RunExecutorInterface } from './run_executor_interface.js';
 
 /** Admits, executes and commits one fenced attempt. The caller reports success only after the result commits. */
-export class RunExecution implements RunExecutionInterface {
-  constructor(private readonly attempts: RunAttemptInterface, private readonly runtime: RuntimeAdapter) {}
+export class RunExecutor implements RunExecutorInterface {
+  constructor(private readonly run_attempt_service: RunAttemptServiceInterface, private readonly runtime_adapter: RuntimeAdapter) {}
 
   async executeRun(
     context: TenantIdentity,
@@ -21,7 +21,7 @@ export class RunExecution implements RunExecutionInterface {
     execution_signal: AbortSignal,
   ): Promise<{ run_id: string; output: JsonValue }> {
     execution_signal.throwIfAborted();
-    const admitted = await this.attempts.admitAttempt(context.tenant_id, run_id, source, identity, execution_signal);
+    const admitted = await this.run_attempt_service.admitAttempt(context.tenant_id, run_id, source, identity, execution_signal);
     if (admitted.kind === 'stored') {
       return { run_id, output: admitted.output };
     }
@@ -54,7 +54,7 @@ export class RunExecution implements RunExecutionInterface {
       throw error;
     }
     const permanent = error instanceof PermanentRuntimeError;
-    await this.attempts.commitFailure(owner, this.classifyFailure(error), permanent, execution_signal);
+    await this.run_attempt_service.commitFailure(owner, this.classifyFailure(error), permanent, execution_signal);
     if (permanent) {
       throw new RunDeliveryRejected({ cause: error });
     }
@@ -68,11 +68,11 @@ export class RunExecution implements RunExecutionInterface {
     execution_signal: AbortSignal,
   ): Promise<JsonValue> {
     try {
-      await this.attempts.commitSuccess(owner, result, execution_signal);
+      await this.run_attempt_service.commitSuccess(owner, result, execution_signal);
       return result.output;
     } catch (error) {
       execution_signal.throwIfAborted();
-      const stored = await this.attempts.readCommittedResult(owner);
+      const stored = await this.run_attempt_service.readCommittedResult(owner);
       if (stored) {
         return stored.output;
       }
@@ -91,7 +91,7 @@ export class RunExecution implements RunExecutionInterface {
     if (!entry) {
       throw new Error('Pinned entry node is missing');
     }
-    const history = run.session_id ? await this.attempts.readPriorTurns(run, execution_signal) : undefined;
+    const history = run.session_id ? await this.run_attempt_service.readCommittedSessionTurns(run, execution_signal) : undefined;
     execution_signal.throwIfAborted();
 
     const request: RuntimeRequest = {
@@ -100,14 +100,14 @@ export class RunExecution implements RunExecutionInterface {
       input: run.input,
       ...(history ? { history } : {}),
     };
-    return this.runtime.execute(request, {
+    return this.runtime_adapter.execute(request, {
       tenant,
       tenant_id: run.tenant_id,
       subject_id: run.subject_id,
       run_id: run.id,
       attempt_id: owner.local_attempt_id,
       attempt_number: owner.attempt_number,
-      recorder: this.attempts.createRecorder(owner, execution_signal),
+      recorder: this.run_attempt_service.createInvocationRecorder(owner, execution_signal),
       execution_signal,
       recordNativeEvent: (event) => this.recordObservation(owner, entry.runtime.kind, event, execution_signal),
     });
@@ -147,7 +147,7 @@ export class RunExecution implements RunExecutionInterface {
         payload[key] = value;
       }
     }
-    await this.attempts.recordNativeEvent(owner, { runtime, event_type: parsed.data.event_type, payload }, execution_signal);
+    await this.run_attempt_service.recordNativeEvent(owner, { runtime, event_type: parsed.data.event_type, payload }, execution_signal);
   }
 
   private classifyFailure(error: unknown): RunError {

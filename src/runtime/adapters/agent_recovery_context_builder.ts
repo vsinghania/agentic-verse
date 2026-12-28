@@ -2,10 +2,10 @@ import type { PinnedNode } from '../../agent/agent.types.js';
 import type { Invocation } from '../invocation.types.js';
 import { PermanentRuntimeError } from '../runtime_error.js';
 
-export class RecoveryContext {
-  constructor(private readonly attempt_number: number, private readonly history: Invocation[]) {}
+export class AgentRecoveryContextBuilder {
+  constructor(private readonly attempt_number: number, private readonly invocation_history: Invocation[]) {}
 
-  instructions(node: PinnedNode): string {
+  buildInstructions(node: PinnedNode): string {
     const instructions = node.instruction_policies.map((policy) => policy.instructions);
     instructions.push(node.instructions);
     if (this.attempt_number > 1) {
@@ -18,11 +18,11 @@ export class RecoveryContext {
     return instructions.join('\n\n');
   }
 
-  input(node: PinnedNode, input: string): string {
+  buildInput(node: PinnedNode, input: string): string {
     if (this.attempt_number === 1) {
       return input;
     }
-    const facts = this.history.filter((row) => row.node_id === node.node_id).map((row) => ({
+    const facts = this.invocation_history.filter((row) => row.node_id === node.node_id).map((row) => ({
       attempt_id: row.attempt_id,
       invocation: row.id,
       parent: row.parent_id,

@@ -38,7 +38,7 @@ export class RunAttemptRepository implements RunAttemptRepositoryInterface {
       tenant_id: run.tenant_id,
       run_id: run.id,
       attempt_number: ordinal,
-      el_capitan_attempt_id: identity.attempt_id,
+      el_capitan_attempt_id: identity.el_capitan_attempt_id,
       fencing_token: identity.fencing_token,
       worker_id: identity.worker_id,
     }).onConflictDoNothing({

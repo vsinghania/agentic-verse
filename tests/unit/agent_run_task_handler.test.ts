@@ -8,8 +8,8 @@ import { InMemorySpanExporter } from '@opentelemetry/sdk-trace';
 import { PermanentTaskError } from 'el-capitan-sdk';
 import type { TaskClientInterface, TaskExecution, WorkerTask } from 'el-capitan-sdk';
 
-import { ExecuteDefinition } from '../../src/el_capitan/adapters/execute_definition.js';
-import { ExecuteHandler } from '../../src/el_capitan/adapters/execute_handler.js';
+import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
+import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../src/lib/app_error.js';
 import { Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
@@ -30,8 +30,8 @@ const agent = {
   input: 'go',
 } as const;
 const session = { kind: 'session', session_id, input: 'go' } as const;
-const v1 = { definition: ExecuteDefinition.reference, definition_version_id: V1 };
-const v2 = { definition: ExecuteDefinition.session_reference, definition_version_id: V2 };
+const v1 = { definition: AgentRunTaskDefinition.reference, definition_version_id: V1 };
+const v2 = { definition: AgentRunTaskDefinition.session_reference, definition_version_id: V2 };
 
 function setup(context: TestContext) {
   const exporter = new InMemorySpanExporter();
@@ -70,7 +70,7 @@ function setup(context: TestContext) {
     async listAttempts() { assert.fail('Unexpected attempt list'); },
   };
   const mapped_tenant = randomUUID();
-  const handler = new ExecuteHandler(
+  const handler = new AgentRunTaskHandler(
     mapped_tenant,
     'test-worker',
     V1,
@@ -155,7 +155,7 @@ test('an API run executes without an engine round trip or external admission', a
     behavior.tenant,
     run_id,
     'api',
-    { task_id: 'task', attempt_id: 'attempt', fencing_token: 7n, worker_id: 'test-worker' },
+    { el_capitan_task_id: 'task', el_capitan_attempt_id: 'attempt', fencing_token: 7n, worker_id: 'test-worker' },
     signal,
   ]]);
 });

@@ -96,8 +96,8 @@ export interface RawEventBatch {
 }
 
 export interface AttemptIdentity {
-  task_id: string;
-  attempt_id: string;
+  el_capitan_task_id: string;
+  el_capitan_attempt_id: string;
   fencing_token: bigint;
   worker_id: string;
 }

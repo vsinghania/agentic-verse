@@ -31,7 +31,7 @@ const usage = z.object({
   total_tokens: index.optional(),
 });
 
-export class ModelDiagnostics {
+export class OpenAiModelDiagnostics {
   // Only select correlation and lifecycle fields. Provider metadata can include headers and private payloads.
   static project(event: StreamEvent): Record<string, JsonValue> {
     if (event.type === 'response_done') {
