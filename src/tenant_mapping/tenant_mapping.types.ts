@@ -39,7 +39,14 @@ export interface TenantMappingChange {
   credentials?: { endpoint: string; value: JsonValue };
 }
 
-export interface ActiveTenantMapping {
-  tenant: TenantIdentity;
+/**
+ * What one mapping allows now. An operator disabling the mapping is not the same as the tenant losing its access, so
+ * the two are reported separately.
+ */
+export interface TenantMappingAuthority {
+  /** Whether the mapping itself is enabled. */
+  mapping_active: boolean;
+  /** Absent while the local tenant is disabled or is not a customer. */
+  tenant: TenantIdentity | undefined;
   revision: bigint;
 }

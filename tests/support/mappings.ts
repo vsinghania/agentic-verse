@@ -32,6 +32,7 @@ export function createMapping(tenant_id: string, overrides: Partial<ElCapitanMap
 /** A mapping source whose stored state a test changes directly. */
 export class MappingSource implements ElCapitanMappingLookup {
   private readonly entries = new Map<string, ElCapitanMappingEntry>();
+  readonly disabled_tenants = new Set<string>();
   load_count = 0;
   before_load: () => Promise<void> | void = () => undefined;
 
@@ -55,11 +56,14 @@ export class MappingSource implements ElCapitanMappingLookup {
     return Array.from(this.entries.values());
   }
 
-  async findActiveMapping(id: string) {
+  async findAuthority(id: string) {
     const entry = this.entries.get(id);
-    return entry?.enabled
-      ? { tenant: { tenant_id: entry.tenant_id, kind: 'customer' as const }, revision: entry.revision }
-      : undefined;
+    if (!entry) {
+      return undefined;
+    }
+    const { tenant_id, revision, enabled } = entry;
+    const tenant = this.disabled_tenants.has(tenant_id) ? undefined : { tenant_id, kind: 'customer' as const };
+    return { mapping_active: enabled, tenant, revision };
   }
 }
 

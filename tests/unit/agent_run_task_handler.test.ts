@@ -45,12 +45,19 @@ function setup(context: TestContext) {
   const admissions: unknown[][] = [];
   const behavior: {
     tenant: TenantIdentity | undefined;
+    mapping_active: boolean;
     revision: bigint;
     waiting: boolean;
     metadata: Partial<TaskExecution>;
     admission_error?: Error;
     execution_error?: Error;
-  } = { tenant: { tenant_id: randomUUID(), kind: 'customer' }, revision: 1n, waiting: false, metadata: {} };
+  } = {
+    tenant: { tenant_id: randomUUID(), kind: 'customer' },
+    mapping_active: true,
+    revision: 1n,
+    waiting: false,
+    metadata: {},
+  };
   let current: WorkerTask | undefined;
 
   const tasks: TaskClientInterface = {
@@ -80,10 +87,10 @@ function setup(context: TestContext) {
     'test-worker',
     {
       async loadMappings() { assert.fail('Unexpected mapping refresh'); },
-      async findActiveMapping(id) {
+      async findAuthority(id) {
         calls.push('tenant');
         assert.equal(id, mapping.id);
-        return behavior.tenant && { tenant: behavior.tenant, revision: behavior.revision };
+        return { tenant: behavior.tenant, mapping_active: behavior.mapping_active, revision: behavior.revision };
       },
     },
     tasks,
@@ -107,7 +114,7 @@ function setup(context: TestContext) {
         return { run_id, output: 'done' };
       },
     },
-    { retire: () => { calls.push('retire'); }, refresh_ms: 1 },
+    () => { calls.push('retire'); },
   );
 
   async function handle(overrides: Partial<WorkerTask>, signal = new AbortController().signal) {
@@ -246,11 +253,26 @@ test('a newer revision retires the worker but still runs the assignment', async 
   assert.deepEqual(calls, ['tenant', 'retire', 'execute']);
 });
 
-test('a disabled mapping retires the worker and returns the assignment as retryable', async (context) => {
+test('a disabled mapping retires the worker but still runs the last allowed attempt', async (context) => {
   const { behavior, calls, handle } = setup(context);
+  behavior.mapping_active = false;
+  behavior.revision = 2n;
+  const last_attempt = { max_attempts: 1 };
+  assert.equal((await handle(last_attempt)).kind, 'success');
+  assert.deepEqual(calls, ['tenant', 'retire', 'execute']);
+  assert.equal((await handle({ ...last_attempt, input: agent })).kind, 'success');
+  assert.deepEqual(calls, ['tenant', 'retire', 'metadata', 'admit', 'execute']);
+  behavior.waiting = true;
+  assert.equal((await handle({ ...v2, ...last_attempt, input: session })).kind, 'suspension');
+});
+
+test('a disabled tenant is refused, whether or not its mapping is active', async (context) => {
+  const { behavior, rejectPermanently } = setup(context);
   behavior.tenant = undefined;
-  await assert.rejects(handle({ input: agent }), (error) => !(error instanceof PermanentTaskError));
-  assert.deepEqual(calls, ['tenant', 'retire']);
+  for (const mapping_active of [true, false]) {
+    behavior.mapping_active = mapping_active;
+    await rejectPermanently({ input: agent }, ['tenant', 'retire']);
+  }
 });
 
 test('only definitive domain errors become permanent and every span ends', async (context) => {

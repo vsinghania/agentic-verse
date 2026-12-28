@@ -395,12 +395,12 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const beta_client = ElCapitanClient.create(beta_config.credentials);
   const alpha_worker_id = `test-${randomUUID()}`;
   const beta_worker_id = `test-${randomUUID()}`;
-  const retirement = { retire() { assert.fail('Unexpected retirement'); }, refresh_ms: 1 };
+  const retireWorker = () => assert.fail('Unexpected retirement');
   const first_handler = new AgentRunTaskHandler(
-    alpha_mapping, alpha_worker_id, mapping_service, alpha_client.tasks, repositories.run_service, execution, retirement,
+    alpha_mapping, alpha_worker_id, mapping_service, alpha_client.tasks, repositories.run_service, execution, retireWorker,
   );
   const commit_handler = new AgentRunTaskHandler(
-    beta_mapping, beta_worker_id, mapping_service, beta_client.tasks, repositories.run_service, execution, retirement,
+    beta_mapping, beta_worker_id, mapping_service, beta_client.tasks, repositories.run_service, execution, retireWorker,
   );
   const first_worker = WorkflowWorker.create({
     ...alpha_config.credentials,

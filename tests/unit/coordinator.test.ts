@@ -41,6 +41,7 @@ interface Scenario {
   reserved?: boolean;
   enabled?: boolean;
   disable_after?: string;
+  disable_tenant_after?: string;
 }
 
 async function poll(scenario: Scenario): Promise<string[]> {
@@ -58,6 +59,9 @@ async function poll(scenario: Scenario): Promise<string[]> {
     }
     if (scenario.disable_after === name) {
       source.set({ ...mapping, revision: 2n }, false);
+    }
+    if (scenario.disable_tenant_after === name) {
+      source.disabled_tenants.add(tenant_id);
     }
     return result;
   }
@@ -117,6 +121,7 @@ test('a disabled mapping observes bound tasks but starts nothing new', async () 
 
   // Authority is read again right before each remote request.
   assert.deepEqual(await poll({ disable_after: 'prepare' }), ['admit', 'reserve', 'prepare', 'scan']);
+  assert.deepEqual(await poll({ disable_tenant_after: 'prepare' }), ['admit', 'reserve', 'prepare', 'scan']);
   const start = ['admit', 'reserve', 'scan', 'observe'];
   const waiting = { reserved: false, observation: wait };
   assert.deepEqual(await poll({ ...waiting, disable_after: 'observe' }), start);

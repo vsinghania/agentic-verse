@@ -72,8 +72,8 @@ export class TaskGatewayDirectory {
     if (!entry?.enabled) {
       return false;
     }
-    const active = await this.mapping_lookup.findActiveMapping(entry.id);
-    if (active?.revision === entry.revision) {
+    const authority = await this.mapping_lookup.findAuthority(entry.id);
+    if (authority?.mapping_active && authority.tenant && authority.revision === entry.revision) {
       return true;
     }
     this.refresh_at_ms = 0;

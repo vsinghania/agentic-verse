@@ -38,7 +38,7 @@ export class WorkerBootstrap {
     const run_executor = new RunExecutor(run_attempt_service, runtime_registry);
     const drain_ms = Math.max(1, this.app_config.process.shutdown_timeout_ms - CLEANUP_ALLOWANCE_MS);
     const { refresh_ms } = this.app_config.tenant_mappings;
-    const worker_factory = new ElCapitanWorkerFactory(mapping_service, run_service, run_executor, { drain_ms, refresh_ms });
+    const worker_factory = new ElCapitanWorkerFactory(mapping_service, run_service, run_executor, drain_ms);
     return new WorkerSupervisor(mapping_service, worker_factory, refresh_ms);
   }
 

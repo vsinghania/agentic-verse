@@ -83,7 +83,7 @@ Two values are not verified:
 ### Limits
 
 - 16 active mappings, with a total concurrency of 32 and at most 8 each.
-- 256 mappings in total, including disabled ones. Mappings are not deleted.
+- 256 mappings in total, including disabled ones. Mappings are not deleted. `create` and `import` are refused beyond that.
 - No two mappings share an API key, a broker user or a definition version. Disabled mappings count, because their tasks may still be running.
 
 Every worker process runs every active mapping, so these are limits per process. They are not a global quota. Two worker replicas can run twice the concurrency of a tenant.
@@ -122,13 +122,17 @@ Every process rereads the mappings on its own timer. A change is eventual, bound
 
 **Disable.** The coordinator checks the mapping in the database immediately before each submission and each session resume, so it starts nothing new once the change is committed. A request already on its way can still arrive. Workers stop taking tasks at their next refresh. Attempts already running may finish, and the coordinator keeps observing tasks it submitted. Queued runs stay `QUEUED` and suspended session turns stay suspended until the mapping is enabled.
 
-A worker that receives a task after the change refuses it as retryable. El Capitan counts that as one attempt. The worker first waits for one refresh interval, so replicas that have not refreshed yet do not use up the remaining attempts. A run with `max_attempts` of 1 that is claimed in this window fails. Disabling the AgenticVerse tenant has the same effect as disabling its mapping.
+A worker can still claim a task between the change and its next refresh. That task runs normally, and the worker then stops taking more. It is not refused, because El Capitan counts every returned task as a used attempt and offers no way to hand one back. Disabling a mapping therefore never fails a task, even with `max_attempts` of 1.
+
+Disabling the AgenticVerse *tenant* is different, because the tenant has lost its access. Workers stop in the same way, but a task claimed in that window fails permanently and does not run.
 
 **Rotate.** Each worker drains and then starts again with the new credentials. The coordinator switches at its next refresh. Keep the old API key and broker user valid until every worker has logged `Tenant worker started` with the new revision, then revoke them. A submission with an unknown result is repeated with the new key and the same idempotency key, so it does not create a second run.
 
 **Update.** Works like a rotation. A task assigned to the previous worker still runs.
 
-A drain lasts up to `SHUTDOWN_TIMEOUT_MS` minus one second. Attempts that need longer are aborted and El Capitan retries them.
+After any of these changes, running attempts have up to five minutes to finish, which is the longest drain the El Capitan SDK allows. The tenant's next worker in that process starts only when they are done, so a long attempt delays new work for that tenant and no other. An attempt that needs more than five minutes is aborted, which uses up one attempt. Wait for such runs to finish before you change their mapping.
+
+Stopping the process is limited separately. Running attempts then have `SHUTDOWN_TIMEOUT_MS` minus one second.
 
 ## When something is unavailable
 

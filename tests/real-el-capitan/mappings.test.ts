@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
@@ -18,6 +19,7 @@ const agent = {
   kind: 'inline',
   config: { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Fixture' },
 } as const;
+const agent_task = { kind: 'agent', agent } as const;
 
 test('running roles follow mappings that are added, disabled, enabled and rotated', { timeout: 90_000 }, async (context) => {
   const raw = process.env.EL_CAPITAN_TEST_TENANTS;
@@ -138,4 +140,73 @@ test('running roles follow mappings that are added, disabled, enabled and rotate
     await stopRoles();
   }
   assert.doesNotMatch(output(), /amqp:|api_key|broker_url/);
+});
+
+test('a task claimed after its mapping is disabled keeps its only attempt', { timeout: 60_000 }, async (context) => {
+  const raw = process.env.EL_CAPITAN_TEST_TENANTS;
+  assert.ok(raw, 'Set EL_CAPITAN_TEST_TENANTS to two test tenant mappings');
+  const [settings] = fixture_schema.parse(JSON.parse(raw));
+  assert.ok(settings);
+  const { database, env, output, provision } = await setupControlPlane(context);
+  // The worker cannot learn about the change from a refresh, and its shutdown drain is shorter than the attempt.
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '1500', TENANT_MAPPING_REFRESH_MS: '60000' });
+  const mapping_service = createMappingService(database, env);
+  const tenant = await provision('customer', 'Alpha');
+  const client = ElCapitanClient.create(settings.credentials);
+  const signal = new AbortController().signal;
+  const [mapping] = await mapping_service.importMappings([{ ...settings, tenant_id: tenant.tenant_id, concurrency: 1 }], signal);
+  assert.ok(mapping);
+
+  const started = createGate();
+  const released = createGate();
+  const fixture = new RuntimeFixture(async (_execution, call) => {
+    if (call === 1) {
+      started.resolve();
+      await released.promise;
+    }
+  });
+  const shutdown = new AbortController();
+  const supervisors: Promise<void>[] = [];
+  function startWorker(): void {
+    const running = new WorkerBootstrap(database, app_config).createSupervisor(fixture.registry).run(shutdown.signal);
+    void running.catch(() => shutdown.abort());
+    supervisors.push(running);
+  }
+  async function submitOnce(input: string): Promise<string> {
+    const { task } = await client.tasks.submit({
+      definition: AgentRunTaskDefinition.reference,
+      input: { ...agent_task, input },
+      idempotency_key: randomUUID(),
+      execution_policy: { max_attempts: 1 },
+    });
+    return task.id;
+  }
+
+  try {
+    startWorker();
+    await until(async () => output(), (log) => log.includes('worker subscriptions opened'));
+    await mapping_service.disableMapping(mapping.id);
+    const claimed = await submitOnce('claimed');
+    await started.promise;
+    await until(async () => output(), (log) => log.includes('worker intake stopped'));
+    const later = await submitOnce('later');
+
+    // Real time has to pass here, to outlast the drain that a process shutdown would allow.
+    await delay(1000);
+    assert.equal((await client.tasks.get(claimed)).status, 'running');
+    released.resolve();
+    const completed = await until(() => client.tasks.get(claimed), (task) => task.status !== 'running');
+    assert.deepEqual([completed.status, completed.attempt_count, completed.failure_count], ['succeeded', 1, 0]);
+    const waiting = await client.tasks.get(later);
+    assert.deepEqual([waiting.status, waiting.attempt_count], ['queued', 0]);
+
+    await mapping_service.enableMapping(mapping.id, signal);
+    startWorker();
+    const resumed = await until(() => client.tasks.get(later), (task) => task.status === 'succeeded');
+    assert.deepEqual([resumed.attempt_count, resumed.failure_count], [1, 0]);
+  } finally {
+    released.resolve();
+    shutdown.abort();
+    await Promise.all(supervisors);
+  }
 });

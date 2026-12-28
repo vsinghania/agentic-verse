@@ -235,7 +235,7 @@ test('a coordinator waits for committed suspension when the previous owner finis
     client.tasks,
     local.run_service,
     new RunExecutor(local.run_attempt_service, fixture.registry),
-    { retire() { assert.fail('Unexpected retirement'); }, refresh_ms: 1 },
+    () => assert.fail('Unexpected retirement'),
   );
   const worker = WorkflowWorker.create({
     ...mapping.credentials,

@@ -64,7 +64,7 @@ test('worker execution finishes correlated spans on success, failure, and cancel
         return result;
       },
     },
-    { retire() { assert.fail('Unexpected retirement'); }, refresh_ms: 1 },
+    () => assert.fail('Unexpected retirement'),
   );
 
   assert.deepEqual(await handler.handle(task, signal.signal), { kind: 'success', output: result });

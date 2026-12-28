@@ -1,5 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises';
-
 import { SpanStatusCode, trace } from '@opentelemetry/api';
 import type { Span } from '@opentelemetry/api';
 import { PermanentTaskError, WorkerOutcome } from 'el-capitan-sdk';
@@ -29,13 +27,6 @@ const PERMANENT_ADMISSION_ERRORS = new Set(['invalid_input', 'forbidden', 'not_f
 type AgentInput = Extract<RunTaskInput, { kind: 'agent' }>;
 type SessionInput = Extract<RunTaskInput, { kind: 'session' }>;
 
-interface WorkerRetirement {
-  /** Stops the worker from taking more assignments. It does not cancel assigned work. */
-  retire(): void;
-  /** Every process rereads the mappings within this interval. */
-  refresh_ms: number;
-}
-
 /** Translates one SDK assignment into local run admission and execution, and domain errors into task outcomes. */
 export class AgentRunTaskHandler {
   constructor(
@@ -45,7 +36,8 @@ export class AgentRunTaskHandler {
     private readonly task_client: TaskClientInterface,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
-    private readonly retirement: WorkerRetirement,
+    /** Stops the worker from taking more assignments. It does not cancel assigned work. */
+    private readonly retireWorker: () => void,
   ) {}
 
   async handle(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
@@ -190,22 +182,21 @@ export class AgentRunTaskHandler {
   }
 
   /**
-   * Reads current authority before admission. A newer revision keeps the same identity and definitions, so this
-   * assignment still runs. The engine counts every returned assignment as a failed attempt, so refusing it would cost
-   * the run an attempt for nothing. A disabled mapping or tenant does refuse it, as a retryable failure.
+   * Reads current authority before admission. The engine has already started this attempt and counts every returned
+   * assignment as a failed one. A mapping that was changed or disabled therefore only stops further intake, and this
+   * assignment still runs. A disabled tenant has lost its access, so its assignment is refused.
    */
   private async requireActiveTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
     execution_signal.throwIfAborted();
-    const active = await this.mapping_lookup.findActiveMapping(this.mapping.id);
-    if (active?.revision !== this.mapping.revision) {
-      this.retirement.retire();
+    const authority = await this.mapping_lookup.findAuthority(this.mapping.id);
+    const tenant = authority?.tenant;
+    if (!tenant || !authority.mapping_active || authority.revision !== this.mapping.revision) {
+      this.retireWorker();
     }
-    if (!active) {
-      // Other replicas stop taking work within one refresh. Returning the task earlier could spend its attempts on them.
-      await delay(this.retirement.refresh_ms, undefined, { signal: execution_signal });
-      throw new Error('The tenant mapping was disabled after the task was assigned');
+    if (!tenant) {
+      throw new PermanentTaskError('Mapped tenant is unavailable');
     }
-    return active.tenant;
+    return tenant;
   }
 
   /** Confirms with the engine, under the mapped tenant's credentials, that this is the task it assigned. */

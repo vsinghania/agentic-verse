@@ -10,7 +10,7 @@ export class ElCapitanWorkerFactory implements TenantWorkerFactory {
     private readonly mapping_lookup: ElCapitanMappingLookup,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
-    private readonly timing: Readonly<{ drain_ms: number; refresh_ms: number }>,
+    private readonly shutdown_drain_ms: number,
   ) {}
 
   createWorker(mapping: ElCapitanMapping): WorkerRunner {
@@ -19,7 +19,7 @@ export class ElCapitanWorkerFactory implements TenantWorkerFactory {
       this.mapping_lookup,
       this.external_run_admission,
       this.run_executor,
-      this.timing,
+      this.shutdown_drain_ms,
     );
   }
 }

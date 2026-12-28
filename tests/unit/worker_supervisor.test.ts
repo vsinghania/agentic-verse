@@ -21,12 +21,15 @@ class DrainingWorker implements WorkerRunner {
   readonly released = createGate();
   readonly failure = createGate();
   error: Error | undefined;
+  is_shutdown = false;
   state: 'created' | 'running' | 'draining' | 'finished' = 'created';
 
   constructor(readonly mapping: ElCapitanMapping) {}
 
-  async run(signal: AbortSignal): Promise<void> {
+  async run(shutdown_signal: AbortSignal, retirement_signal: AbortSignal): Promise<void> {
     this.state = 'running';
+    shutdown_signal.addEventListener('abort', () => { this.is_shutdown = true; }, { once: true });
+    const signal = AbortSignal.any([shutdown_signal, retirement_signal]);
     if (!signal.aborted) {
       await Promise.race([once(signal, 'abort'), this.failure.promise]);
     }
@@ -102,6 +105,8 @@ test('an empty worker picks up a new mapping and keeps an unchanged revision run
   assert.deepEqual(workers, [worker]);
 
   shutdown.abort();
+  await waitForWorker(0, 'draining');
+  assert.equal(worker.is_shutdown, true);
   worker.released.resolve();
   await running;
   assert.equal(worker.state, 'finished');
@@ -122,6 +127,8 @@ test('a new revision starts only after the previous worker drains, and uses the 
   source.set({ ...mapping, revision: 3n, concurrency: 3 });
   await waitForRefreshes();
   assert.equal(workers.length, 2);
+  // Only process shutdown may cut assigned work short.
+  assert.equal(previous.is_shutdown, false);
 
   previous.released.resolve();
   const replacement = await waitForWorker(2);
@@ -204,6 +211,7 @@ test('a failed refresh stops every worker and recovery starts them again', async
   const worker = await waitForWorker(0);
   source.before_load = () => { throw new DatabaseUnavailableError('Tenant mappings could not be read'); };
   await waitForWorker(0, 'draining');
+  assert.equal(worker.is_shutdown, false);
   worker.released.resolve();
   await waitForRefreshes();
   assert.equal(workers.length, 1);

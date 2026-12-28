@@ -31,12 +31,13 @@ export class TenantMappingService implements TenantMappingServiceInterface {
     return records;
   }
 
-  findActiveMapping(product: TargetProduct, id: string) {
-    return this.tenant_mapping_repository.findActiveMapping(product, id);
+  findAuthority(product: TargetProduct, id: string) {
+    return this.tenant_mapping_repository.findAuthority(product, id);
   }
 
   async createMapping(mapping: NewTenantMapping) {
     const { endpoint, credentials, configuration, ...identity } = mapping;
+    await this.requireCapacity(identity.target_product);
     const created = await this.tenant_mapping_repository.createMapping({
       ...identity,
       configuration,
@@ -72,6 +73,14 @@ export class TenantMappingService implements TenantMappingServiceInterface {
     } catch {
       // The parser's message quotes its input, which is a secret here.
       throw new ServiceUnavailableError('Tenant mapping credentials are unavailable');
+    }
+  }
+
+  // One mapping too many would make every later read fail, so the limit holds here for every product and caller.
+  private async requireCapacity(product: TargetProduct): Promise<void> {
+    await this.tenant_mapping_repository.lockProduct(product);
+    if (await this.tenant_mapping_repository.countMappings(product) >= MAX_RETAINED_MAPPINGS) {
+      throw new ConflictError(`At most ${MAX_RETAINED_MAPPINGS} tenant mappings can be retained, including disabled ones`);
     }
   }
 

@@ -38,19 +38,31 @@ export class TenantMappingRepository implements TenantMappingRepositoryInterface
     }
   }
 
-  async findActiveMapping(product: TargetProduct, id: string) {
+  async countMappings(product: TargetProduct) {
+    return this.connections.getConnection().$count(tenant_mappings, eq(tenant_mappings.target_product, product));
+  }
+
+  async findAuthority(product: TargetProduct, id: string) {
     const [row] = await this.connections.getConnection().select({
       tenant_id: tenants.id,
       kind: tenants.kind,
+      tenant_status: tenants.status,
+      mapping_status: tenant_mappings.status,
       revision: tenant_mappings.revision,
     }).from(tenant_mappings).innerJoin(tenants, eq(tenants.id, tenant_mappings.tenant_id)).where(and(
       eq(tenant_mappings.target_product, product),
       eq(tenant_mappings.id, id),
-      eq(tenant_mappings.status, 'active'),
-      eq(tenants.status, 'active'),
-      eq(tenants.kind, 'customer'),
     ));
-    return row && { tenant: { tenant_id: row.tenant_id, kind: row.kind }, revision: row.revision };
+    if (!row) {
+      return undefined;
+    }
+    const { tenant_id, kind, revision } = row;
+    const is_active_customer = row.tenant_status === 'active' && kind === 'customer';
+    return {
+      mapping_active: row.mapping_status === 'active',
+      tenant: is_active_customer ? { tenant_id, kind } : undefined,
+      revision,
+    };
   }
 
   async createMapping(mapping: StoredNewTenantMapping) {

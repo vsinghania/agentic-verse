@@ -11,7 +11,7 @@ const MAX_RETRY_DELAY_MS = 60_000;
 
 interface SupervisedWorker {
   revision: bigint;
-  shutdown_controller: AbortController;
+  retirement_controller: AbortController;
   /** Never rejects, so every worker is awaited exactly once before the process closes what they share. */
   completion: Promise<void>;
 }
@@ -30,6 +30,7 @@ export class WorkerSupervisor {
   private readonly workers = new Map<string, SupervisedWorker>();
   private readonly unavailable = new Map<string, UnavailableMapping>();
   private defect: { error: unknown } | undefined;
+  private readonly shutdown_controller = new AbortController();
   private wake_controller = new AbortController();
 
   constructor(
@@ -48,7 +49,8 @@ export class WorkerSupervisor {
       }
     } finally {
       shutdown_signal.removeEventListener('abort', wake);
-      this.stopWorkers();
+      // A defect also ends the process, so both cases limit the drain.
+      this.shutdown_controller.abort();
       await Promise.all(Array.from(this.workers.values(), (worker) => worker.completion));
     }
     if (this.defect) {
@@ -66,7 +68,7 @@ export class WorkerSupervisor {
     const runnable = this.selectRunnable(entries);
     for (const [id, worker] of this.workers) {
       if (runnable.get(id)?.revision !== worker.revision) {
-        worker.shutdown_controller.abort();
+        worker.retirement_controller.abort();
       }
     }
     for (const mapping of runnable.values()) {
@@ -85,7 +87,7 @@ export class WorkerSupervisor {
         throw error;
       }
       logger.warn({ worker_count: this.workers.size, err: error }, 'Tenant mappings were unavailable and workers stopped');
-      this.stopWorkers();
+      this.retireWorkers();
       return undefined;
     }
   }
@@ -127,16 +129,16 @@ export class WorkerSupervisor {
   }
 
   private startWorker(mapping: ElCapitanMapping): void {
-    const shutdown_controller = new AbortController();
-    const completion = this.superviseWorker(mapping, shutdown_controller.signal);
-    this.workers.set(mapping.id, { revision: mapping.revision, shutdown_controller, completion });
+    const retirement_controller = new AbortController();
+    const completion = this.superviseWorker(mapping, retirement_controller.signal);
+    this.workers.set(mapping.id, { revision: mapping.revision, retirement_controller, completion });
   }
 
-  private async superviseWorker(mapping: ElCapitanMapping, shutdown_signal: AbortSignal): Promise<void> {
+  private async superviseWorker(mapping: ElCapitanMapping, retirement_signal: AbortSignal): Promise<void> {
     const started_at = performance.now();
     logger.info(this.logFields(mapping), 'Tenant worker started');
     try {
-      await this.worker_factory.createWorker(mapping).run(shutdown_signal);
+      await this.worker_factory.createWorker(mapping).run(this.shutdown_controller.signal, retirement_signal);
       // A newer revision may already have its own record.
       if (this.unavailable.get(mapping.id)?.revision === mapping.revision) {
         this.unavailable.delete(mapping.id);
@@ -148,7 +150,7 @@ export class WorkerSupervisor {
     // The caller registers this worker synchronously, so its removal always follows that.
     await Promise.resolve();
     this.workers.delete(mapping.id);
-    if (shutdown_signal.aborted || this.defect) {
+    if (retirement_signal.aborted || this.defect) {
       this.wake_controller.abort();
     }
   }
@@ -176,9 +178,9 @@ export class WorkerSupervisor {
     }, 'Tenant worker was unavailable');
   }
 
-  private stopWorkers(): void {
+  private retireWorkers(): void {
     for (const worker of this.workers.values()) {
-      worker.shutdown_controller.abort();
+      worker.retirement_controller.abort();
     }
   }
 

@@ -15,9 +15,11 @@ import { Coordinator } from '../../src/coordinator/coordinator.js';
 import { TaskGatewayDirectory } from '../../src/coordinator/task_gateway_directory.js';
 import type { TaskSubmission } from '../../src/coordinator/task_gateway_interface.js';
 import { CredentialCipher } from '../../src/credential/credential_cipher.js';
+import { ElCapitanMappingCodec } from '../../src/el_capitan/el_capitan.schemas.js';
 import { ElCapitanMappingService } from '../../src/el_capitan/el_capitan_mapping_service.js';
 import type { ElCapitanMappingSettings } from '../../src/el_capitan/el_capitan.types.js';
 import { MappingUnavailableError } from '../../src/el_capitan/mapping_unavailable_error.js';
+import { Id } from '../../src/lib/id.js';
 import { tenants } from '../../src/tenant/repositories/tenant.schema.js';
 import { TenantMappingRepository } from '../../src/tenant_mapping/repositories/tenant_mapping_repository.js';
 import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_mapping.schema.js';
@@ -51,13 +53,17 @@ async function setup(context: TestContext) {
   const verified: ElCapitanMappingSettings[] = [];
   const verification: { before?: () => Promise<void> | void } = {};
 
-  function createService(encoded_key = env.CREDENTIAL_ENCRYPTION_KEY, key_id = 'local-v1') {
+  function createStorage(encoded_key = env.CREDENTIAL_ENCRYPTION_KEY, key_id = 'local-v1') {
+    return new TenantMappingService(
+      new TenantMappingRepository(database.transactions),
+      encoded_key ? new CredentialCipher(encoded_key, key_id) : undefined,
+    );
+  }
+
+  function createService(encoded_key?: string, key_id?: string) {
     return new ElCapitanMappingService(
       database.transactions,
-      new TenantMappingService(
-        new TenantMappingRepository(database.transactions),
-        encoded_key ? new CredentialCipher(encoded_key, key_id) : undefined,
-      ),
+      createStorage(encoded_key, key_id),
       new ControlPlaneDependencies(database).tenant_service,
       {
         async verifyMapping(settings) {
@@ -88,7 +94,10 @@ async function setup(context: TestContext) {
     return (await database.db.select({ id: tenant_mappings.id }).from(tenant_mappings)).length;
   }
 
-  return { ...plane, service, createService, verified, verification, provisionTenants, createMapping, countRows };
+  return {
+    ...plane, service, tenant_mapping_service: createStorage(), createService, verified, verification, provisionTenants,
+    createMapping, countRows,
+  };
 }
 
 test('the table enforces ownership, identity, status, revision and document shape', async (context) => {
@@ -263,6 +272,51 @@ test('capacity counts active mappings and holds under concurrent writers', async
   await assert.rejects(service.enableMapping(first.id, signal), conflict);
 });
 
+test('the retained limit holds for batches and concurrent writers and keeps the set readable', async (context) => {
+  const { database, service, tenant_mapping_service, countRows } = await setup(context);
+  const inserted = await database.db.execute<{ id: string }>(
+    sql`INSERT INTO tenants (id, name) SELECT uuidv7(), 'Tenant ' || n FROM generate_series(1, 261) n RETURNING id`,
+  );
+  const settings = inserted.rows.map(({ id }) => createSettings(id));
+  async function store(entry: ElCapitanMappingSettings) {
+    return tenant_mapping_service.createMapping({
+      id: Id.generate(),
+      tenant_id: entry.tenant_id,
+      target_product: 'el_capitan',
+      target_tenant_id: entry.el_capitan_tenant_id,
+      endpoint: entry.credentials.endpoint,
+      configuration: ElCapitanMappingCodec.encodeConfiguration(entry),
+      credentials: ElCapitanMappingCodec.encodeCredentials(entry),
+    });
+  }
+  await database.transactions.execute(async () => {
+    for (const entry of settings.slice(0, 254)) {
+      await store(entry);
+    }
+  });
+  await database.db.update(tenant_mappings).set({ status: 'disabled' });
+  const [extra] = settings.slice(254);
+  assert.ok(extra);
+  await assert.rejects(store(extra), /Active transaction required/);
+
+  // Two places are left. A batch of three takes neither, and only one of two pairs fits.
+  await assert.rejects(service.importMappings(settings.slice(254, 257), signal), conflict);
+  assert.equal(await countRows(), 254);
+  const pairs = [settings.slice(257, 259), settings.slice(259, 261)];
+  const attempts = await Promise.allSettled(pairs.map((pair) => service.importMappings(pair, signal)));
+  assert.deepEqual(attempts.map((attempt) => attempt.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(attempts.find((attempt) => attempt.status === 'rejected')?.reason.code, 'conflict');
+  await assert.rejects(service.importMappings([extra], signal), conflict);
+
+  // Repeating a stored mapping adds no row, so it still works at the limit.
+  const stored = pairs[attempts.findIndex((attempt) => attempt.status === 'fulfilled')];
+  assert.ok(stored);
+  assert.equal((await service.importMappings(stored, signal)).length, 2);
+  const loaded = await service.loadMappings();
+  assert.equal(loaded.length, 256);
+  assert.ok(loaded.every((entry) => entry.mapping));
+});
+
 test('changes keep the identity, increment the revision and reject stale writers', async (context) => {
   const { database, service, verified, verification, createMapping, provisionTenants } = await setup(context);
   const [alpha] = await provisionTenants(1);
@@ -295,9 +349,15 @@ test('changes keep the identity, increment the revision and reject stale writers
 
   assert.equal((await service.disableMapping(id)).revision, '4');
   assert.equal((await service.disableMapping(id)).revision, '4');
-  assert.equal(await service.findActiveMapping(id), undefined);
+  const tenant = { tenant_id: alpha, kind: 'customer' };
+  assert.deepEqual(await service.findAuthority(id), { mapping_active: false, tenant, revision: 4n });
   assert.equal((await service.enableMapping(id, signal)).revision, '5');
-  assert.deepEqual(await service.findActiveMapping(id), { tenant: { tenant_id: alpha, kind: 'customer' }, revision: 5n });
+  assert.deepEqual(await service.findAuthority(id), { mapping_active: true, tenant, revision: 5n });
+  // A tenant that lost its access is reported apart from an operator's change to the mapping.
+  await database.db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, alpha));
+  assert.deepEqual(await service.findAuthority(id), { mapping_active: true, tenant: undefined, revision: 5n });
+  await database.db.update(tenants).set({ status: 'active' }).where(eq(tenants.id, alpha));
+  assert.equal(await service.findAuthority(randomUUID()), undefined);
 
   // Another operator disables the mapping while this change is being verified.
   verification.before = async () => {

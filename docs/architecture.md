@@ -99,8 +99,9 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 - `src/tenant_mapping/` stores mappings for any product. It owns identity, status, revisions and encryption, and knows nothing about El Capitan. `src/el_capitan/` owns what an El Capitan mapping means, the rules across mappings and verification with the engine.
 - PostgreSQL is the source of truth. Both roles reread the mappings on an interval. `WorkerSupervisor` replaces a worker when its revision changes and starts the next one only after the previous one has drained. `TaskGatewayDirectory` keeps one verified gateway per revision for the coordinator.
 - A write verifies with the engine first, outside any transaction. It then takes a lock for the product, checks the rules against every stored mapping and updates the row only if its revision is unchanged.
-- The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment.
-- Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision is still valid. A disabled mapping refuses the task as retryable.
+- The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment, to stop intake as soon as it changed.
+- Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A disabled tenant is refused permanently.
+- Retiring a worker gives its running attempts the SDK's longest drain. Only process shutdown applies the shorter shutdown limit.
 - If the mappings cannot be read, no process assumes that the last known set is still allowed. Workers drain and the coordinator dispatches nothing.
 
 ### Responsibilities

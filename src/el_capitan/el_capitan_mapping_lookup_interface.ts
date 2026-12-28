@@ -1,4 +1,4 @@
-import type { ActiveTenantMapping } from '../tenant_mapping/tenant_mapping.types.js';
+import type { TenantMappingAuthority } from '../tenant_mapping/tenant_mapping.types.js';
 import type { ElCapitanMappingEntry } from './el_capitan.types.js';
 
 export interface ElCapitanMappingLookup {
@@ -7,6 +7,6 @@ export interface ElCapitanMappingLookup {
    * Throws DatabaseUnavailableError when the set is unknown, which never means that it is empty.
    */
   loadMappings(): Promise<ElCapitanMappingEntry[]>;
-  /** Reads current authority for new work. Returns nothing when the mapping or its local tenant is disabled. */
-  findActiveMapping(id: string): Promise<ActiveTenantMapping | undefined>;
+  /** Reads the current state of one mapping and its local tenant. Starting new remote work needs both to be active. */
+  findAuthority(id: string): Promise<TenantMappingAuthority | undefined>;
 }

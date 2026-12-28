@@ -46,8 +46,8 @@ export class ElCapitanMappingService implements ElCapitanMappingServiceInterface
     return records.map((record) => this.toEntry(record));
   }
 
-  findActiveMapping(id: string) {
-    return this.tenant_mapping_service.findActiveMapping(PRODUCT, id);
+  findAuthority(id: string) {
+    return this.tenant_mapping_service.findAuthority(PRODUCT, id);
   }
 
   async listMappings() {
