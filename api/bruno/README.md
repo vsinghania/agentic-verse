@@ -45,23 +45,23 @@ captured IDs are held in runtime variables and are not written to disk.
 
 ## Folders
 
-Run the requests in a folder in order. Later requests use the IDs captured by
+Bruno uses `info.seq` metadata for ordering. Run the requests in a folder in order. Later requests use the IDs captured by
 earlier ones. IDs that have not been captured are placeholders that the API rejects.
 
 | Folder | Needs |
 | --- | --- |
-| 01 Service | PostgreSQL ready. No key. |
-| 02 API Keys | Customer key. Issues and revokes its own temporary key. |
-| 03 Credentials | Customer key, credential encryption and both MCP secrets. |
-| 04 Instruction Policies | Customer key. |
-| 05 MCP Servers | Customer key and the [MCP fixture](#mcp-fixture), approved with 12 MCP Egress Origins. |
-| 06 Tools | 05 MCP Servers. |
-| 07 Agents | Customer key. |
-| 08 Global Agents | Customer and platform keys. |
-| 09 Runs | 07 Agents. |
-| 10 Sessions | 07 Agents. |
-| 11 Validation | Customer key. **Tenant Isolation** also needs 07 Agents and the second customer key. **Platform Tenant** needs the platform key. |
-| 12 MCP Egress Origins | Platform key. Its **Manual** subfolder also needs the customer key. |
+| Service | PostgreSQL ready. No key. |
+| API Keys | Customer key. Issues and revokes its own temporary key. |
+| Credentials | Customer key, credential encryption and both MCP secrets. |
+| Instruction Policies | Customer key. |
+| MCP Servers | Customer key and the [MCP fixture](#mcp-fixture), approved with MCP Egress Origins. |
+| Tools | MCP Servers. |
+| Agents | Customer key. |
+| Global Agents | Customer and platform keys. |
+| Runs | Agents. |
+| Sessions | Agents. |
+| Validation | Customer key. **Tenant Isolation** also needs Agents and the second customer key. **Platform Tenant** needs the platform key. |
+| MCP Egress Origins | Platform key. Its **Manual** subfolder also needs the customer key. |
 
 Subfolders hold requests that need extra fixtures or change state you may still be
 using, such as revoking a credential or disabling an agent. Run these on purpose,
@@ -85,9 +85,9 @@ bru run -r --env Local --exclude-tags manual,mcp,platform,isolation
 Captured IDs last for one command, so name dependent folders together:
 
 ```sh
-bru run "07 Agents" "09 Runs" "10 Sessions" --env Local
-bru run "07 Agents" "11 Validation/Tenant Isolation" --env Local
-bru run "12 MCP Egress Origins" "05 MCP Servers" "06 Tools" --env Local \
+bru run "Agents" "Runs" "Sessions" --env Local
+bru run "Agents" "Validation/Tenant Isolation" --env Local
+bru run "MCP Egress Origins" "MCP Servers" "Tools" --env Local \
   --env-var mcpOrigin=http://127.0.0.1:PORT
 ```
 
@@ -121,14 +121,14 @@ loopback origins only when started with this setting, and never in production:
 MCP_ALLOW_LOOPBACK=true npm run dev
 ```
 
-Then run **12 MCP Egress Origins** once to approve the origin, before 05 MCP Servers.
+Then run **MCP Egress Origins** once to approve the origin, before MCP Servers.
 Approving the same origin again returns 409. Approval is global, so never approve an
 origin you do not control to make a request pass.
 
 The fixture lists a plain tool and one that requires an idempotency key, which the
-**06 Tools/Manual** opt-in needs. It accepts any credential, so it shows that a
+**Tools/Manual** opt-in needs. It accepts any credential, so it shows that a
 binding resolves, not that a server enforces authentication. For **Credential
-Bindings**, run 03 Credentials in the same command with the same `mcpOrigin`.
+Bindings**, run Credentials in the same command with the same `mcpOrigin`.
 
 ## Execution and streaming
 
@@ -137,7 +137,7 @@ with El Capitan. Then set `modelName` to a model your provider key can use. Real
 model calls can incur charges. Repeat **Inspect run** until the status is
 `SUCCEEDED` or `FAILED`.
 
-For **09 Runs/Streaming**, set `runId` to a finished run. The stream then ends at its
+For **Runs/Streaming**, set `runId` to a finished run. The stream then ends at its
 terminal event. For an unfinished run the server closes the stream after 60 seconds,
 and Bruno shows the events only once it closes. To reconnect, send the last event ID
 you processed in the `Last-Event-ID` header. Closing the client never cancels the

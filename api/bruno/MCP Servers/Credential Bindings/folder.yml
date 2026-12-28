@@ -9,5 +9,5 @@ request: {}
 
 docs:
   content: |-
-    Run **03 Credentials** first and do not revoke its credentials. Each request registers another server.
+    Run **Credentials** first and do not revoke its credentials. Each request registers another server.
   type: text/markdown
