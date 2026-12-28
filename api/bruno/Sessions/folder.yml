@@ -7,6 +7,6 @@ request: {}
 
 docs:
   content: |-
-    Run **07 Agents** first. Turns are submitted through `POST /v1/runs` with a `session_id`.
+    Run **Agents** first. Turns are submitted through `POST /v1/runs` with a `session_id`.
     Without a coordinator both turns stay `QUEUED`. There is no close or delete route.
   type: text/markdown
