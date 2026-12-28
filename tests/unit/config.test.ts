@@ -14,6 +14,7 @@ test('parses startup defaults and explicit overrides', () => {
   assert.equal(defaults.http.port, 3000);
   assert.equal(defaults.logging.level, 'info');
   assert.equal(defaults.process.shutdown_timeout_ms, 10_000);
+  assert.equal(defaults.tenant_mappings.refresh_ms, 5_000);
   assert.deepEqual(defaults.database, {
     url: DATABASE_URL,
     pool_max: 5,
@@ -56,6 +57,7 @@ test('reports invalid field names without exposing their values', () => {
     DB_CONNECT_TIMEOUT_MS: '',
     DB_QUERY_TIMEOUT_MS: '0',
     SHUTDOWN_TIMEOUT_MS: '60001',
+    TENANT_MAPPING_REFRESH_MS: '99',
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://test-secret@localhost/v1/traces',
   })) {
     assert.throws(
@@ -93,7 +95,7 @@ test('bounds MCP timeouts and never enables loopback in production', () => {
   }
 });
 
-test('retired MCP settings stop startup by name and point to the registry', () => {
+test('retired settings stop startup by name and point to their replacement', () => {
   const retired = { MCP_ALLOWED_ORIGINS: 'https://private.example', MCP_IDEMPOTENT_TOOL_IDS: 'private-tool' };
   assert.throws(() => Config.parse({ DATABASE_URL, ...retired }), (error: unknown) => {
     assert.ok(error instanceof InvalidConfigurationError);
@@ -102,6 +104,14 @@ test('retired MCP settings stop startup by name and point to the registry', () =
     assert.doesNotMatch(`${error.message} ${error.guidance}`, /private/);
     return true;
   });
-  const empty = Config.parse({ DATABASE_URL, MCP_ALLOWED_ORIGINS: '', MCP_IDEMPOTENT_TOOL_IDS: ' ' });
+  assert.throws(() => Config.parse({ DATABASE_URL, EL_CAPITAN_TENANTS: 'private-mapping' }), (error: unknown) => {
+    assert.ok(error instanceof InvalidConfigurationError);
+    assert.deepEqual(error.fields, ['EL_CAPITAN_TENANTS']);
+    assert.match(error.message, /tenant-mapping command/);
+    assert.doesNotMatch(error.message, /private-mapping/);
+    return true;
+  });
+
+  const empty = Config.parse({ DATABASE_URL, MCP_ALLOWED_ORIGINS: '', MCP_IDEMPOTENT_TOOL_IDS: ' ', EL_CAPITAN_TENANTS: '' });
   assert.deepEqual(empty, Config.parse({ DATABASE_URL }));
 });

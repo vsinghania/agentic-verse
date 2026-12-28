@@ -1,3 +1,5 @@
+import type { TenantMappingStatus } from '../tenant_mapping/tenant_mapping.types.js';
+
 export interface ElCapitanCredentials {
   endpoint: string;
   api_key: string;
@@ -9,13 +11,54 @@ export interface SessionDefinition {
   suspension_timeout_ms?: number | undefined;
 }
 
-export interface TenantMapping {
+/** One operator-supplied mapping. The broker URL contains credentials, so both it and the API key are secret. */
+export interface ElCapitanMappingSettings {
   session_definition?: SessionDefinition | undefined;
   tenant_id: string;
   el_capitan_tenant_id: string;
   definition_version_id: string;
   content_hash: string;
   credentials: ElCapitanCredentials;
-  broker_url?: string | undefined;
+  broker_url: string;
   concurrency: number;
+}
+
+/** One revision of a stored mapping. Its identity, endpoint and bound definitions never change between revisions. */
+export interface ElCapitanMapping extends ElCapitanMappingSettings {
+  id: string;
+  revision: bigint;
+}
+
+export type MappingFailure = 'configuration_invalid' | 'credentials_unavailable';
+
+export type ElCapitanMappingEntry = {
+  id: string;
+  tenant_id: string;
+  revision: bigint;
+  /** False when the mapping or its local tenant is disabled. */
+  enabled: boolean;
+} & ({ mapping: ElCapitanMapping; failure?: undefined } | { mapping?: undefined; failure: MappingFailure });
+
+export interface MappingCredentialsInput {
+  api_key: string;
+  broker_url: string;
+}
+
+export interface MappingUpdateInput {
+  concurrency?: number | undefined;
+  session_definition?: SessionDefinition | undefined;
+}
+
+/** Safe to print. It never includes the API key, the broker URL or their ciphertext. */
+export interface ElCapitanMappingView {
+  id: string;
+  tenant_id: string;
+  el_capitan_tenant_id: string;
+  status: TenantMappingStatus;
+  revision: string;
+  configuration: Omit<ElCapitanMappingSettings, 'tenant_id' | 'el_capitan_tenant_id' | 'credentials' | 'broker_url'> &
+    { endpoint: string } | null;
+  encryption_key_id: string;
+  created_at: Date;
+  updated_at: Date;
 }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { devNull } from 'node:os';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { setupControlPlane } from '../support/control_plane.js';
 import { EngineApi } from '../support/engine_api.js';
+import { createMappingService } from '../support/mappings.js';
 
 type Role = 'worker' | 'coordinator';
 
@@ -44,7 +44,7 @@ function launch(context: TestContext, role: Role, env: NodeJS.ProcessEnv) {
   return { child, exited, waitFor, output: () => output };
 }
 
-test('compiled background roles report safe configuration errors', { timeout: 15_000 }, async (context) => {
+test('compiled background roles reject the retired mapping setting without printing it', { timeout: 15_000 }, async (context) => {
   const roles = ['worker', 'coordinator'] as const;
   await Promise.all(roles.map(async (role) => {
     const failed = launch(context, role, {
@@ -54,51 +54,59 @@ test('compiled background roles report safe configuration errors', { timeout: 15
     assert.deepEqual(await failed.exited, { code: 1, signal: null });
     assert.match(failed.output(), /configuration failed/);
     assert.match(failed.output(), /EL_CAPITAN_TENANTS/);
+    assert.match(failed.output(), /tenant-mapping command/);
     assert.doesNotMatch(failed.output(), /private-mapping-marker|stack/);
   }));
 });
 
-test('compiled background roles start, stop on a signal and fail on an unusable mapping', {
+test('compiled background roles start without mappings and pick one up while running', {
   timeout: 30_000,
 }, async (context) => {
-  const { env, provision } = await setupControlPlane(context);
+  const { database, env, provision } = await setupControlPlane(context);
   const tenant = await provision('customer', 'Alpha');
   const engine = await EngineApi.start(context);
-  const mapping = { ...engine.createMapping(tenant.tenant_id), broker_url: 'amqp://worker:private-broker@127.0.0.1:1/' };
-  const settings = { ...env, EL_CAPITAN_TENANTS: JSON.stringify([mapping]) };
+  const settings = { ...env, TENANT_MAPPING_REFRESH_MS: '100' };
+  const worker = launch(context, 'worker', settings);
+  const coordinator = launch(context, 'coordinator', settings);
+  await Promise.all([worker.waitFor('Worker process started'), coordinator.waitFor('Coordinator started')]);
 
-  // The worker keeps waiting on rejected registrations until it is signalled.
-  const cases = [['worker', 'Worker authentication was rejected'], ['coordinator', 'Coordinator started']] as const;
-  await Promise.all(cases.map(async ([role, ready]) => {
-    const running = launch(context, role, settings);
-    await running.waitFor(ready);
-    running.child.kill('SIGTERM');
-    assert.deepEqual(await running.exited, { code: 0, signal: null });
-    assert.match(running.output(), /process stopped/);
-    assert.doesNotMatch(running.output(), /process failed|private-|stack/);
+  const service = createMappingService(database, env);
+  const { id: _id, revision: _revision, ...mapping } = engine.createMapping(tenant.tenant_id);
+  await service.importMappings([mapping], new AbortController().signal);
+  // The engine fixture rejects every registration, which affects this tenant and not the process.
+  await Promise.all([worker.waitFor('authentication_rejected'), coordinator.waitFor('Tenant mapping loaded')]);
 
-    const unusable = launch(context, role, {
-      ...env,
-      EL_CAPITAN_TENANTS: JSON.stringify([{ ...mapping, tenant_id: randomUUID() }]),
-    });
-    assert.deepEqual(await unusable.exited, { code: 1, signal: null });
-    assert.match(unusable.output(), /process failed/);
-    assert.match(unusable.output(), /process stopped/);
-  }));
+  for (const role of [worker, coordinator]) {
+    role.child.kill('SIGTERM');
+    assert.deepEqual(await role.exited, { code: 0, signal: null });
+    assert.match(role.output(), /process stopped/);
+    assert.doesNotMatch(role.output(), /process failed|private-|amqp:|stack/);
+  }
 });
 
-test('a signal during coordinator verification is a normal stop', { timeout: 20_000 }, async (context) => {
-  const { env, provision } = await setupControlPlane(context);
+test('compiled background roles stay up without a key and stop during verification', {
+  timeout: 30_000,
+}, async (context) => {
+  const { database, env, provision } = await setupControlPlane(context);
   const tenant = await provision('customer', 'Alpha');
   const engine = await EngineApi.start(context);
-  const running: { stop?: () => void } = {};
+  const { id: _id, revision: _revision, ...mapping } = engine.createMapping(tenant.tenant_id);
+  await createMappingService(database, env).importMappings([mapping], new AbortController().signal);
+  const { CREDENTIAL_ENCRYPTION_KEY: _key, ...without_key } = env;
+  await Promise.all((['worker', 'coordinator'] as const).map(async (role) => {
+    const running = launch(context, role, without_key);
+    await running.waitFor('Tenant mapping could not be read');
+    running.child.kill('SIGTERM');
+    assert.deepEqual(await running.exited, { code: 0, signal: null });
+  }));
+
   // Hold the first lookup open until the signal cancels it.
-  engine.onLookup = () => new Promise(() => running.stop?.());
-  const coordinator = launch(context, 'coordinator', {
-    ...env,
-    EL_CAPITAN_TENANTS: JSON.stringify([engine.createMapping(tenant.tenant_id)]),
-  });
-  running.stop = () => coordinator.child.kill('SIGTERM');
-  assert.deepEqual(await coordinator.exited, { code: 0, signal: null });
-  assert.doesNotMatch(coordinator.output(), /process failed|Coordinator started/);
+  for (const role of ['worker', 'coordinator'] as const) {
+    const running: { stop?: () => void } = {};
+    engine.onLookup = () => new Promise(() => running.stop?.());
+    const process_role = launch(context, role, env);
+    running.stop = () => process_role.child.kill('SIGTERM');
+    assert.deepEqual(await process_role.exited, { code: 0, signal: null });
+    assert.doesNotMatch(process_role.output(), /process failed/);
+  }
 });

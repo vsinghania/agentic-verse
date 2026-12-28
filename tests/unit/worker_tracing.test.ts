@@ -11,6 +11,7 @@ import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
 import { logger, Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
+import { createMapping, MappingSource } from '../support/mappings.js';
 
 test('worker execution finishes correlated spans on success, failure, and cancellation', async (context) => {
   const exporter = new InMemorySpanExporter();
@@ -44,11 +45,13 @@ test('worker execution finishes correlated spans on success, failure, and cancel
     max_suspensions: 0,
     async checkpoint() { assert.fail('Unexpected checkpoint'); },
   };
+  const mapping = createMapping(tenant_id, { definition_version_id: task.definition_version_id });
+  const mapping_source = new MappingSource();
+  mapping_source.set(mapping);
   const handler = new AgentRunTaskHandler(
-    tenant_id,
+    mapping,
     'test-worker',
-    task.definition_version_id,
-    { async findActiveTenant() { return { tenant_id, kind: 'customer' }; } },
+    mapping_source,
     client.tasks,
     { async admitExternalRun() { assert.fail('Unexpected external admission'); } },
     {
@@ -61,6 +64,7 @@ test('worker execution finishes correlated spans on success, failure, and cancel
         return result;
       },
     },
+    () => assert.fail('Unexpected retirement'),
   );
 
   assert.deepEqual(await handler.handle(task, signal.signal), { kind: 'success', output: result });

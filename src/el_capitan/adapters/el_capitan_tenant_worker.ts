@@ -1,74 +1,70 @@
-import { setTimeout as delay } from 'node:timers/promises';
-
-import { APIError, WorkerAuthenticationError, WorkflowWorker } from 'el-capitan-sdk';
-import type { WorkerHandlerRegistration, WorkerLogger, WorkflowClient } from 'el-capitan-sdk';
+import { WorkflowWorker } from 'el-capitan-sdk';
+import type { WorkerHandlerRegistration, WorkerLogger, WorkerTask, WorkflowClient } from 'el-capitan-sdk';
 
 import { Id } from '../../lib/id.js';
 import { logger } from '../../platform/logging/logger.js';
 import type { RunExecutorInterface } from '../../run/run_executor_interface.js';
 import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
-import type { TenantIdentityLookup } from '../../tenant/tenant_identity_interface.js';
 import type { WorkerRunner } from '../../worker/worker_runner_interface.js';
-import type { TenantMapping } from '../el_capitan.types.js';
-import { ElCapitanClient } from './el_capitan_client.js';
+import type { ElCapitanMapping } from '../el_capitan.types.js';
+import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interface.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
 import { AgentRunTaskHandler } from './agent_run_task_handler.js';
+import { ElCapitanClient } from './el_capitan_client.js';
+import { ElCapitanMappingVerifier } from './el_capitan_mapping_verifier.js';
 
-const RECONNECT_DELAY_MS = 1000;
+// The longest drain the SDK accepts. An attempt that outlasts it is aborted and retried by the engine.
+const RETIREMENT_DRAIN_MS = 300_000;
 
+/**
+ * Runs one SDK worker for one mapping revision. The SDK reconnects its broker subscriptions. Every other recovery
+ * needs a new instance with its own worker identity, which the supervisor schedules.
+ */
 export class ElCapitanTenantWorker implements WorkerRunner {
+  private readonly retirement = new AbortController();
+  private readonly drain_limit = new AbortController();
+
   constructor(
-    private readonly mapping: TenantMapping,
-    private readonly tenant_identity_lookup: TenantIdentityLookup,
+    private readonly mapping: ElCapitanMapping,
+    private readonly mapping_lookup: ElCapitanMappingLookup,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
-    private readonly drain_ms: number,
+    private readonly shutdown_drain_ms: number,
   ) {}
 
-  /** The SDK reconnects its broker subscriptions. This loop only recovers from rejected credentials. */
-  async run(shutdown_signal: AbortSignal): Promise<void> {
-    const broker_url = await this.requireActiveTenantBrokerUrl();
-    const client = ElCapitanClient.create(this.mapping.credentials);
-
-    while (!shutdown_signal.aborted) {
-      try {
-        await AgentRunTaskDefinition.verifyMapping(client.task_definitions, this.mapping, shutdown_signal);
-        shutdown_signal.throwIfAborted();
-        const worker = this.createWorker(client, broker_url);
-        await worker.run(shutdown_signal);
+  async run(shutdown_signal: AbortSignal, retirement_signal: AbortSignal): Promise<void> {
+    // Each of these only stops intake. Assigned work keeps its own SDK signal until its drain limit.
+    const intake_signal = AbortSignal.any([shutdown_signal, retirement_signal, this.retirement.signal]);
+    let drain_timer: NodeJS.Timeout | undefined;
+    const limitDrain = () => {
+      drain_timer = setTimeout(() => this.drain_limit.abort(), this.shutdown_drain_ms);
+    };
+    shutdown_signal.addEventListener('abort', limitDrain, { once: true });
+    try {
+      const client = ElCapitanClient.create(this.mapping.credentials);
+      await AgentRunTaskDefinition.verifyMapping(client.task_definitions, this.mapping, intake_signal);
+      intake_signal.throwIfAborted();
+      await this.createWorker(client).run(intake_signal);
+    } catch (error) {
+      // The SDK worker returns normally when intake stops. Only cancelled verification throws, with the signal's reason.
+      if (intake_signal.aborted && error === intake_signal.reason) {
         return;
-      } catch (error) {
-        // The SDK worker returns normally on shutdown. Only cancelled verification throws, with the signal's reason.
-        if (shutdown_signal.aborted && error === shutdown_signal.reason) {
-          return;
-        }
-        if (shutdown_signal.aborted || !this.isAuthenticationFailure(error)) {
-          throw error;
-        }
-        logger.warn({ tenant_id: this.mapping.tenant_id, err: error }, 'Worker authentication was rejected');
-        await this.waitToReconnect(shutdown_signal);
       }
+      throw ElCapitanMappingVerifier.translateError(error);
+    } finally {
+      shutdown_signal.removeEventListener('abort', limitDrain);
+      clearTimeout(drain_timer);
     }
   }
 
-  private async requireActiveTenantBrokerUrl(): Promise<string> {
-    const { broker_url, tenant_id } = this.mapping;
-    const tenant = broker_url ? await this.tenant_identity_lookup.findActiveTenant(tenant_id) : undefined;
-    if (!broker_url || tenant?.kind !== 'customer') {
-      throw new Error('Worker tenant mapping is unavailable');
-    }
-    return broker_url;
-  }
-
-  // An SDK worker runs once, so every reconnection needs a new worker with its own identity.
-  private createWorker(client: WorkflowClient, broker_url: string): WorkflowWorker {
+  private createWorker(client: WorkflowClient): WorkflowWorker {
     const worker_id = `av-${Id.generate()}`;
     return WorkflowWorker.create({
       ...this.mapping.credentials,
-      broker_url,
+      broker_url: this.mapping.broker_url,
       worker_id,
       concurrency: this.mapping.concurrency,
-      shutdown_drain_ms: this.drain_ms,
+      shutdown_drain_ms: RETIREMENT_DRAIN_MS,
       handlers: this.createHandlers(client, worker_id),
       logger: this.createSdkLogger(),
     });
@@ -77,16 +73,17 @@ export class ElCapitanTenantWorker implements WorkerRunner {
   private createHandlers(client: WorkflowClient, worker_id: string): WorkerHandlerRegistration[] {
     const session = this.mapping.session_definition;
     const execute_handler = new AgentRunTaskHandler(
-      this.mapping.tenant_id,
+      this.mapping,
       worker_id,
-      this.mapping.definition_version_id,
-      this.tenant_identity_lookup,
+      this.mapping_lookup,
       client.tasks,
       this.external_run_admission,
       this.run_executor,
-      session,
+      () => this.retirement.abort(),
     );
-    const handler = execute_handler.handle.bind(execute_handler);
+    // The SDK has one fixed drain limit. Process shutdown needs a shorter one, so it aborts assigned work here.
+    const handler = (task: WorkerTask, execution_signal: AbortSignal) =>
+      execute_handler.handle(task, AbortSignal.any([execution_signal, this.drain_limit.signal]));
 
     const handlers: WorkerHandlerRegistration[] = [{
       definition: AgentRunTaskDefinition.reference,
@@ -114,20 +111,5 @@ export class ElCapitanTenantWorker implements WorkerRunner {
         status: fields.status,
       }, event),
     };
-  }
-
-  private isAuthenticationFailure(error: unknown): boolean {
-    return error instanceof WorkerAuthenticationError || error instanceof APIError && error.status === 401;
-  }
-
-  private async waitToReconnect(shutdown_signal: AbortSignal): Promise<void> {
-    try {
-      await delay(RECONNECT_DELAY_MS, undefined, { signal: shutdown_signal });
-    } catch (error) {
-      const is_cancelled = shutdown_signal.aborted && error instanceof Error && error.name === 'AbortError';
-      if (!is_cancelled) {
-        throw error;
-      }
-    }
   }
 }

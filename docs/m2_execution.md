@@ -18,7 +18,7 @@ M2 pinned `el-capitan-sdk@0.1.0` to the GitHub Release asset. The [M3 guide](m3_
 
 1. Provision one dedicated El Capitan tenant for each participating AgenticVerse customer tenant. Issue tenant API credentials using El Capitan’s documented CLI or operator API. Provision a unique restricted RabbitMQ user for each tenant. Keep publisher, operator and tenant credentials separate. [El Capitan tenant and RabbitMQ provisioning](https://github.com/vsinghania/el-capitan/blob/v0.3.0/api/administration-v1.md)
 2. Inject the tenant credentials as `EL_CAPITAN_ENDPOINT` and `EL_CAPITAN_API_KEY` for `npm run el-capitan:provision`. The idempotent command registers or replays tenant-scoped `agenticverse.execute` v1, then checks the exact version, immutable schema and execution policy. Capture the returned `definition_version_id` and `content_hash` from the authenticated tenant’s setup.
-3. Inject `EL_CAPITAN_TENANTS` as a JSON array into the coordinator and worker deployments. The trusted mapping links the AgenticVerse `tenant_id`, El Capitan `el_capitan_tenant_id`, pinned `definition_version_id` and `content_hash`, and `credentials` with `endpoint` and `api_key`. Workers also need `broker_url` and accept `concurrency` with a default of 1. The stable identity anchor is the configured tenant-scoped definition version ID returned by El Capitan. The SDK does not expose a tenant introspection method. Record the El Capitan tenant ID and credentials together during provisioning. Keep these values in secret-managed configuration.
+3. Store the mapping with the [`tenant-mapping` command](tenant_mappings.md). It links the AgenticVerse tenant, the El Capitan tenant, the pinned definition version and hash, and the tenant's API and broker credentials. The definition version ID returned by El Capitan is the stable identity anchor, because the SDK does not expose a tenant introspection method. Record the El Capitan tenant ID and credentials together during provisioning. Deployments that used the former `EL_CAPITAN_TENANTS` setting need the [move to stored mappings](tenant_mappings.md#move-from-el_capitan_tenants).
 4. Run the roles independently against the same AgenticVerse database.
 
 ```sh
@@ -30,7 +30,7 @@ npm run start:coordinator
 npm run start:worker
 ```
 
-Remote endpoints require HTTPS and AMQPS. Plain HTTP and AMQP are accepted at loopback for development. Each worker SDK instance authenticates for one tenant, and worker IDs are generated per live instance. Each process allows up to 16 mappings, up to 8 executions per instance, and 32 in aggregate. SIGINT and SIGTERM stop intake and drain owned work within the configured shutdown deadline. Workers recreate the SDK instance with bounded delay after authentication loss. A queued run with no mapping remains pending, and the coordinator reports the missing mapping. Inject updated credentials and restart the processes when rotating them.
+Remote endpoints require HTTPS and AMQPS. Plain HTTP and AMQP are accepted at loopback for development. Each worker SDK instance authenticates for one tenant, and worker IDs are generated per live instance. Each process allows up to 16 mappings, up to 8 executions per instance, and 32 in aggregate. SIGINT and SIGTERM stop intake and drain owned work within the configured shutdown deadline. Workers recreate the SDK instance with bounded delay after authentication loss. A queued run with no mapping remains pending, and the coordinator reports the missing mapping. Credentials are [rotated](tenant_mappings.md#how-changes-take-effect) while the processes run.
 
 Production has two configured runtime kinds, OpenAI Agents and Codex. A worker runs a kind only when its [runtime registry](architecture.md#runtime-registry) has an adapter for it. Any other kind fails permanently with `runtime_unavailable`. M2 registered none. Tests inject deterministic adapters at composition.
 
@@ -84,7 +84,7 @@ Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Log
 
 ## Verification
 
-Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with two mapping objects in the format above, omitting `tenant_id` and `concurrency`. Include the [v2 mapping](m4_sessions.md) for session tests. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
+Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with an array of two mapping objects in the [mapping format](tenant_mappings.md#commands), omitting `tenant_id` and `concurrency`. Include the [v2 mapping](m4_sessions.md) for session tests. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
 
 ```sh
 npm run test:el-capitan

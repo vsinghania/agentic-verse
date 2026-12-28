@@ -19,6 +19,16 @@ npm run db:migrate
 npm run build
 ```
 
+El Capitan credentials are stored encrypted. Use the encryption key from your
+existing `.env` if it has one. Otherwise generate one for this shell and keep
+it in your local secret store, because the stored credentials cannot be read
+without it:
+
+```sh
+export CREDENTIAL_ENCRYPTION_KEY="$(node -p \
+  'require("node:crypto").randomBytes(32).toString("base64url")')"
+```
+
 Provision a customer tenant. The command returns its initial key once. Capture
 it without printing it or enabling shell tracing:
 
@@ -71,8 +81,8 @@ that order. These commands are idempotent:
 v1="$(npm --silent run el-capitan:provision)"
 v2="$(npm --silent run el-capitan:provision -- --sessions)"
 
-export EL_CAPITAN_TENANTS="$(jq -cn --argjson v1 "$v1" --argjson v2 "$v2" '
-  [{
+jq -cn --argjson v1 "$v1" --argjson v2 "$v2" '
+  {
     tenant_id: env.AV_TENANT_ID,
     el_capitan_tenant_id: env.EL_CAPITAN_TENANT_ID,
     definition_version_id: $v1.definition_version_id,
@@ -87,15 +97,13 @@ export EL_CAPITAN_TENANTS="$(jq -cn --argjson v1 "$v1" --argjson v2 "$v2" '
       definition_version_id: $v2.definition_version_id,
       content_hash: $v2.content_hash
     }
-  }]'
-)"
-unset v1 v2
+  }' | npm --silent run tenant-mapping -- create | jq .
+unset v1 v2 EL_CAPITAN_API_KEY EL_CAPITAN_BROKER_URL
 ```
 
-Keep the mapping in secret-managed configuration; it contains credentials.
-See the [M2 setup](m2_execution.md#dependency-and-el-capitan-setup) and
-[M4 provisioning guide](m4_sessions.md#provisioning-and-rollout) for the exact
-mapping contract and multi-tenant constraints.
+The command checks the definitions with El Capitan and stores the mapping. Its
+output contains no credentials. See [tenant mappings](tenant_mappings.md) for
+the format, the limits and how to rotate, disable or add mappings later.
 
 ## 3. Start the execution roles
 
@@ -116,9 +124,10 @@ worker_pid=$!
 unset OPENAI_API_KEY
 ```
 
-Wait for the processes to start successfully. The coordinator and worker
-verify their tenant-scoped definitions at startup. API readiness checks
-database reachability; they do not prove that a worker is available.
+Wait for `Tenant mapping loaded` from the coordinator and `Tenant worker
+started` from the worker. A `Tenant worker was unavailable` warning names the
+reason and is retried. API readiness checks database reachability. It does
+not prove that a worker is available.
 
 ```sh
 curl -fsS http://127.0.0.1:3000/readyz
@@ -217,7 +226,7 @@ When both runs have completed, stop the three processes started above:
 ```sh
 kill -TERM "$worker_pid" "$coordinator_pid" "$api_pid"
 wait "$worker_pid" "$coordinator_pid" "$api_pid"
-unset AGENTICVERSE_API_KEY EL_CAPITAN_API_KEY EL_CAPITAN_TENANTS EL_CAPITAN_BROKER_URL
+unset AGENTICVERSE_API_KEY
 docker compose stop
 ```
 

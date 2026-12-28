@@ -60,6 +60,7 @@ This starts the control plane with local PostgreSQL. It does not start agent exe
 | [Architecture](docs/architecture.md) | Ownership, process roles, execution and storage contracts |
 | [Local development](docs/local_development.md) | Configuration, migrations, testing and shutdown |
 | [Control plane](docs/m1_control_plane.md) | Agents, versions, tenants, credentials, MCP origins, tools and API routes |
+| [Tenant mappings](docs/tenant_mappings.md) | Connecting tenants to El Capitan, rotation, disabling and the move from `EL_CAPITAN_TENANTS` |
 | [Execution foundation](docs/m2_execution.md) | El Capitan provisioning, task identity, reconciliation and inspection |
 | [OpenAI runtime](docs/m3_execution.md) | Managed model/tool calls, delegation, recovery and run limits |
 | [Sessions](docs/m4_sessions.md) | FIFO admission, continuation, pause/resume and suspension |

@@ -18,8 +18,8 @@ import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { createMappingService } from '../support/mappings.js';
 import { Config } from '../../src/platform/config/config.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
 import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
@@ -46,11 +46,11 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   const beta = await provision('customer', 'Beta');
   const [alpha_config, beta_config] = env_mappings.data;
   assert.ok(alpha_config && beta_config);
-  const mappings = ElCapitanConfig.parseMappings({
-    EL_CAPITAN_TENANTS: JSON.stringify([
-      { ...alpha_config, tenant_id: alpha.tenant_id }, { ...beta_config, tenant_id: beta.tenant_id },
-    ]),
-  }, 'worker');
+  const mapping_service = createMappingService(database, database_fixture.env);
+  await mapping_service.importMappings([
+    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency: 1 },
+    { ...beta_config, tenant_id: beta.tenant_id, concurrency: 1 },
+  ], new AbortController().signal);
   assert.equal(alpha_config.content_hash, beta_config.content_hash);
   const alpha_client = ElCapitanClient.create(alpha_config.credentials);
   const beta_client = ElCapitanClient.create(beta_config.credentials);
@@ -66,10 +66,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
       throw new Error('first runtime attempt failed');
     }
   });
-  const worker_bootstrap = new WorkerBootstrap(
-    database,
-    Config.parse({ ...database_fixture.env, SHUTDOWN_TIMEOUT_MS: '2000' }),
-  );
+  const app_config = Config.parse({ ...database_fixture.env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  const worker_bootstrap = new WorkerBootstrap(database, app_config);
   let provider_aborted = false;
   const provider = new OpenAiFixture([
     { before: async () => { throw new Error('Transient failure'); } },
@@ -88,7 +86,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   ]);
   const runtime = new OpenAiRuntime(provider.provider, worker_bootstrap.createToolProvider());
   const shutdown = new AbortController();
-  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, shutdown.signal);
+  const coordinator = new CoordinatorBootstrap(database, app_config).createCoordinator();
   const auth = { api_key: alpha.api_key };
   const local = new RunDependencies(database, new ControlPlaneDependencies(database));
   const dispatch = local.run_dispatch_service;
@@ -143,7 +141,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     .where(eq(dispatch_outbox.run_id, conflicted.id));
   const services = [
     coordinator.run(shutdown.signal),
-    worker_bootstrap.createSupervisor(mappings, new RuntimeRegistry([{
+    worker_bootstrap.createSupervisor(new RuntimeRegistry([{
       kind: 'openai_agents',
       adapter: {
         execute: (input, execution) => typeof input.input === 'string' && input.input.startsWith('provider-')
@@ -366,13 +364,15 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const { database, env, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Lease replacement');
   const beta = await provision('customer', 'Lost acknowledgement');
-  const mappings = ElCapitanConfig.parseMappings({
-    EL_CAPITAN_TENANTS: JSON.stringify([
-      { ...alpha_config, tenant_id: alpha.tenant_id }, { ...beta_config, tenant_id: beta.tenant_id },
-    ]),
-  }, 'worker');
-  const [alpha_mapping, beta_mapping] = mappings;
-  assert.ok(alpha_mapping?.broker_url && beta_mapping?.broker_url);
+  const mapping_service = createMappingService(database, env);
+  await mapping_service.importMappings([
+    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency: 1 },
+    { ...beta_config, tenant_id: beta.tenant_id, concurrency: 1 },
+  ], new AbortController().signal);
+  const stored = await mapping_service.loadMappings();
+  const alpha_mapping = stored.find((entry) => entry.tenant_id === alpha.tenant_id)?.mapping;
+  const beta_mapping = stored.find((entry) => entry.tenant_id === beta.tenant_id)?.mapping;
+  assert.ok(alpha_mapping && beta_mapping);
 
   const entered = createGate();
   const committed = createGate();
@@ -386,8 +386,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
       await release_runtime.promise;
     }
   });
-  const control_plane_dependencies = new ControlPlaneDependencies(database);
-  const repositories = new RunDependencies(database, control_plane_dependencies);
+  const repositories = new RunDependencies(database, new ControlPlaneDependencies(database));
   const execution = new RunExecutor(
     repositories.run_attempt_service,
     runtime.registry,
@@ -396,13 +395,12 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const beta_client = ElCapitanClient.create(beta_config.credentials);
   const alpha_worker_id = `test-${randomUUID()}`;
   const beta_worker_id = `test-${randomUUID()}`;
+  const retireWorker = () => assert.fail('Unexpected retirement');
   const first_handler = new AgentRunTaskHandler(
-    alpha.tenant_id, alpha_worker_id, alpha_config.definition_version_id,
-    control_plane_dependencies.tenant_service, alpha_client.tasks, repositories.run_service, execution,
+    alpha_mapping, alpha_worker_id, mapping_service, alpha_client.tasks, repositories.run_service, execution, retireWorker,
   );
   const commit_handler = new AgentRunTaskHandler(
-    beta.tenant_id, beta_worker_id, beta_config.definition_version_id,
-    control_plane_dependencies.tenant_service, beta_client.tasks, repositories.run_service, execution,
+    beta_mapping, beta_worker_id, mapping_service, beta_client.tasks, repositories.run_service, execution, retireWorker,
   );
   const first_worker = WorkflowWorker.create({
     ...alpha_config.credentials,
@@ -465,8 +463,9 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   release_ack.resolve();
 
   const replacement_runtime = new RuntimeFixture();
-  replacement_runs = new WorkerBootstrap(database, Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' }))
-    .createSupervisor(mappings, replacement_runtime.registry)
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  replacement_runs = new WorkerBootstrap(database, app_config)
+    .createSupervisor(replacement_runtime.registry)
     .run(replacement.signal);
   void replacement_runs.catch(() => replacement.abort());
   const [lease_result, ack_result] = await Promise.all([
@@ -488,7 +487,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const reused = await request(`/v1/runs/${committed_invocation.context.run_id}/attempts`, 200, { api_key: beta.api_key });
   assert.equal(reused.items.length, 1);
   assert.equal(reused.items[0].status, 'SUCCEEDED');
-  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, replacement.signal);
+  const coordinator = new CoordinatorBootstrap(database, app_config).createCoordinator();
   await coordinator.poll(replacement.signal);
   const confirmed = await request(`/v1/runs/${committed_invocation.context.run_id}`, 200, { api_key: beta.api_key });
   assert.equal(confirmed.el_capitan_terminal_status, 'succeeded');
@@ -502,11 +501,13 @@ test('engine success without a committed result fails the standalone run once', 
   assert.ok(parsed.success, 'Invalid real El Capitan fixture mapping');
   const [config] = parsed.data;
   assert.ok(config);
-  const { database, output, provision, request } = await setupControlPlane(context);
+  const { database, env, output, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Missing result');
-  const mappings = ElCapitanConfig.parseMappings({
-    EL_CAPITAN_TENANTS: JSON.stringify([{ ...config, tenant_id: alpha.tenant_id }]),
-  }, 'worker');
+  await createMappingService(database, env).importMappings(
+    [{ ...config, tenant_id: alpha.tenant_id, concurrency: 1 }],
+    new AbortController().signal,
+  );
+  const app_config = Config.parse(env);
   const local = new RunDependencies(database, new ControlPlaneDependencies(database));
   const client = ElCapitanClient.create(config.credentials);
   const worker_id = `test-${randomUUID()}`;
@@ -550,7 +551,7 @@ test('engine success without a committed result fails the standalone run once', 
   const { run_id } = z.object({ run_id: z.string() }).parse(task.result);
   const auth = { api_key: alpha.api_key };
   assert.equal((await request(`/v1/runs/${run_id}`, 200, auth)).status, 'RUNNING');
-  const coordinator = await new CoordinatorBootstrap(database).createCoordinator(mappings, shutdown.signal);
+  const coordinator = new CoordinatorBootstrap(database, app_config).createCoordinator();
   await coordinator.poll(shutdown.signal);
   await coordinator.poll(shutdown.signal);
   const failed = await request(`/v1/runs/${run_id}`, 200, auth);

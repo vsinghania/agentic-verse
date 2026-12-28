@@ -12,9 +12,9 @@ import type { RunExecutorInterface } from '../../run/run_executor_interface.js';
 import { run_task_input } from '../../run/run.schemas.js';
 import type { RunCreate, RunSource, RunTaskInput } from '../../run/run.types.js';
 import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
-import type { TenantIdentityLookup } from '../../tenant/tenant_identity_interface.js';
 import type { TenantIdentity } from '../../tenant/tenant.types.js';
-import type { SessionDefinition } from '../el_capitan.types.js';
+import type { ElCapitanMapping } from '../el_capitan.types.js';
+import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interface.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
 import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
@@ -30,14 +30,14 @@ type SessionInput = Extract<RunTaskInput, { kind: 'session' }>;
 /** Translates one SDK assignment into local run admission and execution, and domain errors into task outcomes. */
 export class AgentRunTaskHandler {
   constructor(
-    private readonly tenant_id: string,
+    private readonly mapping: ElCapitanMapping,
     private readonly worker_id: string,
-    private readonly definition_version_id: string,
-    private readonly tenant_identity_lookup: TenantIdentityLookup,
+    private readonly mapping_lookup: ElCapitanMappingLookup,
     private readonly task_client: TaskClientInterface,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
-    private readonly session_definition?: SessionDefinition,
+    /** Stops the worker from taking more assignments. It does not cancel assigned work. */
+    private readonly retireWorker: () => void,
   ) {}
 
   async handle(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
@@ -52,7 +52,7 @@ export class AgentRunTaskHandler {
       if (!execution_signal.aborted) {
         span.setStatus({ code: SpanStatusCode.ERROR });
         logger.warn({
-          tenant_id: this.tenant_id,
+          tenant_id: this.mapping.tenant_id,
           task_id: ENGINE_ID.test(task.task_id) ? task.task_id : undefined,
           attempt_id: ENGINE_ID.test(task.attempt_id) ? task.attempt_id : undefined,
           outcome: error instanceof PermanentTaskError ? 'permanent_failure' : 'retryable_failure',
@@ -68,7 +68,7 @@ export class AgentRunTaskHandler {
   private async executeTask(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
     this.validateAssignment(task);
     const input = this.decodeInput(task);
-    const tenant = await this.requireTenant(execution_signal);
+    const tenant = await this.requireActiveTenant(execution_signal);
 
     switch (input.kind) {
       case 'existing_run':
@@ -113,7 +113,7 @@ export class AgentRunTaskHandler {
         task,
         input.session_id,
         run.id,
-        this.session_definition?.suspension_timeout_ms,
+        this.mapping.session_definition?.suspension_timeout_ms,
       );
     }
 
@@ -147,8 +147,8 @@ export class AgentRunTaskHandler {
 
   private validateAssignment(task: WorkerTask): void {
     const has_safe_ids = ENGINE_ID.test(task.task_id) && ENGINE_ID.test(task.attempt_id);
-    const has_known_definition = AgentRunTaskDefinition.matchesVersion(task, this.definition_version_id, 1n) ||
-      AgentRunTaskDefinition.matchesVersion(task, this.session_definition?.definition_version_id, 2n);
+    const has_known_definition = AgentRunTaskDefinition.matchesVersion(task, this.mapping.definition_version_id, 1n) ||
+      AgentRunTaskDefinition.matchesVersion(task, this.mapping.session_definition?.definition_version_id, 2n);
     const has_valid_fence = typeof task.fencing_token === 'bigint' &&
       task.fencing_token >= 1n && task.fencing_token <= MAX_FENCING_TOKEN;
     if (!has_safe_ids || !has_known_definition || !has_valid_fence) {
@@ -181,10 +181,19 @@ export class AgentRunTaskHandler {
     return input.kind === 'agent' || task.definition.version === 1n;
   }
 
-  private async requireTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
+  /**
+   * Reads current authority before admission. The engine has already started this attempt and counts every returned
+   * assignment as a failed one. A mapping that was changed or disabled therefore only stops further intake, and this
+   * assignment still runs. A disabled tenant has lost its access, so its assignment is refused.
+   */
+  private async requireActiveTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
     execution_signal.throwIfAborted();
-    const tenant = await this.tenant_identity_lookup.findActiveTenant(this.tenant_id);
-    if (tenant?.kind !== 'customer') {
+    const authority = await this.mapping_lookup.findAuthority(this.mapping.id);
+    const tenant = authority?.tenant;
+    if (!tenant || !authority.mapping_active || authority.revision !== this.mapping.revision) {
+      this.retireWorker();
+    }
+    if (!tenant) {
       throw new PermanentTaskError('Mapped tenant is unavailable');
     }
     return tenant;

@@ -23,6 +23,7 @@ import { agents } from '../../src/agent/repositories/agent.schema.js';
 import { subjects } from '../../src/subject/repositories/subject.schema.js';
 import { launchApi } from '../support/api_process.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { createGatewayDirectory } from '../support/mappings.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
 const config = { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Pinned instructions' };
@@ -326,13 +327,13 @@ test('dispatch separates expired reservations, prepared submissions, and definit
   assert.equal((await outboxForRun(already_bound.id)).status, 'DISPATCHED');
 
   const traced_rejection = await submitRun('traced-rejection');
-  const coordinator = new Coordinator(dispatch_a, new Map([[alpha.tenant_id, {
+  const coordinator = new Coordinator(dispatch_a, createGatewayDirectory(alpha.tenant_id, {
     async submitRun(run_id) {
       assert.equal(run_id, traced_rejection.id);
       return { outcome: { kind: 'rejected' }, error: new ValidationError('private submission response') };
     },
     async observeTask() { return 'nonterminal'; },
-  }]]), control_plane_dependencies.tenant_service);
+  }));
   await coordinator.poll(new AbortController().signal);
   const span = exporter.getFinishedSpans().find((entry) => entry.name === 'run.dispatch');
   assert.ok(span);
@@ -363,7 +364,7 @@ test('terminal engine observations retire only matching current runs and preserv
   const signal = new AbortController().signal;
   let observation: TaskObservation | Error = new ValidationError('private reconciliation response');
   const observed_tasks: string[] = [];
-  const coordinator = new Coordinator(dispatch, new Map([[alpha.tenant_id, {
+  const coordinator = new Coordinator(dispatch, createGatewayDirectory(alpha.tenant_id, {
     async submitRun() { throw new Error('Unexpected submission'); },
     async observeTask(task_id: string) {
       observed_tasks.push(task_id);
@@ -372,7 +373,7 @@ test('terminal engine observations retire only matching current runs and preserv
       }
       return observation;
     },
-  }]]), control_plane_dependencies.tenant_service);
+  }));
 
   async function createBoundRun(key: string, input: string) {
     const run = await request('/v1/runs', 202, {

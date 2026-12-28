@@ -35,6 +35,7 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_POOL_MAX` | `5` | Pool connection limit from 1 to 50. |
 | `DB_CONNECT_TIMEOUT_MS` | `1000` | Pool wait and connection establishment limit from 1 to 10000 ms. |
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
+| `TENANT_MAPPING_REFRESH_MS` | `5000` | How often the coordinator and worker reread the [tenant mappings](tenant_mappings.md), from 100 to 60000 ms. |
 | `MCP_ALLOW_LOOPBACK` | `false` | Permits approved literal loopback MCP origins. Always off in production. |
 | `MCP_DISCOVERY_TIMEOUT_MS` | `5000` | MCP discovery deadline from 100 to 10000 ms. |
 | `MCP_TOOL_TIMEOUT_MS` | `10000` | Worker deadline for one MCP tool call from 100 to 60000 ms. |
@@ -54,7 +55,7 @@ The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the v
 
 ## Execution
 
-The API can register standalone runs and session turns with only PostgreSQL. See the [M4 guide](m4_sessions.md) for session routes and execute v2 setup. Configure the mapped El Capitan tenants and registered definitions before starting the coordinator and worker. See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
+The API can register standalone runs and session turns with only PostgreSQL. See the [M4 guide](m4_sessions.md) for session routes and execute v2 setup. The coordinator and worker start without El Capitan mappings and pick them up once you [add them](tenant_mappings.md). See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
 
 ## HTTP tracing
 

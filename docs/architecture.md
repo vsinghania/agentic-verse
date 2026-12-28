@@ -88,15 +88,29 @@ Each `main.ts` reads top to bottom: load configuration, start tracing, open the 
 | --- | --- | --- |
 | API | `ApiBootstrap`, `App` | `HttpListener` serves until shutdown, then drains requests |
 | Coordinator | `CoordinatorBootstrap` | `Coordinator` polls: admit queued turns, dispatch one run, reconcile a batch |
-| Worker | `WorkerBootstrap` | `WorkerSupervisor` runs one `ElCapitanTenantWorker` per tenant mapping |
+| Worker | `WorkerBootstrap` | `WorkerSupervisor` runs one `ElCapitanTenantWorker` per active tenant mapping |
 
-A fatal error in one `ElCapitanTenantWorker` stops its siblings. The supervisor waits for all of them to drain before the process closes the shared database.
+An unavailable tenant is retried on its own and does not affect its siblings. An unexpected error in one `ElCapitanTenantWorker` stops all of them. The supervisor waits for every worker to drain before the process closes the shared database.
+
+### Tenant mappings
+
+A tenant mapping gives the coordinator and worker access to one tenant's El Capitan account. The [tenant mapping guide](tenant_mappings.md) covers its format, commands and rollout.
+
+- `src/tenant_mapping/` stores mappings for any product. It owns identity, status, revisions and encryption, and knows nothing about El Capitan. `src/el_capitan/` owns what an El Capitan mapping means, the rules across mappings and verification with the engine.
+- PostgreSQL is the source of truth. Both roles reread the mappings on an interval. `WorkerSupervisor` replaces a worker when its revision changes and starts the next one only after the previous one has drained. `TaskGatewayDirectory` keeps one verified gateway per revision for the coordinator.
+- A write verifies with the engine first, outside any transaction. It then takes a lock for the product, checks the rules against every stored mapping and updates the row only if its revision is unchanged.
+- The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment, to stop intake as soon as it changed.
+- Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A disabled tenant is refused permanently.
+- Retiring a worker gives its running attempts the SDK's longest drain. Only process shutdown applies the shorter shutdown limit.
+- If the mappings cannot be read, no process assumes that the last known set is still allowed. Workers drain and the coordinator dispatches nothing.
 
 ### Responsibilities
 
 | Class | Owns |
 | --- | --- |
-| `ElCapitanTenantWorker` | One tenant's El Capitan credentials, task definitions and SDK worker. It creates a new SDK worker only after rejected credentials |
+| `ElCapitanMappingService` | Changes to El Capitan mappings, and the decrypted mappings for both roles |
+| `WorkerSupervisor` | Which tenant workers run, and when each is retried or replaced |
+| `ElCapitanTenantWorker` | One mapping revision: its El Capitan credentials, task definitions and one SDK worker |
 | `AgentRunTaskHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
 | `RunService` | Registering runs, pinning graphs and allocating session turns |
 | `RunExecutor` | One attempt: admit, resolve the runtime, execute, commit |
@@ -109,7 +123,7 @@ A fatal error in one `ElCapitanTenantWorker` stops its siblings. The supervisor 
 
 ### Service boundaries
 
-`ControlPlaneDependencies` assembles one set of tenant, tool, agent and subject services for each process role. It is a composition object, not a runtime registry. A capability reaches another through that capability's service contract. `ElCapitanTenantWorker`, `AgentRunTaskHandler` and `Coordinator` check a tenant through `TenantIdentityLookup`, which `TenantService` implements. `McpToolProvider` loads tools through `ExecutableToolLookup`, which `ToolService` implements.
+`ControlPlaneDependencies` assembles one set of tenant, tool, agent and subject services for each process role. It is a composition object, not a runtime registry. A capability reaches another through that capability's service contract. `AgentRunTaskHandler` and `TaskGatewayDirectory` check a tenant and its mapping through `ElCapitanMappingLookup`, which `ElCapitanMappingService` implements. `McpToolProvider` loads tools through `ExecutableToolLookup`, which `ToolService` implements.
 
 Direct access to another capability's repository remains only where one transaction needs it:
 
@@ -168,7 +182,7 @@ AgenticVerse is an independently usable, multi-tenant agent runtime. TypeScript/
 - Evaluation: not an independently deployed V1 dependency; revisit domain-owned evaluation and gateway integration later.
 - Runtime owns sandbox/workspace lifecycle; no centrally managed sandbox. Enforce supported policies, reject unsupported critical controls.
 
-Products communicate via public contracts, never shared tables. Preserve verified tenant/subject/service identity. One deployment per product; explicit El Capitan tenant/credential mapping must be validated in M2.
+Products communicate via public contracts, never shared tables. Preserve verified tenant/subject/service identity. One deployment per product; each El Capitan tenant and its credentials are linked explicitly by a [tenant mapping](#tenant-mappings).
 
 ## 2. Agent definitions, versions and graphs
 
@@ -190,7 +204,7 @@ Credential binding at MCP server/connection level; tenant service credentials or
 
 Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Recovery includes completed and uncertain effects. A trusted per-tool contract, attested by the owning tenant, and matching original arguments and binding are required for key reuse. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
 
-## 4. Data model — 19 business tables
+## 4. Data model — 20 business tables
 
 PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/policies/payload/usage; relational keys for ownership, identity, state and order. Logical separation of event plane, same DB initially; minimal event indexes. Partition/archive or add event storage only when measured. Explicit schema migrations. Target inventory, not all M0 DDL.
 
@@ -215,6 +229,7 @@ PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/polici
 | 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/idempotency attestation/timestamps. |
 | 18 | model_invocations | Attempt, owning agent invocation, model and response reference, bounded input/output, nullable usage, status/error/times. |
 | 19 | mcp_egress_origins | Platform-managed exact MCP origins, enabled state/timestamps. No tenant ownership. |
+| 20 | tenant_mappings | Customer tenant to external product tenant, status, non-secret configuration, encrypted credentials, revision/timestamps. |
 
 Enforce tenant-aware FKs, uniqueness for session sequence, external task identity, request idempotency, version, tool identity, import provenance. Entry node can be unset before queued run admission, fixed before first execution and across retries. Use actual runtime/provider correlation IDs scoped appropriately. Usage includes failed attempts; don't double-count inclusive parent totals and children. Individual model calls only when observable; else aggregate attempt usage. Cost estimates not billing.
 

@@ -7,7 +7,8 @@ import { z } from 'zod';
 
 import { JsonData } from '../../lib/json_data.js';
 import { run_task_contract, session_task_contract } from '../../run/run.schemas.js';
-import type { TenantMapping } from '../el_capitan.types.js';
+import type { ElCapitanMappingSettings } from '../el_capitan.types.js';
+import { MappingUnavailableError } from '../mapping_unavailable_error.js';
 import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
 type AssignedDefinition = Pick<WorkerTask, 'definition' | 'definition_version_id'>;
@@ -35,7 +36,7 @@ export class AgentRunTaskDefinition {
   /** Verifies v1, and v2 when the mapping configures sessions. */
   static async verifyMapping(
     client: TaskDefinitionClientInterface,
-    mapping: TenantMapping,
+    mapping: ElCapitanMappingSettings,
     signal: AbortSignal,
   ): Promise<void> {
     try {
@@ -71,7 +72,7 @@ export class AgentRunTaskDefinition {
         !this.matchesJson(version.input_schema, expected.input_schema) ||
         !this.matchesJson(version.output_schema, expected.output_schema) ||
         !this.matchesJson(version.default_execution_policy, expected.default_execution_policy)) {
-      throw new Error('El Capitan execute definition does not match the configured tenant and contract');
+      throw new MappingUnavailableError('definition_mismatch');
     }
     return version;
   }

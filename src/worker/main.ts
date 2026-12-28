@@ -1,7 +1,5 @@
 import dotenv from 'dotenv';
 
-import { ElCapitanConfig } from '../el_capitan/el_capitan.schemas.js';
-import type { TenantMapping } from '../el_capitan/el_capitan.types.js';
 import { Config } from '../platform/config/config.js';
 import type { AppConfig } from '../platform/config/config.js';
 import { Database } from '../platform/database/database.js';
@@ -11,11 +9,9 @@ import { Tracing } from '../platform/tracing/tracing.js';
 
 async function main(): Promise<void> {
   let app_config: AppConfig;
-  let mappings: TenantMapping[];
   try {
     dotenv.config({ quiet: true });
     app_config = Config.parse(process.env);
-    mappings = ElCapitanConfig.parseMappings(process.env, 'worker');
   } catch (error) {
     ProcessLifecycle.rejectConfiguration('Worker', error);
     return;
@@ -30,9 +26,9 @@ async function main(): Promise<void> {
     tracing = Tracing.start(app_config.tracing);
     const { WorkerBootstrap } = await import('../bootstrap/worker_bootstrap.js');
     database = Database.create(app_config.database);
-    const worker_supervisor = new WorkerBootstrap(database, app_config).createSupervisor(mappings);
+    const worker_supervisor = new WorkerBootstrap(database, app_config).createSupervisor();
 
-    logger.info({ tenant_count: mappings.length }, 'Worker process started');
+    logger.info('Worker process started');
     await worker_supervisor.run(process_lifecycle.signal);
   } catch (error) {
     process_lifecycle.recordFailure(error);

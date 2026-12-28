@@ -155,14 +155,15 @@ test('applies and reapplies the tenant migration and preserves data across API r
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
     assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 12 }]);
+    assert.deepEqual(history.rows, [{ count: 13 }]);
     const tables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );
     assert.deepEqual(tables.rows.map((row) => row.tablename), [
       'agent_invocations', 'agent_versions', 'agents', 'credentials', 'dispatch_outbox', 'instruction_policies',
       'mcp_egress_origins', 'mcp_servers', 'model_invocations',
-      'raw_run_events', 'run_attempts', 'run_events', 'runs', 'sessions', 'subjects', 'tenant_api_keys', 'tenants', 'tool_invocations', 'tools',
+      'raw_run_events', 'run_attempts', 'run_events', 'runs', 'sessions', 'subjects', 'tenant_api_keys',
+      'tenant_mappings', 'tenants', 'tool_invocations', 'tools',
     ]);
     await stopApi(restarted);
   } finally {
@@ -394,6 +395,49 @@ test('adds MCP configuration with safe defaults and preserves catalogue and invo
        VALUES ($1, 'built_in', 'local', '{}', true)`,
       [tenant],
     ), { code: '23514', constraint: 'tools_idempotency_key_valid' });
+  } finally {
+    await client.end();
+  }
+});
+
+test('the tenant mapping migration leaves existing M4 runs, sessions and dispatch unchanged', { timeout: 30_000 }, async (context) => {
+  const database_url = await createTestDatabase(context);
+  const client = new pg.Client({ connectionString: database_url });
+  await client.connect();
+  try {
+    await migrateThrough(client, '0011_mcp_registry_config');
+    const [tenant, session, active, queued, standalone] = [
+      randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(),
+    ];
+    await client.query("INSERT INTO tenants (id, name) VALUES ($1, 'Customer')", [tenant]);
+    await client.query(
+      "INSERT INTO sessions (id, tenant_id, pinned_graph, entry_node_id, next_run_sequence) VALUES ($1, $2, '{}', 'root', 3)",
+      [session, tenant],
+    );
+    await client.query(`
+      INSERT INTO runs (id, tenant_id, source, session_id, session_sequence, entry_node_id, input, idempotency_key,
+        request_hash, el_capitan_task_id, status)
+      VALUES ($1, $3, 'el_capitan', $4, 1, 'root', '"active"', NULL, NULL, 'bound-task', 'QUEUED'),
+             ($2, $3, 'api', $4, 2, NULL, '"queued"', 'queued-key', 'queued-hash', NULL, 'QUEUED')
+    `, [active, queued, tenant, session]);
+    await client.query(`
+      INSERT INTO runs (id, tenant_id, source, pinned_graph, entry_node_id, input, idempotency_key, request_hash)
+      VALUES ($1, $2, 'api', '{}', 'root', 'null', 'standalone-key', 'standalone-hash')
+    `, [standalone, tenant]);
+    await client.query('UPDATE sessions SET active_run_id = $1 WHERE id = $2', [active, session]);
+    await client.query(`
+      INSERT INTO dispatch_outbox (tenant_id, run_id, status, attempt_count) VALUES ($1, $2, 'PENDING', 0), ($1, $3, 'PENDING', 1)
+    `, [tenant, queued, standalone]);
+
+    const tables = ['tenants', 'sessions', 'runs', 'dispatch_outbox'];
+    async function readRows() {
+      return Promise.all(tables.map(async (table) => (await client.query(`SELECT * FROM ${table} ORDER BY id`)).rows));
+    }
+    const before = await readRows();
+    await migrate(database_url);
+    await migrate(database_url);
+    assert.deepEqual(await readRows(), before);
+    assert.deepEqual((await client.query('SELECT * FROM tenant_mappings')).rows, []);
   } finally {
     await client.end();
   }
