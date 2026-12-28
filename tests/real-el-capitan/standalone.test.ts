@@ -22,6 +22,7 @@ import { ElCapitanConfig } from '../../src/el_capitan/el_capitan.schemas.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { Config } from '../../src/platform/config/config.js';
 import { OpenAiRuntime } from '../../src/runtime/adapters/openai_runtime.js';
+import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
 import { OpenAiFixture } from '../support/openai.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
@@ -142,11 +143,14 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     .where(eq(dispatch_outbox.run_id, conflicted.id));
   const services = [
     coordinator.run(shutdown.signal),
-    worker_bootstrap.createSupervisor(mappings, {
-      execute: (input, execution) => typeof input.input === 'string' && input.input.startsWith('provider-')
-        ? runtime.execute(input, execution)
-        : deterministic.execute(input, execution),
-    }).run(shutdown.signal),
+    worker_bootstrap.createSupervisor(mappings, new RuntimeRegistry([{
+      kind: 'openai_agents',
+      adapter: {
+        execute: (input, execution) => typeof input.input === 'string' && input.input.startsWith('provider-')
+          ? runtime.execute(input, execution)
+          : deterministic.execute(input, execution),
+      },
+    }])).run(shutdown.signal),
   ];
   const service_result = Promise.all(services);
   void service_result.catch(() => shutdown.abort());
@@ -251,7 +255,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.match(String(provider.requests[1]?.instructions), /Recovery attempt 2/);
   assert.equal((await alpha_client.tasks.get(completed.el_capitan_task_id)).attempt_count, 2);
 
-  const unsupported = await request('/v1/runs', 202, {
+  // Codex is a valid configured kind, but this worker registers no adapter for it.
+  const unregistered = await request('/v1/runs', 202, {
     ...auth,
     headers: { 'Idempotency-Key': randomUUID() },
     body: {
@@ -260,9 +265,9 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     },
   });
   const failed = await until(
-    () => request('/v1/runs/' + unsupported.id, 200, auth), (run) => run.el_capitan_terminal_status === 'failed',
+    () => request('/v1/runs/' + unregistered.id, 200, auth), (run) => run.el_capitan_terminal_status === 'failed',
   );
-  assert.equal(failed.error.code, 'unsupported_graph');
+  assert.equal(failed.error.code, 'runtime_unavailable');
   assert.equal((await alpha_client.tasks.get(failed.el_capitan_task_id)).attempt_count, 1);
   assert.equal(provider.requests.length, 2);
 
@@ -385,7 +390,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const repositories = new RunDependencies(database, control_plane_dependencies);
   const execution = new RunExecutor(
     repositories.run_attempt_service,
-    runtime,
+    runtime.registry,
   );
   const alpha_client = ElCapitanClient.create(alpha_config.credentials);
   const beta_client = ElCapitanClient.create(beta_config.credentials);
@@ -461,7 +466,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
 
   const replacement_runtime = new RuntimeFixture();
   replacement_runs = new WorkerBootstrap(database, Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' }))
-    .createSupervisor(mappings, replacement_runtime)
+    .createSupervisor(mappings, replacement_runtime.registry)
     .run(replacement.signal);
   void replacement_runs.catch(() => replacement.abort());
   const [lease_result, ack_result] = await Promise.all([

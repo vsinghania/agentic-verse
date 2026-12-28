@@ -31,9 +31,9 @@ test('opt-in OpenAI Responses smoke run', { timeout: 45_000 }, async (context) =
   });
   const deps = new RunDependencies(database, new ControlPlaneDependencies(database));
   const attempts = deps.run_attempt_service;
-  const runtime = new WorkerBootstrap(database, Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }))
-    .createRuntime();
-  const execution = new RunExecutor(attempts, runtime);
+  const runtime_registry = new WorkerBootstrap(database, Config.parse({ ...env, OPENAI_API_KEY: process.env.OPENAI_API_KEY }))
+    .createRuntimeRegistry();
+  const execution = new RunExecutor(attempts, runtime_registry);
   const result = await execution.executeRun(tenant.context, run.id, 'api', {
     worker_id: 'smoke',
     el_capitan_task_id: randomUUID(),

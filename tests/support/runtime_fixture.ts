@@ -1,9 +1,11 @@
 import { PermanentRuntimeError } from '../../src/runtime/runtime_error.js';
 import type { RuntimeAdapter } from '../../src/runtime/runtime_interface.js';
+import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
 import type { RuntimeExecutionContext, RuntimeRequest, RuntimeResult } from '../../src/runtime/runtime.types.js';
 
 export class RuntimeFixture implements RuntimeAdapter {
   readonly invocations: { request: RuntimeRequest; context: RuntimeExecutionContext }[] = [];
+  readonly registry = new RuntimeRegistry([{ kind: 'openai_agents', adapter: this }]);
 
   constructor(private readonly beforeResult?: (context: RuntimeExecutionContext, call: number, request: RuntimeRequest) => Promise<void>) {}
 

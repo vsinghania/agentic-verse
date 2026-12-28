@@ -46,6 +46,9 @@ function importViolation(source: string, specifier: string): string | undefined 
   if (feature === 'runtime' && target.startsWith('src/run/')) {
     return 'runtime is independent of run persistence and orchestration';
   }
+  if (target === 'src/runtime/runtime_registry.ts' && feature !== 'bootstrap') {
+    return 'composition fixes the runtime registry and consumers use its contract';
+  }
   if (/^(@openai\/agents|openai)/.test(specifier) && !source.startsWith('src/runtime/adapters/')) {
     return 'OpenAI SDK stays inside runtime adapters';
   }
@@ -125,6 +128,7 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/runtime/runtime.schemas.ts', "import { run_task_input } from '../run/run.schemas.js';"],
     ['src/runtime/runtime_error.ts', "import type { RunError } from '../run/run.types.js';"],
     ['src/run/run_executor.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/run/run_executor.ts', "import type { RuntimeRegistry } from '../runtime/runtime_registry.js';"],
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
     ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],
