@@ -16,7 +16,7 @@ curl -fsS http://127.0.0.1:3000/readyz
 
 | Command | Effect |
 | --- | --- |
-| `make up` | Builds and starts everything. Running it again changes only what is out of date |
+| `make up` | Builds and starts everything. Running it again changes only what is out of date. It fails if the containers are not ready within two minutes, or if the coordinator or the worker does not keep running |
 | `make ps`, `make logs` | Shows the containers, follows the logs |
 | `make down` | Removes the containers and keeps the data |
 | `make reset` | Deletes this project's containers **and its data** after you type the project name. Without a terminal it needs `CONFIRM=agentic-verse` |
@@ -50,10 +50,12 @@ printf 'CREDENTIAL_ENCRYPTION_KEY=%s\n' "$(head -c 32 /dev/urandom | base64 | tr
 
 | Service | Networks | Health |
 | --- | --- | --- |
-| `postgres` | Private | `pg_isready` |
+| `postgres` | Private, as `agentic-verse-private-postgres` | `pg_isready` |
 | `migrate` | Private | Runs once per start and must exit with 0 before any role starts |
 | `agentic-verse` | Private, `dark-platform` | `/readyz`, which checks the database |
-| `agentic-verse-coordinator`, `agentic-verse-worker` | Private, `dark-platform` | None. They exit if they cannot run, and Docker restarts them |
+| `agentic-verse-coordinator`, `agentic-verse-worker` | Private, `dark-platform` | None. They exit if they cannot run, and Docker restarts them. `make up` checks that both run for five seconds without a restart |
+
+The containers use the private database name, because `postgres` could also be another product's container on `dark-platform`.
 
 Only the API is published, on `127.0.0.1`. Other products reach it at `http://agentic-verse:3000`.
 
@@ -91,7 +93,7 @@ A mapping that was created for host processes stores a loopback address, which m
 
 ### Plain HTTP and AMQP
 
-Compose sets `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true`. It permits exactly `http://el-capitan:8080` and `amqp://…@el-capitan-rabbitmq:5672`, for El Capitan mappings only. It is off by default and refused with `NODE_ENV=production`, which is the default of the image. If you turn it off, stored mappings with these addresses stop working and can only be disabled. MCP servers are unaffected.
+Compose sets `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true`. It permits exactly `http://el-capitan:8080` and `amqp://…@el-capitan-rabbitmq:5672`, for El Capitan mappings only. It is off by default and refused with `NODE_ENV=production`, which is the default of the image. If you turn it off, stored mappings with these addresses stop working and can only be disabled. Other mappings are unaffected. MCP servers are unaffected.
 
 ## Upgrade
 
@@ -105,8 +107,9 @@ A database that `npm run db:migrate` created on the host works unchanged. Both u
 | --- | --- |
 | Port 3000 is already allocated | Set `AGENTICVERSE_PORT` in `.env` |
 | `all predefined address pools have been fully subnetted` | Docker has no address range left for a new network. Remove networks you no longer need |
+| `did not keep running` | The lines below it are the end of that role's log. Fix the setting they name and run `make up` again |
 | `migrate` exited with 1 | `drizzle-kit` hides the reason. See `docker compose logs postgres`. A changed `POSTGRES_PASSWORD` does not reach an existing volume |
 
 ## Verify a change
 
-`npm run test:compose` builds the images and checks startup, networks, published ports, persistence, a failing migration and `make reset`. It takes about a minute, uses its own project, network and volume, and calls no provider. It is not part of CI.
+`npm run test:compose` builds the images and checks startup, networks, published ports, a second `postgres` on the shared network, persistence, a failing migration, a failing role and `make reset`. It takes one to two minutes, uses its own project, network and volume, and calls no provider. It is not part of CI.

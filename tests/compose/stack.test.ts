@@ -26,6 +26,7 @@ const container_schema = z.object({
 async function setupStack(context: TestContext) {
   const project = `agenticverse-smoke-${randomBytes(4).toString('hex')}`;
   const platform_network = `${project}-platform`;
+  const neighbor = `${project}-neighbor`;
   const directory = await mkdtemp(join(tmpdir(), 'agenticverse-compose-'));
   const env_file = join(directory, '.env');
   const override_file = join(directory, 'override.json');
@@ -67,6 +68,7 @@ async function setupStack(context: TestContext) {
   const listVolumes = () => run('docker', ['volume', 'ls', '--quiet', '--filter', `label=com.docker.compose.project=${project}`]);
 
   context.after(async () => {
+    await run('docker', ['rm', '--force', neighbor]).catch(() => undefined);
     await compose(['--profile', 'tools', 'down', '--volumes', '--remove-orphans', '--rmi', 'local']).catch(() => undefined);
     await run('docker', ['network', 'rm', platform_network]).catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
@@ -74,11 +76,16 @@ async function setupStack(context: TestContext) {
 
   await run('sh', ['scripts/generate_env.sh', env_file]);
   await run('docker', ['network', 'create', '--subnet', `${subnet}.16/28`, platform_network]);
-  return { compose, env_file, inspect, listVolumes, make, platform_network, project, run };
+  // Stands for another product whose service is also called postgres. Nothing listens in it.
+  await run('docker', [
+    'run', '--detach', '--name', neighbor, '--network', platform_network, '--network-alias', 'postgres',
+    '--entrypoint', 'sleep', 'postgres:18.7', '3600',
+  ]);
+  return { compose, env_file, inspect, listVolumes, make, neighbor, platform_network, project, run };
 }
 
 test('the full stack starts, keeps its data and is deleted only on confirmation', { timeout: 600_000 }, async (context) => {
-  const { compose, env_file, inspect, listVolumes, make, platform_network, project, run } = await setupStack(context);
+  const { compose, env_file, inspect, listVolumes, make, neighbor, platform_network, project, run } = await setupStack(context);
   const operatorKey = async (...args: string[]) => JSON.parse(await compose([
     'run', '--rm', '-T', 'tools', 'npm', '--silent', 'run', 'operator-key', '--', ...args,
   ]));
@@ -120,6 +127,35 @@ test('the full stack starts, keeps its data and is deleted only on confirmation'
       'node', '-e', 'fetch("http://agentic-verse:3000/healthz").then(async (r) => console.log(await r.text()))',
     ]);
     assert.equal(output, '{"status":"ok"}');
+  });
+
+  await context.test('another postgres on the shared network does not divert any role from its own database', async () => {
+    const resolve_name = (container: string, name: string) => run('docker', ['exec', container, 'getent', 'hosts', name]);
+    await resolve_name(neighbor, 'postgres');
+    await assert.rejects(resolve_name(neighbor, 'agentic-verse-private-postgres'));
+
+    const containers = await inspect();
+    const script = 'const url = new URL(process.env.DATABASE_URL); require("node:dns").promises.lookup(url.hostname, { all: true })' +
+      '.then((found) => console.log(found.map(({ address }) => address).join()))';
+    const database_id = containers.get('postgres')?.Id;
+    assert.ok(database_id);
+    const database_address = await run('docker', [
+      'inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', database_id,
+    ]);
+    for (const role of ROLES) {
+      assert.equal(await compose(['exec', '-T', role, 'node', '-e', script]), database_address, role);
+    }
+    assert.equal(await compose(['run', '--rm', '-T', 'tools', 'node', '-e', script]), database_address);
+  });
+
+  await context.test('a role that keeps exiting fails the start and shows its log', async () => {
+    await assert.rejects(make(['up'], { TENANT_MAPPING_REFRESH_MS: 'invalid' }), (error: Error & { stderr?: string }) => {
+      const output = error.stderr ?? '';
+      assert.match(output, /agentic-verse-coordinator did not keep running/);
+      assert.match(output, /agentic-verse-worker did not keep running/);
+      assert.match(output, /TENANT_MAPPING_REFRESH_MS/);
+      return true;
+    });
   });
 
   await context.test('data survives down and up, and another start changes nothing', async () => {

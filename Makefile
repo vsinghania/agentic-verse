@@ -2,6 +2,8 @@
 .PHONY: env up down logs ps reset infra-up
 
 platform_network := dark-platform
+# Limits the wait for running containers, not the image build.
+start_timeout_seconds := 120
 # Attestations give every build a new image ID, so an unchanged stack would restart each time.
 export BUILDX_NO_DEFAULT_ATTESTATIONS := 1
 
@@ -16,8 +18,10 @@ up:
 		|| error=$$(docker network create --driver bridge $(platform_network) 2>&1) \
 		|| docker network inspect $(platform_network) >/dev/null 2>&1 \
 		|| { echo "Could not create the Docker network $(platform_network): $$error" >&2; exit 1; }
-	@docker compose up --detach --build --wait --remove-orphans \
-		|| { docker compose ps --all; echo 'The stack did not become ready. See make logs.' >&2; exit 1; }
+	@{ docker compose up --detach --build --wait --wait-timeout $(start_timeout_seconds) --remove-orphans \
+		&& sh scripts/check_roles.sh; } \
+		|| { docker compose ps --all; \
+			echo 'The stack did not become ready. See make logs and docs/local_deployment.md#troubleshooting' >&2; exit 1; }
 
 down:
 	docker compose down --remove-orphans
