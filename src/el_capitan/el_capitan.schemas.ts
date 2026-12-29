@@ -33,9 +33,10 @@ const session_definition = z.strictObject({
   ...definition,
   suspension_timeout_ms: z.int().min(1).max(9_223_372_036_854).optional(),
 }).optional();
-const concurrency = z.int().min(1).max(8);
+const concurrency_per_subscription = z.int().min(1).max(8);
+// Its replacement counts differently, so the retired name is reported and never read as an alias.
+const RETIRED_CONCURRENCY_FIELD = 'concurrency';
 
-// The shape operators used in EL_CAPITAN_TENANTS, so an existing document imports unchanged.
 const mapping_settings = z.strictObject({
   session_definition,
   tenant_id: z.uuid(),
@@ -43,17 +44,22 @@ const mapping_settings = z.strictObject({
   ...definition,
   credentials,
   broker_url,
-  concurrency: concurrency.default(1),
+  concurrency_per_subscription: concurrency_per_subscription.default(1),
 }) satisfies z.ZodType<ElCapitanMappingSettings>;
 
 const mapping_credentials = z.strictObject({ api_key, broker_url }) satisfies z.ZodType<MappingCredentialsInput>;
 const mapping_update = z.strictObject({
-  concurrency: concurrency.optional(),
+  concurrency_per_subscription: concurrency_per_subscription.optional(),
   session_definition,
-}).refine((value) => value.concurrency !== undefined || value.session_definition !== undefined) satisfies
+}).refine((value) => value.concurrency_per_subscription !== undefined || value.session_definition !== undefined) satisfies
   z.ZodType<MappingUpdateInput>;
 
-const stored_configuration = z.strictObject({ endpoint, ...definition, session_definition, concurrency });
+const stored_configuration = z.strictObject({
+  endpoint,
+  ...definition,
+  session_definition,
+  concurrency_per_subscription,
+});
 export type StoredMappingConfiguration = z.infer<typeof stored_configuration>;
 
 function isDecodable(url: URL): boolean {
@@ -94,10 +100,21 @@ export class ElCapitanInput {
   private static parse<Output>(schema: z.ZodType<Output>, text: string): Output {
     const result = schema.safeParse(this.readJson(text));
     if (!result.success) {
+      if (this.hasRetiredConcurrency(result.error)) {
+        throw new ValidationError(
+          'Invalid mapping input: concurrency was replaced by concurrency_per_subscription, which applies to each definition',
+        );
+      }
       const fields = new Set(result.error.issues.map((issue) => issue.path.join('.') || 'input'));
       throw new ValidationError(`Invalid mapping input: ${Array.from(fields).join(', ')}`);
     }
     return result.data;
+  }
+
+  private static hasRetiredConcurrency(error: z.ZodError): boolean {
+    return error.issues.some((issue) =>
+      issue.code === 'unrecognized_keys' && issue.keys.includes(RETIRED_CONCURRENCY_FIELD)
+    );
   }
 
   private static readJson(text: string): unknown {
@@ -120,7 +137,7 @@ export class ElCapitanMappingCodec {
       endpoint: settings.credentials.endpoint,
       definition_version_id: settings.definition_version_id,
       content_hash: settings.content_hash,
-      concurrency: settings.concurrency,
+      concurrency_per_subscription: settings.concurrency_per_subscription,
       ...(session ? {
         session_definition: {
           definition_version_id: session.definition_version_id,

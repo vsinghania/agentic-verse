@@ -8,6 +8,7 @@ import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
 import type { WorkerRunner } from '../../worker/worker_runner_interface.js';
 import type { ElCapitanMapping } from '../el_capitan.types.js';
 import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interface.js';
+import { MappingSubscriptions } from '../mapping_subscriptions.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
 import { AgentRunTaskHandler } from './agent_run_task_handler.js';
 import { ElCapitanClient } from './el_capitan_client.js';
@@ -63,7 +64,7 @@ export class ElCapitanTenantWorker implements WorkerRunner {
       ...this.mapping.credentials,
       broker_url: this.mapping.broker_url,
       worker_id,
-      concurrency: this.mapping.concurrency,
+      concurrency_per_subscription: this.mapping.concurrency_per_subscription,
       shutdown_drain_ms: RETIREMENT_DRAIN_MS,
       handlers: this.createHandlers(client, worker_id),
       logger: this.createSdkLogger(),
@@ -71,7 +72,6 @@ export class ElCapitanTenantWorker implements WorkerRunner {
   }
 
   private createHandlers(client: WorkflowClient, worker_id: string): WorkerHandlerRegistration[] {
-    const session = this.mapping.session_definition;
     const execute_handler = new AgentRunTaskHandler(
       this.mapping,
       worker_id,
@@ -85,19 +85,11 @@ export class ElCapitanTenantWorker implements WorkerRunner {
     const handler = (task: WorkerTask, execution_signal: AbortSignal) =>
       execute_handler.handle(task, AbortSignal.any([execution_signal, this.drain_limit.signal]));
 
-    const handlers: WorkerHandlerRegistration[] = [{
-      definition: AgentRunTaskDefinition.reference,
-      expected_content_hash: this.mapping.content_hash,
+    return MappingSubscriptions.list(this.mapping).map(({ version, content_hash }) => ({
+      definition: { ...AgentRunTaskDefinition.reference, version },
+      expected_content_hash: content_hash,
       handler,
-    }];
-    if (session) {
-      handlers.push({
-        definition: AgentRunTaskDefinition.session_reference,
-        expected_content_hash: session.content_hash,
-        handler,
-      });
-    }
-    return handlers;
+    }));
   }
 
   // Warnings keep only safe identifiers. The SDK also reports free-form error and correlation fields.

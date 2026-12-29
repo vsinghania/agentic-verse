@@ -43,7 +43,7 @@ unset tenant_json
 
 AgenticVerse works with the independently deployed
 [El Capitan v0.3.0 engine](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0)
-on schema 14. Its TypeScript SDK 0.3.0 is already in our lockfile.
+on schema 14. The El Capitan TypeScript SDK 0.4.0 is already in our lockfile.
 
 Use a running compatible engine or follow the
 [El Capitan configuration guide](https://github.com/vsinghania/el-capitan/blob/v0.3.0/docs/configuration.md#run-the-server-in-docker-compose)
@@ -56,6 +56,19 @@ create a dedicated El Capitan tenant for the AgenticVerse customer tenant,
 issue that tenant an API key, and create a unique restricted RabbitMQ worker
 user for it. Do not use the engine's publisher or operator credentials for
 AgenticVerse.
+
+Before the worker connects, let RabbitMQ wait longer for acknowledgements. In the
+El Capitan checkout, run its
+[timeout script](https://github.com/vsinghania/el-capitan/blob/v0.4.0/scripts/worker-ack-timeout.sh)
+from the `v0.4.0` tag inside the broker container:
+
+```sh
+git show v0.4.0:scripts/worker-ack-timeout.sh |
+  docker compose exec -T rabbitmq sh -s -- / 10800000
+```
+
+[Tenant mappings](tenant_mappings.md#rabbitmq-acknowledgement-timeout) explains
+the value.
 
 In the AgenticVerse Bash shell, set the following environment variables
 from those provisioning results. The default local engine endpoint is shown;
@@ -92,7 +105,7 @@ jq -cn --argjson v1 "$v1" --argjson v2 "$v2" '
       api_key: env.EL_CAPITAN_API_KEY
     },
     broker_url: env.EL_CAPITAN_BROKER_URL,
-    concurrency: 1,
+    concurrency_per_subscription: 1,
     session_definition: {
       definition_version_id: $v2.definition_version_id,
       content_hash: $v2.content_hash

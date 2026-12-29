@@ -24,7 +24,7 @@ export function createMapping(tenant_id: string, overrides: Partial<ElCapitanMap
     content_hash: 'a'.repeat(64),
     credentials: { endpoint: 'http://127.0.0.1:1', api_key: 'private-key-marker' },
     broker_url: 'amqp://worker:private-broker-marker@127.0.0.1:1/',
-    concurrency: 1,
+    concurrency_per_subscription: 1,
     ...overrides,
   };
 }

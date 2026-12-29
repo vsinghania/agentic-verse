@@ -26,7 +26,7 @@ import { RuntimeRegistry } from '../../src/runtime/runtime_registry.js';
 import { OpenAiFixture } from '../support/openai.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
-import { fixture_schema, until } from '../support/el_capitan.js';
+import { fixture_schema, TENANT_MAPPING_REFRESH_MS, until } from '../support/el_capitan.js';
 
 const agent = {
   kind: 'inline',
@@ -48,8 +48,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
   assert.ok(alpha_config && beta_config);
   const mapping_service = createMappingService(database, database_fixture.env);
   await mapping_service.importMappings([
-    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency: 1 },
-    { ...beta_config, tenant_id: beta.tenant_id, concurrency: 1 },
+    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency_per_subscription: 1 },
+    { ...beta_config, tenant_id: beta.tenant_id, concurrency_per_subscription: 1 },
   ], new AbortController().signal);
   assert.equal(alpha_config.content_hash, beta_config.content_hash);
   const alpha_client = ElCapitanClient.create(alpha_config.credentials);
@@ -66,7 +66,7 @@ test('real El Capitan transports both run origins across isolated tenants, retri
       throw new Error('first runtime attempt failed');
     }
   });
-  const app_config = Config.parse({ ...database_fixture.env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  const app_config = Config.parse({ ...database_fixture.env, SHUTDOWN_TIMEOUT_MS: '2000', TENANT_MAPPING_REFRESH_MS });
   const worker_bootstrap = new WorkerBootstrap(database, app_config);
   let provider_aborted = false;
   const provider = new OpenAiFixture([
@@ -366,8 +366,8 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   const beta = await provision('customer', 'Lost acknowledgement');
   const mapping_service = createMappingService(database, env);
   await mapping_service.importMappings([
-    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency: 1 },
-    { ...beta_config, tenant_id: beta.tenant_id, concurrency: 1 },
+    { ...alpha_config, tenant_id: alpha.tenant_id, concurrency_per_subscription: 1 },
+    { ...beta_config, tenant_id: beta.tenant_id, concurrency_per_subscription: 1 },
   ], new AbortController().signal);
   const stored = await mapping_service.loadMappings();
   const alpha_mapping = stored.find((entry) => entry.tenant_id === alpha.tenant_id)?.mapping;
@@ -463,7 +463,7 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
   release_ack.resolve();
 
   const replacement_runtime = new RuntimeFixture();
-  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000', TENANT_MAPPING_REFRESH_MS });
   replacement_runs = new WorkerBootstrap(database, app_config)
     .createSupervisor(replacement_runtime.registry)
     .run(replacement.signal);
@@ -504,7 +504,7 @@ test('engine success without a committed result fails the standalone run once', 
   const { database, env, output, provision, request } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Missing result');
   await createMappingService(database, env).importMappings(
-    [{ ...config, tenant_id: alpha.tenant_id, concurrency: 1 }],
+    [{ ...config, tenant_id: alpha.tenant_id, concurrency_per_subscription: 1 }],
     new AbortController().signal,
   );
   const app_config = Config.parse(env);

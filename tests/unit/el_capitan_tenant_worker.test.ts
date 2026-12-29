@@ -88,6 +88,26 @@ test('only v1 is verified and registered without a session definition', async (c
   assert.equal(engine.registrations[0]?.capabilities.length, 1);
 });
 
+test('the SDK worker gets the setting unchanged and one handler for each pinned definition', async (context) => {
+  const { shutdown, retirement, createWorker } = await setup(context);
+  const created: unknown[] = [];
+  context.mock.method(WorkflowWorker, 'create', (options: Parameters<typeof WorkflowWorker.create>[0]) => {
+    assert.equal(Object.hasOwn(options, 'concurrency'), false);
+    created.push({
+      slots: options.concurrency_per_subscription,
+      handlers: options.handlers.map(({ definition, expected_content_hash }) => [definition, expected_content_hash]),
+    });
+    return { async run() {} };
+  });
+  await createWorker({ concurrency_per_subscription: 4 }).run(shutdown.signal, retirement.signal);
+  await createWorker({ concurrency_per_subscription: 4, session_definition: SESSION_DEFINITION })
+    .run(shutdown.signal, retirement.signal);
+
+  const v1 = [AgentRunTaskDefinition.reference, CONTENT_HASHES.v1];
+  const v2 = [AgentRunTaskDefinition.session_reference, CONTENT_HASHES.v2];
+  assert.deepEqual(created, [{ slots: 4, handlers: [v1] }, { slots: 4, handlers: [v1, v2] }]);
+});
+
 test('shutdown during verification stops before a worker registers', async (context) => {
   const { engine, shutdown, retirement, createWorker } = await setup(context);
   const looked_up = createGate();
