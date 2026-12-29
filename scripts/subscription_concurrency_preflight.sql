@@ -3,7 +3,10 @@
 -- active ones. It prints no credentials. See docs/tenant_mappings.md.
 WITH fields AS (
   SELECT id, status, configuration,
-    CASE WHEN configuration ? 'concurrency' THEN 'concurrency' ELSE 'concurrency_per_subscription' END AS field
+    CASE WHEN configuration ? 'concurrency' THEN 'concurrency' ELSE 'concurrency_per_subscription' END AS field,
+    -- Scheme, host and port of an endpoint in plain ASCII without user, query or fragment. Null for anything else.
+    regexp_match((configuration ->> 'endpoint') COLLATE "C",
+      '^(https?)://([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::(\d{1,5})?)?(?:/[!"$->@-[\]-~]*)?$', 'i') AS url
   FROM tenant_mappings
   WHERE target_product = 'el_capitan'
 ), subscribed AS (
@@ -11,6 +14,16 @@ WITH fields AS (
     CASE
       WHEN configuration - ARRAY['endpoint', 'definition_version_id', 'content_hash', 'session_definition', field] = '{}'
         AND configuration @? 'strict $.endpoint ? (@.type() == "string")'
+        AND length(configuration ->> 'endpoint') <= 2048
+        AND (lower(url[1]) = 'https' OR lower(url[2]) IN ('localhost', '127.0.0.1', '[::1]'))
+        AND coalesce(url[3], '0')::integer <= 65535
+        AND CASE
+          WHEN url[2] LIKE '[%' THEN url[2] LIKE '%:%' AND pg_input_is_valid(btrim(url[2], '[]'), 'inet')
+          -- URL parsers read a host that ends in a number as an IPv4 address.
+          WHEN url[2] ~* '(^|\.)(\d+|0x[0-9a-f]*)\.?$'
+            THEN url[2] ~ '^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?!$)|$)){4}$'
+          ELSE TRUE
+        END
         AND configuration @? 'strict $.definition_version_id ? (@ like_regex "^[A-Za-z0-9_-]{1,128}$")'
         AND configuration @? 'strict $.content_hash ? (@ like_regex "^[a-f0-9]{64}$")'
         AND jsonb_build_object('value', configuration -> field) @? 'strict $.value ? (@ >= 1 && @ <= 8 && @.floor() == @)'

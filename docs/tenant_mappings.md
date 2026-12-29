@@ -218,6 +218,8 @@ The previous release cannot read migrated mappings, and this release cannot read
    | More than 32 slots | Lower `concurrency` with `tenant-mapping update`, or disable mappings |
    | Malformed active mapping | `tenant-mapping disable <mapping_id>`. The migration leaves a malformed disabled mapping as it is, and `list` shows its configuration as `null` |
 
+   Malformed includes an endpoint that this release cannot read, such as one with another scheme, credentials or a query. The check also refuses unusual spellings of a host, such as a shortened IP address or non-ASCII letters. The preflight names the mapping and never prints its endpoint.
+
    To keep the present total of a mapping with sessions, halve its number. At 1 it always becomes 2 slots, one for each definition.
 4. Stop every coordinator, worker and API process and let the workers drain. Stop using the mapping commands.
 5. Back up PostgreSQL.

@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import pg from 'pg';
 
 import { CredentialCipher } from '../../src/credential/credential_cipher.js';
+import { ElCapitanMappingCodec } from '../../src/el_capitan/el_capitan.schemas.js';
 import { Id } from '../../src/lib/id.js';
 import type { JsonValue } from '../../src/lib/json.types.js';
 import { Config } from '../../src/platform/config/config.js';
@@ -19,6 +20,22 @@ import { createMappingService } from '../support/mappings.js';
 import { createTestDatabase, migrate, migrateThrough } from '../support/postgres.js';
 
 const MIGRATION = '0013_subscription_concurrency';
+// Undecodable endpoints, by rule: syntax, scheme, host, port, user, query, fragment and length.
+const MALFORMED_ENDPOINTS = [
+  '', 'not-a-url', 'engine.example', 'https://', 'https://a b.example', 'https://[::g]', 'https://[1::2::3]',
+  'https://[1.2.3.4]', 'https://1.2.3.999', 'https://1.2.3.4.5', 'https://engine.1', 'https://engine.0x1',
+  'http://engine.example', 'http://localhost.example', 'http://127.0.0.2', 'http://[::2]', 'ftp://engine.example',
+  'amqps://engine.example', 'https://engine.example:65536', 'https://engine.example:port',
+  'https://user:private-secret@engine.example', 'https://user@engine.example', 'https://engine.example/?key=private-secret',
+  'https://engine.example/#private-secret', `https://engine.example/${'x'.repeat(2048)}`,
+];
+const DECODABLE_ENDPOINTS = [
+  'https://engine.example', 'https://engine.example/', 'HTTPS://Engine.Example:8443/base/path', 'https://engine',
+  'https://engine_1.internal-net.example.', 'https://xn--bcher-kva.example', 'https://10.0.0.255:443', 'https://3com.example',
+  'https://[2001:db8::1]:8443/v1', 'https://[::ffff:10.0.0.1]', 'https://engine.example:65535', 'https://engine.example/a%20b/@c:d',
+  'http://localhost:8080', 'http://LOCALHOST', 'http://127.0.0.1:8080/', 'http://[::1]:8080',
+  `https://engine.example/${'x'.repeat(2025)}`,
+];
 const SESSION = { definition_version_id: 'session', content_hash: 'b'.repeat(64) };
 
 interface Row {
@@ -249,6 +266,8 @@ test('a malformed active mapping blocks the upgrade and a disabled one stays as 
     { ...base, session_definition: { ...SESSION, suspension_timeout_ms: 0 } },
     { ...base, session_definition: { ...SESSION, other: true } },
     { definition_version_id: 'only' },
+    { ...base, endpoint: 5 },
+    ...MALFORMED_ENDPOINTS.map((endpoint) => ({ ...base, endpoint })),
   ];
   for (const configuration of configurations) {
     await client.query("UPDATE tenant_mappings SET configuration = $2, status = 'active' WHERE id = $1", [
@@ -261,6 +280,7 @@ test('a malformed active mapping blocks the upgrade and a disabled one stays as 
     await assert.rejects(upgrade(), (error: Error) => {
       const message = requireDatabaseMessage(error);
       assert.ok(message.includes('malformed configuration') && message.includes(malformed), message);
+      assert.doesNotMatch(message, /private-|engine\.example/);
       return !message.includes(healthy);
     });
     assert.deepEqual(await readRows(), before);
@@ -273,6 +293,30 @@ test('a malformed active mapping blocks the upgrade and a disabled one stays as 
   assert.deepEqual(await requireRow(malformed), kept);
   assert.equal((await requireRow(healthy)).configuration.concurrency_per_subscription, 2);
   assert.deepEqual((await mapping_service.loadMappings()).map((entry) => entry.failure), [undefined, 'configuration_invalid']);
+});
+
+test('the upgrade and the stored decoder agree on endpoints', { timeout: 60_000 }, async (context) => {
+  const { client, store, requireRow, runPreflight, upgrade } = await setup(context);
+  const id = await store({ concurrency: 2 });
+  const { concurrency, ...base } = (await requireRow(id)).configuration;
+  const isDecodable = (endpoint: string) => ElCapitanMappingCodec.decodeConfiguration({
+    ...base, endpoint, concurrency_per_subscription: concurrency,
+  }) !== undefined;
+  assert.deepEqual(MALFORMED_ENDPOINTS.filter(isDecodable), []);
+  assert.deepEqual(DECODABLE_ENDPOINTS.filter((endpoint) => !isDecodable(endpoint)), []);
+
+  for (const endpoint of DECODABLE_ENDPOINTS) {
+    await client.query("UPDATE tenant_mappings SET configuration = configuration || jsonb_build_object('endpoint', $2::text) WHERE id = $1", [
+      id, endpoint,
+    ]);
+    assert.deepEqual((await runPreflight())['total active'], [2, 2, 'ready'], endpoint);
+    await client.query('BEGIN');
+    await client.query(await readFile(`drizzle/${MIGRATION}.sql`, 'utf8'));
+    assert.equal((await requireRow(id)).configuration.concurrency_per_subscription, 2);
+    await client.query('ROLLBACK');
+  }
+  await upgrade();
+  assert.equal((await requireRow(id)).revision, '2');
 });
 
 test('the upgrade waits for a mapping change in progress and counts its result', { timeout: 60_000 }, async (context) => {
