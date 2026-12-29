@@ -1,0 +1,63 @@
+info:
+  name: Submit inline run
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: bruno-inline-run-1
+      description: Keep it to retry this request. Change it for a new operation.
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-fixture-model"
+            },
+            "instructions": "Respond briefly to the input.",
+            "limits": {
+              "max_attempts": 1,
+              "max_model_invocations": 2,
+              "run_timeout_ms": 60000
+            }
+          }
+        },
+        "subject_external_ref": "bruno-subject",
+        "input": {
+          "question": "What is durable execution?"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202 || res.getStatus() === 200) {
+          bru.setVar("runId", res.getBody().id);
+        }
+  assertions:
+    - expression: res.status
+      operator: in
+      value: 202, 200
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  202 accepts a new run. 200 returns the run that already has this `Idempotency-Key`. 409 means that the key belongs to a different request.
+
+  Needs no registered agent. `input` accepts any bounded JSON value.

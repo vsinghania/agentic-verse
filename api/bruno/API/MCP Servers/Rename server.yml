@@ -1,0 +1,37 @@
+info:
+  name: Rename server
+  type: http
+  seq: 6
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/mcp-servers/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{mcpServerId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno renamed MCP server"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: A name-only change does not contact the server.

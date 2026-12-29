@@ -37,6 +37,9 @@ TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/po
 After changing the Dockerfile, a Compose file or the Makefile, run
 `npm run test:compose`. It uses an isolated project and is not part of CI.
 
+After changing a route, a request schema or the [Bruno collection](api/bruno/README.md),
+run `npm run test:bruno` with the same `TEST_DATABASE_URL`. It is not part of CI.
+
 For execution, fencing, dispatch, recovery or session changes, run the
 [real El Capitan suite](docs/m4_sessions.md#verification) on isolated
 infrastructure. The integration suites use controlled model fixtures; do not

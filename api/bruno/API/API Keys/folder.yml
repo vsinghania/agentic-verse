@@ -1,0 +1,11 @@
+info:
+  name: API Keys
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: Keys of the tenant that owns `TENANT_API_KEY`.
+  type: text/markdown

@@ -1,0 +1,25 @@
+info:
+  name: API
+  type: folder
+  seq: 1
+
+request:
+  auth:
+    type: bearer
+    token: "{{tenantApiKey}}"
+  scripts:
+    - type: before-request
+      code: |-
+        // Folder and CLI runs skip requests that revoke, disable, rotate or suspend something. Sending one yourself works.
+        const isFolderRun = req.getExecutionMode() !== "standalone";
+        const isAllowed = bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") === "true";
+        if (isFolderRun && !isAllowed && req.getTags().includes("destructive")) {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: |-
+    One request for every operation, by domain. Edit the inputs in the request, then send it.
+    Creating a resource captures its ID, so the next requests in the domain work without copying. You can also type an ID into the **Path** parameters.
+    An ID that was neither captured nor typed is sent as `{{name}}`, which the API refuses.
+  type: text/markdown

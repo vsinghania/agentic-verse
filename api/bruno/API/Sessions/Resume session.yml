@@ -1,0 +1,28 @@
+info:
+  name: Resume session
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions/:id/resume"
+  params:
+    - name: id
+      value: "{{sessionId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: A failed turn pauses its session. Resuming reopens it and does not retry the failed turn. An open session is returned unchanged.

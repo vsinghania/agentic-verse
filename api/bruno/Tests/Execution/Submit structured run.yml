@@ -1,0 +1,72 @@
+info:
+  name: Submit structured run
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{executionFixture}}-structured"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-structured"
+            },
+            "instructions": "Respond briefly to the input.",
+            "output_schema": {
+              "type": "object",
+              "properties": {
+                "answer": {
+                  "type": "string"
+                },
+                "confident": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "answer",
+                "confident"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("executionStructuredRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The run is queued", function () {
+          expect(body.status).to.equal("QUEUED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

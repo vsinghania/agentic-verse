@@ -1,0 +1,7 @@
+info:
+  name: Credential Lifecycle
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit

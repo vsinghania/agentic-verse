@@ -1,0 +1,53 @@
+info:
+  name: Replay provisioning
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{tenantLifecycleFixture}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Tenant lifecycle",
+        "initial_api_key": {
+          "label": "Initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{process.env.EL_CAPITAN_TENANT_ID}}",
+          "endpoint": "{{process.env.EL_CAPITAN_ENDPOINT}}",
+          "api_key": "{{process.env.EL_CAPITAN_API_KEY}}",
+          "broker_url": "{{process.env.EL_CAPITAN_BROKER_URL}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The first result is returned without the key", function () {
+          expect(body.tenant.id).to.equal(bru.getVar("tenantLifecycleId"));
+          expect(body.api_key.id).to.equal(bru.getVar("tenantLifecycleKeyId"));
+          expect(body.api_key).to.not.have.property("key");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

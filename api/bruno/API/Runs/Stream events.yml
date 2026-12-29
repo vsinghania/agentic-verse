@@ -1,0 +1,39 @@
+info:
+  name: Stream events
+  type: http
+  seq: 10
+  tags:
+    - streaming
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/events"
+  headers:
+    - name: Accept
+      value: text/event-stream
+    - name: Last-Event-ID
+      value: "1"
+      description: Enable to continue after this event ID. It is a header, not a query parameter.
+      disabled: true
+  params:
+    - name: id
+      value: "{{runId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 75000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  The stream ends at the terminal event, or after 60 seconds for an unfinished run. Bruno shows the events once it ends.
+  Closing the client does not cancel the run.

@@ -1,0 +1,11 @@
+info:
+  name: Smoke
+  type: folder
+  seq: 1
+
+request:
+  auth: inherit
+
+docs:
+  content: The API is up and accepts a run. Execution is not checked.
+  type: text/markdown

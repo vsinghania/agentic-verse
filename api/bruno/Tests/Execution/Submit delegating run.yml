@@ -1,0 +1,68 @@
+info:
+  name: Submit delegating run
+  type: http
+  seq: 39
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{executionFixture}}-delegating"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-tool-caller"
+            },
+            "instructions": "Respond briefly to the input.",
+            "edges": [
+              {
+                "placement": "specialist",
+                "kind": "delegation",
+                "description": "Writes summaries",
+                "agent": {
+                  "kind": "registered",
+                  "scope": "local",
+                  "id": "{{executionSpecialistId}}"
+                }
+              }
+            ]
+          }
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("executionDelegatingRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The run is queued", function () {
+          expect(body.status).to.equal("QUEUED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

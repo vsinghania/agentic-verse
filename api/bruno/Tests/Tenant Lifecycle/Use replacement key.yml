@@ -1,0 +1,36 @@
+info:
+  name: Use replacement key
+  type: http
+  seq: 12
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/api-keys?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+  auth:
+    type: bearer
+    token: "{{tenantLifecycleKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The tenant has both keys", function () {
+          expect(body.items).to.have.length(2);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

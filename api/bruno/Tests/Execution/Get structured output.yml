@@ -1,0 +1,35 @@
+info:
+  name: Get structured output
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id"
+  params:
+    - name: id
+      value: "{{executionStructuredRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The output follows the schema", function () {
+          expect(body.status).to.equal("SUCCEEDED");
+          expect(body.output).to.deep.equal({ answer: "durable", confident: true });
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

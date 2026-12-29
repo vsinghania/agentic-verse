@@ -1,0 +1,49 @@
+info:
+  name: Refuse run with foreign agent
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{isolationFixture}}-foreign"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{isolationAgentId}}"
+        },
+        "input": "Isolation"
+      }
+  auth:
+    type: bearer
+    token: "{{process.env.SECOND_TENANT_API_KEY}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The resource of another tenant is not found", function () {
+          expect(body.error.code).to.equal("not_found");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "404"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

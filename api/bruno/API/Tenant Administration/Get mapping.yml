@@ -1,0 +1,34 @@
+info:
+  name: Get mapping
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/:id/el-capitan-mapping"
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("mappingRevision", res.getBody().revision);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Captures `mappingRevision`. Every mapping change sends it as `expected_revision`, and returns 409 if the mapping has moved on. The field is optional.

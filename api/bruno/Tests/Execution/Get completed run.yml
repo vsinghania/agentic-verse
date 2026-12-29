@@ -1,0 +1,37 @@
+info:
+  name: Get completed run
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id"
+  params:
+    - name: id
+      value: "{{executionRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The output is stored", function () {
+          expect(body.status).to.equal("SUCCEEDED");
+          expect(body.output).to.equal("Completed by the local fixture");
+          expect(body.error).to.equal(null);
+          expect(body.completed_at).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

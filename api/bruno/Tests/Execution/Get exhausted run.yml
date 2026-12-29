@@ -1,0 +1,36 @@
+info:
+  name: Get exhausted run
+  type: http
+  seq: 26
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id"
+  params:
+    - name: id
+      value: "{{executionExhaustedRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The run fails after its last attempt", function () {
+          expect(body.status).to.equal("FAILED");
+          expect(body.error.code).to.equal("execution_exhausted");
+          expect(body.output).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

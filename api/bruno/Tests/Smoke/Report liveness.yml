@@ -1,0 +1,39 @@
+info:
+  name: Report liveness
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/healthz"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "smokeAgentId",
+          "smokeRunId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("smokeFixture", bru.interpolate("{{$guid}}"));
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The process is alive", function () {
+          expect(body.status).to.equal("ok");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

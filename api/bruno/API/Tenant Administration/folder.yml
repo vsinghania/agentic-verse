@@ -1,0 +1,15 @@
+info:
+  name: Tenant Administration
+  type: folder
+  seq: 2
+
+request:
+  auth:
+    type: bearer
+    token: "{{operatorApiKey}}"
+
+docs:
+  content: |-
+    Needs `OPERATOR_API_KEY`. **Provision tenant** also needs an El Capitan tenant that is not connected yet.
+    See [tenant administration](https://github.com/vsinghania/agentic-verse/blob/main/docs/tenant_administration.md) for errors and recovery.
+  type: text/markdown

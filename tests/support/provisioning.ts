@@ -1,10 +1,9 @@
-import type { TestContext } from 'node:test';
-
+import type { CleanupScope } from './cleanup.js';
 import { setupControlPlane } from './control_plane.js';
 import { EngineApi } from './engine_api.js';
 
 /** An API whose operators may connect tenants to a fixture engine. */
-export async function setupProvisioning(context: TestContext, config: NodeJS.ProcessEnv = {}) {
+export async function setupProvisioning(context: CleanupScope, config: NodeJS.ProcessEnv = {}) {
   const engine = await EngineApi.start(context);
   const plane = await setupControlPlane(context, { EL_CAPITAN_ALLOWED_ENDPOINTS: engine.endpoint, ...config });
 

@@ -1,0 +1,49 @@
+info:
+  name: List discovered tools
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/mcp-servers/:id/tools?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: id
+      value: "{{mcpLifecycleServerId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("mcpLifecycleToolId", res.getBody().items.find(function (tool) {
+            return tool.native_name === "lookup";
+          })?.id);
+          bru.setVar("mcpLifecycleKeyedToolId", res.getBody().items.find(function (tool) {
+            return tool.native_name === "write";
+          })?.id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Both fixture tools are discovered", function () {
+          expect(body.items.map(function (tool) {
+            return tool.native_name;
+          })).to.have.members(["lookup", "write"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

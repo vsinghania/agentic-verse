@@ -1,0 +1,11 @@
+info:
+  name: Idempotency
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+
+docs:
+  content: A repeated submission returns the first run. This is also how a client recovers from a lost response.
+  type: text/markdown

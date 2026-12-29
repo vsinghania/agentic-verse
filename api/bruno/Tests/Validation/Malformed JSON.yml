@@ -1,0 +1,41 @@
+info:
+  name: Malformed JSON
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: Application/json
+    - name: Idempotency-Key
+      value: validation-malformed
+  body:
+    type: text
+    data: '{"input": '
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Truncated JSON is refused", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Bruno re-encodes invalid JSON when the content type is exactly `application/json`. A text body with a capital `A` sends these exact bytes, and the API still parses them as JSON.

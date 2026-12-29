@@ -1,0 +1,23 @@
+info:
+  name: Execution
+  type: folder
+  seq: 11
+
+request:
+  auth:
+    type: bearer
+    token: "{{process.env.EXECUTION_TENANT_API_KEY}}"
+  scripts:
+    - type: before-request
+      code: |-
+        // Folder and CLI runs need an explicit opt-in in .env, because this scenario changes shared state or needs a fixture.
+        if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: |-
+    Needs the scripted model and a tenant that executes runs. `npm run bruno:fixture` starts both.
+    The model name selects the scripted behavior, so these runs never call a paid provider in the fixture. **Do not run this against a tenant with a real provider.**
+    Requests that wait for a run read its event stream, which ends when the run does.
+  type: text/markdown

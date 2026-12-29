@@ -1,0 +1,38 @@
+info:
+  name: Update agent metadata
+  type: http
+  seq: 7
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/agents/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{agentId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno renamed agent",
+        "description": "Updated with Bruno"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Accepts `name`, `description` or both. Publish a version to change the configuration.

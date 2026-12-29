@@ -1,0 +1,41 @@
+info:
+  name: Enable mapping
+  type: http
+  seq: 12
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/el-capitan-mapping/enable"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "expected_revision": "{{mappingRevision}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("mappingRevision", res.getBody().revision);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

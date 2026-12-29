@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { OpenAIProvider } from '@openai/agents';
 import OpenAI from 'openai';
 
-type Step = {
+export type Step = {
   text?: string;
   chunk_size?: number;
   reasoning?: string;
@@ -20,13 +20,14 @@ export class OpenAiFixture {
     openAIClient: new OpenAI({ apiKey: 'fixture', maxRetries: 0, fetch: this.fetch.bind(this) }),
   });
 
-  constructor(private readonly steps: Step[]) {}
+  /** Takes the steps in order, or a function that chooses one for each request. */
+  constructor(private readonly steps: Step[] | ((body: Record<string, unknown>) => Step)) {}
 
   private async fetch(_url: string | URL | Request, init?: RequestInit): Promise<Response> {
     assert.equal(typeof init?.body, 'string');
     const body = JSON.parse(String(init?.body));
     this.requests.push(body);
-    const step = this.steps.shift();
+    const step = typeof this.steps === 'function' ? this.steps(body) : this.steps.shift();
     assert.ok(step, 'Unexpected model call');
     assert.ok(init?.signal);
     await step.before?.(init.signal);

@@ -1,0 +1,21 @@
+# Adds the MCP fixture of the Bruno collection to the local stack. See "MCP fixture" in the README.
+# It shares the network namespace of the API, so the API reaches it at http://127.0.0.1:4100. No port is published, and
+# no other container can reach it.
+services:
+  agentic-verse:
+    environment:
+      # Production refuses this setting. The origin still needs an approval.
+      MCP_ALLOW_LOOPBACK: "true"
+
+  mcp-fixture:
+    image: ${COMPOSE_PROJECT_NAME}-tools
+    pull_policy: never
+    command: ['node', '--import', 'tsx', 'tests/bruno/serve_mcp.ts']
+    network_mode: service:agentic-verse
+    volumes:
+      # The image leaves the tests out.
+      - ./tests:/app/tests:ro
+    depends_on:
+      agentic-verse:
+        condition: service_healthy
+    restart: "no"

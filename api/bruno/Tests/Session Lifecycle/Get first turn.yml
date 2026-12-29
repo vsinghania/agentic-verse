@@ -1,0 +1,35 @@
+info:
+  name: Get first turn
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id"
+  params:
+    - name: id
+      value: "{{sessionLifecycleFirstRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The answer counts the restored turns", function () {
+          expect(body.status).to.equal("SUCCEEDED");
+          expect(body.output).to.equal("User messages: 1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

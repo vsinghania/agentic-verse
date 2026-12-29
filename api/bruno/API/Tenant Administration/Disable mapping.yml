@@ -1,0 +1,45 @@
+info:
+  name: Disable mapping
+  type: http
+  seq: 11
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/el-capitan-mapping/disable"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "expected_revision": "{{mappingRevision}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("mappingRevision", res.getBody().revision);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Stops new work. Accepted runs wait until the mapping is enabled again.

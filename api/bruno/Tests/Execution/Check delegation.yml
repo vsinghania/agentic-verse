@@ -1,0 +1,41 @@
+info:
+  name: Check delegation
+  type: http
+  seq: 41
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/agent-invocations?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: id
+      value: "{{executionDelegatingRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The entry agent called the specialist", function () {
+          expect(body.items).to.have.length(2);
+          expect(body.items[0].parent_id).to.equal(null);
+          expect(body.items[1].agent_id).to.equal(bru.getVar("executionSpecialistId"));
+          expect(body.items[1].parent_id).to.be.a("string");
+          expect(body.items[1].node_id).to.not.equal(body.items[0].node_id);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

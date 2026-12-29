@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { devNull } from 'node:os';
-import type { TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
 import { OperatorDependencies } from '../../src/bootstrap/operator_dependencies.js';
@@ -12,12 +11,13 @@ import { Logging } from '../../src/platform/logging/logger.js';
 import { TenantRepository } from '../../src/tenant/repositories/tenant_repository.js';
 import { TenantService } from '../../src/tenant/tenant_service.js';
 import { ApiBootstrap } from '../../src/web-server/api_bootstrap.js';
+import type { CleanupScope } from './cleanup.js';
 import { listenOnLoopback } from './http_listener.js';
 import { createTestDatabase, migrate } from './postgres.js';
 
 const execFileAsync = promisify(execFile);
 
-export async function setupControlPlane(context: TestContext, config: NodeJS.ProcessEnv = {}) {
+export async function setupControlPlane(context: CleanupScope, config: NodeJS.ProcessEnv = {}) {
   const database_url = await createTestDatabase(context);
   await migrate(database_url);
   const env = {

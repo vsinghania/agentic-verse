@@ -86,3 +86,5 @@ TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/po
 ```
 
 Use a test server and a role with permission to create databases for `TEST_DATABASE_URL`. The suite creates isolated, randomly named databases, exercises a clean install and M0, M1, M3 and M4 upgrades and reapplication, and checks retained IDs and provenance. Ordinary HTTP tests use in-process app listeners. Focused subprocess tests cover startup, graceful and forced shutdown, and the compiled API. Run the build first to exercise the compiled API path. Failure cases use a separate local TCP endpoint that stalls connection establishment. Tests need no model credentials. The [M3 guide](m3_execution.md) describes the worker configuration, deterministic SDK and MCP tests, isolated El Capitan verification and opt-in provider smoke command.
+
+`npm test` also compares the [Bruno collection](../api/bruno/README.md) with the routes and schemas. `npm run test:bruno` runs it with the Bruno CLI against a disposable API and needs the same `TEST_DATABASE_URL`. It is not part of CI.

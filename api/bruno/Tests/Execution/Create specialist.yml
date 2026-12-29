@@ -1,0 +1,51 @@
+info:
+  name: Create specialist
+  type: http
+  seq: 38
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Execution specialist",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Respond briefly to the input."
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("executionSpecialistId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The agent is active", function () {
+          expect(body.status).to.equal("active");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

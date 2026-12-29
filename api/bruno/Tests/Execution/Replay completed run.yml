@@ -1,0 +1,52 @@
+info:
+  name: Replay completed run
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{executionFixture}}-echo"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-echo"
+            },
+            "instructions": "Respond briefly to the input."
+          }
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The stored result is returned", function () {
+          expect(body.id).to.equal(bru.getVar("executionRunId"));
+          expect(body.status).to.equal("SUCCEEDED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

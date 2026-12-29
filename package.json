@@ -25,6 +25,9 @@
     "el-capitan:provision": "node --import tsx scripts/provision_execute_definition.ts",
     "test:openai": "node --import tsx --test tests/real-openai/*.test.ts",
     "test:compose": "node --import tsx --test tests/compose/*.test.ts",
+    "test:bruno": "node --import tsx --test tests/bruno/*.test.ts",
+    "bruno:fixture": "node --import tsx tests/bruno/serve_fixture.ts",
+    "bruno:mcp": "node --import tsx tests/bruno/serve_mcp.ts",
     "test:el-capitan": "node --import tsx --test --test-concurrency=1 tests/real-el-capitan/*.test.ts"
   },
   "dependencies": {
@@ -56,6 +59,7 @@
     "amqplib": "2.4.4",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "yaml": "2.9.1"
   }
 }

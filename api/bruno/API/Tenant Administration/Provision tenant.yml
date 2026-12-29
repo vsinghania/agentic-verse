@@ -1,0 +1,61 @@
+info:
+  name: Provision tenant
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: bruno-tenant-1
+      description: Keep it to retry this request. Change it for a new operation.
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno tenant",
+        "initial_api_key": {
+          "label": "Bruno initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{process.env.EL_CAPITAN_TENANT_ID}}",
+          "endpoint": "{{process.env.EL_CAPITAN_ENDPOINT}}",
+          "api_key": "{{process.env.EL_CAPITAN_API_KEY}}",
+          "broker_url": "{{process.env.EL_CAPITAN_BROKER_URL}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201 || res.getStatus() === 200) {
+          bru.setVar("tenantId", res.getBody().tenant.id);
+          bru.setVar("tenantKeyId", res.getBody().api_key.id);
+        }
+  assertions:
+    - expression: res.status
+      operator: in
+      value: 201, 200
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  201 creates the tenant and shows `api_key.key` once. Copy it from the response, because it is not captured.
+  200 is a replay of a finished request and returns only `api_key.id`.
+
+  After a timeout or a 5xx, send the same request with the same `Idempotency-Key`.
+  If the first response was lost, the replay captures the IDs. Then use **Issue tenant key** and revoke the lost key.
+
+  The `EL_CAPITAN_*` values belong to one El Capitan tenant. For another tenant, change them and the `Idempotency-Key`.
+  `EL_CAPITAN_ENDPOINT` is the address that the API uses, which differs from `baseUrl`.

@@ -1,0 +1,13 @@
+info:
+  name: Pagination
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Creates two records of each kind and reads them page by page.
+    The other lists need more than one tenant key. Their pages are read in **MCP Lifecycle**, **Global Agent Lifecycle**, **Tenant Lifecycle** and **Execution**.
+  type: text/markdown

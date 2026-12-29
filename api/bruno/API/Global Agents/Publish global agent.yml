@@ -1,0 +1,47 @@
+info:
+  name: Publish global agent
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno global agent",
+        "description": "Shared with every customer",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model"
+          },
+          "instructions": "Respond briefly. Global version 1."
+        }
+      }
+  auth:
+    type: bearer
+    token: "{{process.env.PLATFORM_API_KEY}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("globalAgentId", res.getBody().id);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

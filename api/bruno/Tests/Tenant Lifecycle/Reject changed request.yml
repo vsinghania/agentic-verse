@@ -1,0 +1,52 @@
+info:
+  name: Reject changed request
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{tenantLifecycleFixture}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Tenant lifecycle changed",
+        "initial_api_key": {
+          "label": "Initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{process.env.EL_CAPITAN_TENANT_ID}}",
+          "endpoint": "{{process.env.EL_CAPITAN_ENDPOINT}}",
+          "api_key": "{{process.env.EL_CAPITAN_API_KEY}}",
+          "broker_url": "{{process.env.EL_CAPITAN_BROKER_URL}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A key belongs to one request", function () {
+          expect(body.error.code).to.equal("conflict");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

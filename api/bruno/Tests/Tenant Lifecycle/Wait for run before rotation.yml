@@ -1,0 +1,45 @@
+info:
+  name: Wait for run before rotation
+  type: http
+  seq: 16
+  tags:
+    - execution
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/events"
+  headers:
+    - name: Accept
+      value: text/event-stream
+  params:
+    - name: id
+      value: "{{tenantLifecycleFirstRunId}}"
+      type: path
+  auth:
+    type: bearer
+    token: "{{tenantLifecycleKey}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const events = String(res.getBody()).split("\n\n").filter(function (frame) {
+          return frame.startsWith("id: ");
+        }).map(function (frame) {
+          return JSON.parse(frame.split("\ndata: ")[1]);
+        });
+
+        test("The run succeeds and the stream closes", function () {
+          expect(events[events.length - 1].event_type).to.equal("run.succeeded");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 75000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

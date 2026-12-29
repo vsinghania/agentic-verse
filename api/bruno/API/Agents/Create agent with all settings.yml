@@ -1,0 +1,82 @@
+info:
+  name: Create agent with all settings
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno configured agent",
+        "description": null,
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model",
+            "temperature": 0.2
+          },
+          "instructions": "Respond briefly to the input.",
+          "tools": [],
+          "instruction_policy_ids": [],
+          "edges": [],
+          "limits": {
+            "max_turns": 4,
+            "run_timeout_ms": 120000,
+            "attempt_timeout_ms": 30000,
+            "max_attempts": 2,
+            "max_input_tokens": 20000,
+            "max_output_tokens": 1000,
+            "max_total_tokens": 21000,
+            "max_model_invocations": 4,
+            "max_agent_invocations": 2,
+            "max_tool_invocations": 4
+          },
+          "output_schema": {
+            "type": "object",
+            "properties": {
+              "answer": {
+                "type": "string",
+                "description": "One sentence"
+              },
+              "confident": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "answer",
+              "confident"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("agentId", res.getBody().id);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Every limit is optional. `timeout_ms` is the older name of `attempt_timeout_ms`, and the two cannot be combined.
+  `output_schema` must list every property in `required`.

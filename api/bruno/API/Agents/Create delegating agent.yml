@@ -1,0 +1,52 @@
+info:
+  name: Create delegating agent
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno delegating agent",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model"
+          },
+          "instructions": "Delegate summaries to the specialist.",
+          "edges": [
+            {
+              "placement": "specialist",
+              "kind": "delegation",
+              "description": "Writes short summaries",
+              "agent": {
+                "kind": "registered",
+                "scope": "local",
+                "id": "{{agentId}}"
+              }
+            }
+          ]
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Delegates to the agent captured as `agentId`. Add `version` to pin one version of it.

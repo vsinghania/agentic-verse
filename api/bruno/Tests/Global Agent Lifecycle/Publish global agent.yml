@@ -1,0 +1,63 @@
+info:
+  name: Publish global agent
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Global lifecycle agent",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Global version 1."
+        }
+      }
+  auth:
+    type: bearer
+    token: "{{process.env.PLATFORM_API_KEY}}"
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "globalLifecycleAgentId",
+          "globalLifecycleCursor",
+          "globalLifecycleCopyId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("globalLifecycleAgentId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The first version is the default", function () {
+          expect(body.default_version.version).to.equal(1);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

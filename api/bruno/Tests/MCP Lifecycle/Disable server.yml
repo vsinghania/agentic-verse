@@ -1,0 +1,43 @@
+info:
+  name: Disable server
+  type: http
+  seq: 31
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/mcp-servers/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{mcpLifecycleServerId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "status": "disabled"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The server is disabled", function () {
+          expect(body.status).to.equal("disabled");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,37 @@
+info:
+  name: Upgrade imported agent
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/upgrade"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{importedAgentId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "source_version": {{globalAgentVersion}}
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: "`source_version` is a version of the global agent and must be newer than the imported one. Copies never upgrade on their own."

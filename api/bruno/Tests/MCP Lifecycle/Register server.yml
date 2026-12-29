@@ -1,0 +1,51 @@
+info:
+  name: Register server
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-servers"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "MCP lifecycle server",
+        "endpoint_url": "{{process.env.MCP_FIXTURE_ORIGIN}}/mcp",
+        "auth": {
+          "scope": "none"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("mcpLifecycleServerId", res.getBody().id);
+          bru.setVar("mcpLifecycleRevision", res.getBody().revision);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The server is active", function () {
+          expect(body.status).to.equal("active");
+          expect(body.auth.scope).to.equal("none");
+          expect(body.transport).to.equal("streamable_http");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

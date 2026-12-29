@@ -1,0 +1,44 @@
+info:
+  name: Reject unsupported key opt-in
+  type: http
+  seq: 26
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/tools/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{mcpLifecycleToolId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "idempotency_key_supported": true
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The tool must require an idempotency key", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

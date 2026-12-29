@@ -1,0 +1,38 @@
+info:
+  name: Check permanent failure attempts
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/attempts?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: id
+      value: "{{executionInvalidRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A permanent failure is not retried", function () {
+          expect(body.items).to.have.length(1);
+          expect(body.items[0].status).to.equal("FAILED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

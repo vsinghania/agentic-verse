@@ -1,0 +1,41 @@
+info:
+  name: Next page of versions
+  type: http
+  seq: 19
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/agents/:id/versions?limit=1&after={{paginationVersionCursor}}"
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after
+      value: "{{paginationVersionCursor}}"
+      type: query
+    - name: id
+      value: "{{paginationAgentId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The next record follows the cursor", function () {
+          expect(body.items).to.have.length(1);
+          expect(Number(body.items[0].version)).to.be.above(Number(bru.getVar("paginationVersionCursor")));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

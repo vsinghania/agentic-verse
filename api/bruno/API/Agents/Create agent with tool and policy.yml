@@ -1,0 +1,49 @@
+info:
+  name: Create agent with tool and policy
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Bruno agent with tool and policy",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model"
+          },
+          "instructions": "Use the permitted tool when it helps.",
+          "tools": [
+            {
+              "tool_id": "{{toolId}}",
+              "permission": "allow"
+            }
+          ],
+          "instruction_policy_ids": [
+            "{{policyId}}"
+          ]
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Needs `toolId` from **MCP Servers** and `policyId` from **Instruction Policies**.

@@ -1,0 +1,20 @@
+info:
+  name: Session Lifecycle
+  type: folder
+  seq: 12
+
+request:
+  auth:
+    type: bearer
+    token: "{{process.env.EXECUTION_TENANT_API_KEY}}"
+  scripts:
+    - type: before-request
+      code: |-
+        // Folder and CLI runs need an explicit opt-in in .env, because this scenario changes shared state or needs a fixture.
+        if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: Has the prerequisites of **Execution**. The scripted model answers with the number of user messages that it received, which shows the restored conversation.
+  type: text/markdown

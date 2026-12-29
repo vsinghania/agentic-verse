@@ -1,0 +1,39 @@
+info:
+  name: List turns
+  type: http
+  seq: 17
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/sessions/:id/runs?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: id
+      value: "{{sessionLifecycleId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Turns are listed in order", function () {
+          expect(body.items.map(function (run) {
+            return run.session_sequence + " " + run.status;
+          })).to.deep.equal(["1 SUCCEEDED", "2 SUCCEEDED", "3 FAILED", "4 SUCCEEDED"]);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

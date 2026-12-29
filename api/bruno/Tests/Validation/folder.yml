@@ -1,0 +1,11 @@
+info:
+  name: Validation
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+
+docs:
+  content: Refused requests. Nothing is created.
+  type: text/markdown

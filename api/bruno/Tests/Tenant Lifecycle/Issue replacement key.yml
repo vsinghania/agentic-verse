@@ -1,0 +1,49 @@
+info:
+  name: Issue replacement key
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "label": "Replacement key"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("tenantLifecycleKey", res.getBody().api_key);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The key is shown once and its digest never", function () {
+          expect(/^avk_[A-Za-z0-9_-]{43}$/.test(body.api_key)).to.equal(true);
+          expect(body).to.not.have.property("key_digest");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

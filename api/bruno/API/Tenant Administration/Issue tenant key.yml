@@ -1,0 +1,38 @@
+info:
+  name: Issue tenant key
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "label": "Bruno tenant key",
+        "expires_at": "2030-01-01T00:00:00Z"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Shows the key once. `expires_at` is optional and must be in the future.

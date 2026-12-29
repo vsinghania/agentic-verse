@@ -1,0 +1,44 @@
+info:
+  name: Reject server at disabled origin
+  type: http
+  seq: 36
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-servers"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "MCP lifecycle refused server",
+        "endpoint_url": "{{process.env.MCP_FIXTURE_ORIGIN}}/mcp",
+        "auth": {
+          "scope": "none"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A disabled origin cannot be used", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

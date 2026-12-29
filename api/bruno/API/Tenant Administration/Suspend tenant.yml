@@ -1,0 +1,39 @@
+info:
+  name: Suspend tenant
+  type: http
+  seq: 13
+  tags:
+    - destructive
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "status": "suspended"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Locks the tenant out of its API. Accepted work still settles and the mapping is unchanged.

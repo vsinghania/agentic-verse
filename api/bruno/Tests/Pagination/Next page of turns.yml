@@ -1,0 +1,41 @@
+info:
+  name: Next page of turns
+  type: http
+  seq: 27
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/sessions/:id/runs?limit=1&after={{paginationTurnCursor}}"
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after
+      value: "{{paginationTurnCursor}}"
+      type: query
+    - name: id
+      value: "{{paginationSessionId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The next record follows the cursor", function () {
+          expect(body.items).to.have.length(1);
+          expect(Number(body.items[0].session_sequence)).to.be.above(Number(bru.getVar("paginationTurnCursor")));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

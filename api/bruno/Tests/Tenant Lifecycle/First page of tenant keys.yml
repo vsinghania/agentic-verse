@@ -1,0 +1,43 @@
+info:
+  name: First page of tenant keys
+  type: http
+  seq: 9
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys?limit=1"
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("tenantLifecycleKeyCursor", res.getBody().next_cursor);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("One record and its cursor are returned", function () {
+          expect(body.items).to.have.length(1);
+          expect(body.next_cursor).to.equal(body.items[0].id);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

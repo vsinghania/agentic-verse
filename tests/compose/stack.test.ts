@@ -14,6 +14,16 @@ const execFileAsync = promisify(execFile);
 
 const ROLES = ['agentic-verse', 'agentic-verse-coordinator', 'agentic-verse-worker'];
 
+// Fails after ten seconds. A server that refuses GET with 405 is ready.
+const WAIT_FOR_FIXTURE = `
+  const deadline = Date.now() + 10_000;
+  (async function check() {
+    const status = await fetch("http://127.0.0.1:4100/mcp").then((response) => response.status, () => 0);
+    if (status === 405) return;
+    if (Date.now() > deadline) process.exit(1);
+    setTimeout(check, 100);
+  })();`;
+
 const container_schema = z.object({
   Config: z.object({ User: z.string(), Env: z.array(z.string()), Labels: z.record(z.string(), z.string()) }),
   HostConfig: z.object({ PortBindings: z.record(z.string(), z.array(z.object({ HostIp: z.string() }))).nullable() }),
@@ -81,11 +91,11 @@ async function setupStack(context: TestContext) {
     'run', '--detach', '--name', neighbor, '--network', platform_network, '--network-alias', 'postgres',
     '--entrypoint', 'sleep', 'postgres:18.7', '3600',
   ]);
-  return { compose, env_file, inspect, listVolumes, make, neighbor, platform_network, project, run };
+  return { compose, compose_file: env.COMPOSE_FILE ?? '', env_file, inspect, listVolumes, make, neighbor, platform_network, project, run };
 }
 
 test('the full stack starts, keeps its data and is deleted only on confirmation', { timeout: 600_000 }, async (context) => {
-  const { compose, env_file, inspect, listVolumes, make, neighbor, platform_network, project, run } = await setupStack(context);
+  const { compose, compose_file, env_file, inspect, listVolumes, make, neighbor, platform_network, project, run } = await setupStack(context);
   const operatorKey = async (...args: string[]) => JSON.parse(await compose([
     'run', '--rm', '-T', 'tools', 'npm', '--silent', 'run', 'operator-key', '--', ...args,
   ]));
@@ -127,6 +137,45 @@ test('the full stack starts, keeps its data and is deleted only on confirmation'
       'node', '-e', 'fetch("http://agentic-verse:3000/healthz").then(async (r) => console.log(await r.text()))',
     ]);
     assert.equal(output, '{"status":"ok"}');
+  });
+
+  await context.test('only the API reaches the MCP fixture of the Bruno collection', async () => {
+    const extra = { COMPOSE_FILE: [compose_file, resolve('api/bruno/compose.mcp_fixture.yaml')].join(delimiter) };
+    await compose(['up', '--detach', '--wait', 'mcp-fixture'], extra);
+    const containers = await inspect();
+    const fixture = containers.get('mcp-fixture');
+    assert.equal(fixture?.State.Status, 'running');
+    assert.deepEqual(fixture.HostConfig.PortBindings ?? {}, {});
+
+    // Discovery passes the real egress policy. Without the override the approval itself is refused.
+    const { api_key: operator_key } = await operatorKey('create', '--label', 'MCP fixture');
+    const { api_key: tenant_key } = JSON.parse(await compose([
+      'run', '--rm', '-T', 'tools', 'npm', '--silent', 'run', 'tenant:provision', '--', 'customer', 'MCP fixture',
+    ]));
+    async function send(path: string, key: string, body: unknown) {
+      // Docker selects another port when it replaces the container.
+      const address = await compose(['port', 'agentic-verse', '3000']);
+      return fetch(`http://${address}/v1${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+    const origin = 'http://127.0.0.1:4100';
+    const server = { name: 'MCP fixture', endpoint_url: `${origin}/mcp`, auth: { scope: 'none' } };
+    // The fixture needs a moment to compile its TypeScript.
+    await compose(['exec', '-T', 'agentic-verse', 'node', '-e', WAIT_FOR_FIXTURE]);
+    assert.equal((await send('/admin/mcp-egress-origins', operator_key, { origin })).status, 201);
+    assert.equal((await send('/mcp-servers', tenant_key, server)).status, 201);
+
+    const url = 'http://agentic-verse:4100/mcp';
+    await assert.rejects(run('docker', [
+      'run', '--rm', '--network', platform_network, `${project}-app`, 'node', '-e', `fetch(${JSON.stringify(url)})`,
+    ]));
+
+    await make(['up']);
+    assert.ok(!(await inspect()).has('mcp-fixture'));
+    assert.equal((await send('/mcp-servers', tenant_key, server)).status, 400);
   });
 
   await context.test('another postgres on the shared network does not divert any role from its own database', async () => {
@@ -174,7 +223,7 @@ test('the full stack starts, keeps its data and is deleted only on confirmation'
     assert.equal((await inspect()).size, 0);
     await run('docker', ['network', 'inspect', platform_network]);
     await compose(['up', '--detach', '--wait', 'postgres']);
-    assert.deepEqual((await operatorKey('list')).items.map((key: { id: string }) => key.id), [created.id]);
+    assert.ok((await operatorKey('list')).items.some((key: { id: string }) => key.id === created.id));
   });
 
   await context.test('a failed migration keeps every role from starting', async () => {

@@ -1,0 +1,54 @@
+info:
+  name: Refuse platform run
+  type: http
+  seq: 17
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{isolationFixture}}-platform"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-echo"
+            },
+            "instructions": "Respond briefly to the input."
+          }
+        },
+        "input": "Isolation"
+      }
+  auth:
+    type: bearer
+    token: "{{process.env.PLATFORM_API_KEY}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The platform tenant cannot run agents", function () {
+          expect(body.error.code).to.equal("forbidden");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "403"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

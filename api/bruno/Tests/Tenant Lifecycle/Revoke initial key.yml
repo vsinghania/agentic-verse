@@ -1,0 +1,38 @@
+info:
+  name: Revoke initial key
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys/:key_id/revoke"
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+    - name: key_id
+      value: "{{tenantLifecycleKeyId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The initial key is revoked", function () {
+          expect(body.id).to.equal(bru.getVar("tenantLifecycleKeyId"));
+          expect(body.revoked_at).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

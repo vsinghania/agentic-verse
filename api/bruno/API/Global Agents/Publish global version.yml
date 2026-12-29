@@ -1,0 +1,49 @@
+info:
+  name: Publish global version
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/versions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{globalAgentId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model"
+          },
+          "instructions": "Respond briefly. Global version 2."
+        }
+      }
+  auth:
+    type: bearer
+    token: "{{process.env.PLATFORM_API_KEY}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("globalAgentVersion", res.getBody().version);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

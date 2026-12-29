@@ -1,0 +1,11 @@
+info:
+  name: Tools
+  type: folder
+  seq: 8
+
+request:
+  auth: inherit
+
+docs:
+  content: Tools are discovered by **MCP Servers**. **List server tools** captures `toolId`.
+  type: text/markdown
