@@ -89,7 +89,7 @@ Migration 0014 adds the twenty-first and twenty-second business tables and an op
 
 ### Local Compose transport
 
-[Local containers](local_deployment.md) reach El Capitan over a shared Docker network without TLS. `MappingTransport` owns this exception. The decoders recognize two exact addresses besides loopback, `http://el-capitan:8080` and `el-capitan-rabbitmq:5672`, and never a host pattern or an address range. The deployment's opt-in then decides whether they may be used. It is checked before a change reaches El Capitan and again whenever a stored mapping is read, so withdrawing it stops existing mappings. Production configuration refuses the opt-in. The SDK applies its own rule after this one and is not bypassed.
+[Local containers](local_deployment.md) reach El Capitan over a shared Docker network without TLS. `MappingTransport` owns this exception. The decoders recognize two exact addresses besides loopback, `http://el-capitan:8080` and `el-capitan-rabbitmq:5672`, and never a host pattern or an address range. The deployment's opt-in then decides whether they may be used. It is checked before a change reaches El Capitan and again whenever a stored mapping is read, so withdrawing it stops existing mappings. Production configuration refuses the opt-in. The SDK applies its own rule after this one. `MappingTransport.resolveAccess` builds the options of every SDK client and worker, and names the one HTTP origin that the SDK may use only when the opt-in is on and the endpoint is that origin. The exception is never stored with a mapping.
 
 ## Execution path
 

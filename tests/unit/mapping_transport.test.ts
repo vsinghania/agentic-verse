@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
+import { ConfigurationError } from 'el-capitan-sdk';
+
+import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
 import { ElCapitanInput } from '../../src/el_capitan/el_capitan.schemas.js';
 import { MappingTransport } from '../../src/el_capitan/mapping_transport.js';
 import { InvalidConfigurationError } from '../../src/platform/config/config.js';
@@ -94,10 +97,32 @@ test('no other plaintext address is accepted, with or without the opt-in', () =>
   }
 });
 
+test('the SDK gets its plaintext exception only for the Compose endpoint and only with the opt-in', () => {
+  const api_key = 'private-key';
+  const closed = new MappingTransport(false);
+  const open = new MappingTransport(true);
+  for (const endpoint of [COMPOSE_ENDPOINT, `${COMPOSE_ENDPOINT}/`]) {
+    const credentials = { endpoint, api_key };
+    assert.deepEqual(open.resolveAccess(credentials), { ...credentials, insecure_http_origin: COMPOSE_ENDPOINT });
+    ElCapitanClient.create(open.resolveAccess(credentials));
+    assert.deepEqual(closed.resolveAccess(credentials), credentials);
+    assert.throws(() => ElCapitanClient.create(closed.resolveAccess(credentials)), ConfigurationError);
+  }
+  for (const endpoint of [REMOTE_ENDPOINT, 'http://127.0.0.1:8080', 'https://el-capitan:8080']) {
+    const credentials = { endpoint, api_key };
+    assert.deepEqual(open.resolveAccess(credentials), credentials);
+    ElCapitanClient.create(open.resolveAccess(credentials));
+  }
+  const other = { endpoint: 'http://engine.example:8080', api_key };
+  assert.throws(() => ElCapitanClient.create(open.resolveAccess(other)), ConfigurationError);
+});
+
 test('definition setup applies the same opt-in', () => {
   const env = { EL_CAPITAN_ENDPOINT: COMPOSE_ENDPOINT, EL_CAPITAN_API_KEY: 'private-key' };
   const opt_in = { ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: 'true' };
-  assert.equal(ElCapitanInput.parseSetup({ ...env, ...opt_in }).endpoint, COMPOSE_ENDPOINT);
+  assert.deepEqual(ElCapitanInput.parseSetup({ ...env, ...opt_in }), {
+    endpoint: COMPOSE_ENDPOINT, api_key: 'private-key', insecure_http_origin: COMPOSE_ENDPOINT,
+  });
   assert.equal(ElCapitanInput.parseSetup({ ...env, EL_CAPITAN_ENDPOINT: REMOTE_ENDPOINT }).endpoint, REMOTE_ENDPOINT);
   for (const refused of [env, { ...env, ...opt_in, NODE_ENV: 'production' }]) {
     assert.throws(() => ElCapitanInput.parseSetup(refused), (error: unknown) => {

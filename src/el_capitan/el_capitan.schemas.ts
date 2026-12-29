@@ -4,7 +4,7 @@ import { ValidationError } from '../lib/app_error.js';
 import type { JsonValue } from '../lib/json.types.js';
 import { Config, InvalidConfigurationError } from '../platform/config/config.js';
 import type {
-  ElCapitanConnection, ElCapitanCredentials, ElCapitanMappingSettings, MappingCredentialsInput, MappingUpdateInput,
+  ElCapitanConnection, ElCapitanMappingSettings, EngineAccess, MappingCredentialsInput, MappingUpdateInput,
 } from './el_capitan.types.js';
 import { MappingTransport } from './mapping_transport.js';
 
@@ -81,7 +81,7 @@ function isDecodable(url: URL): boolean {
 
 /** Decodes operator input. Failures name fields only, because any value can be a secret. */
 export class ElCapitanInput {
-  static parseSetup(env: NodeJS.ProcessEnv): ElCapitanCredentials {
+  static parseSetup(env: NodeJS.ProcessEnv): EngineAccess {
     const result = credentials.safeParse({ endpoint: env.EL_CAPITAN_ENDPOINT, api_key: env.EL_CAPITAN_API_KEY });
     if (!result.success) {
       throw new InvalidConfigurationError(['EL_CAPITAN_ENDPOINT', 'EL_CAPITAN_API_KEY']);
@@ -93,7 +93,7 @@ export class ElCapitanInput {
         'This endpoint needs ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true',
       );
     }
-    return result.data;
+    return transport.resolveAccess(result.data);
   }
 
   static parseMapping(text: string): ElCapitanMappingSettings {

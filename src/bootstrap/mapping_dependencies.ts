@@ -12,13 +12,15 @@ import { TenantMappingService } from '../tenant_mapping/tenant_mapping_service.j
 
 /** Assembles the mapping source that every process role and the operator CLI share. */
 export class MappingDependencies {
-  readonly mapping_verifier = new ElCapitanMappingVerifier();
+  readonly mapping_transport: MappingTransport;
+  readonly mapping_verifier: ElCapitanMappingVerifier;
   readonly mapping_service: ElCapitanMappingService;
   readonly el_capitan_provisioning_service: ElCapitanProvisioningService;
 
   constructor(database: Database, app_config: AppConfig, tenant_identity_lookup: TenantIdentityLookup) {
     const encryption = app_config.credential_encryption;
-    const mapping_transport = new MappingTransport(app_config.el_capitan.allow_local_compose_transport);
+    this.mapping_transport = new MappingTransport(app_config.el_capitan.allow_local_compose_transport);
+    this.mapping_verifier = new ElCapitanMappingVerifier(this.mapping_transport);
     this.mapping_service = new ElCapitanMappingService(
       database.transactions,
       new TenantMappingService(
@@ -27,12 +29,12 @@ export class MappingDependencies {
       ),
       tenant_identity_lookup,
       this.mapping_verifier,
-      mapping_transport,
+      this.mapping_transport,
     );
     this.el_capitan_provisioning_service = new ElCapitanProvisioningService(
-      new HttpElCapitanTenantGateway(),
+      new HttpElCapitanTenantGateway(this.mapping_transport),
       this.mapping_service,
-      mapping_transport,
+      this.mapping_transport,
       app_config.el_capitan.allowed_endpoints,
     );
   }

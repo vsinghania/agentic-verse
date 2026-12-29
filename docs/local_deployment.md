@@ -2,8 +2,6 @@
 
 `make up` runs PostgreSQL, the API, the coordinator and the worker in containers. It needs Docker with Compose v2 and Make, and no Node.js. It is for one local machine and not for production. To run the processes on the host instead, see [local development](local_development.md).
 
-> **El Capitan cannot be connected to this stack yet.** The El Capitan TypeScript SDK 0.5.0 refuses plain HTTP to any host except loopback, so provisioning a tenant with `http://el-capitan:8080` returns 409 `The El Capitan client rejected the mapping settings`. It needs an SDK release with the option from [El Capitan PR 59](https://github.com/vsinghania/el-capitan/pull/59). Everything else on this page works. Until then, run agents with the [quickstart](quickstart.md), which uses host processes.
-
 ## First start
 
 ```sh
@@ -75,7 +73,7 @@ The first two print a key once. Pipe JSON input to standard input, for example `
 
 ## Connect El Capitan
 
-This needs the SDK release described at the top of this page, and an El Capitan stack that joins `dark-platform` under the names `el-capitan` and `el-capitan-rabbitmq`.
+This needs an El Capitan stack that joins `dark-platform` under the names `el-capitan` and `el-capitan-rabbitmq`. In a checkout of [El Capitan v0.6.0](https://github.com/vsinghania/el-capitan/tree/v0.6.0) or newer, `make env up` starts one.
 
 Containers and host tools use different addresses for the same service:
 
@@ -84,7 +82,7 @@ Containers and host tools use different addresses for the same service:
 | The host, for operator requests | `http://127.0.0.1:8080` | Not published |
 | AgenticVerse containers, **and so every stored mapping** | `http://el-capitan:8080` | `amqp://<user>:<password>@el-capitan-rabbitmq:5672/<vhost>` |
 
-1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant).
+1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant). From v0.6.0 the El Capitan executable is called `el-capitan`, so create the operator key with `docker compose exec -T workflow-engine el-capitan operator-key create --name local`.
 2. [Provision the AgenticVerse tenant](tenant_administration.md#provision-a-tenant) at `http://127.0.0.1:3000` with `endpoint` set to `http://el-capitan:8080` and the `broker_url` that El Capitan returned. Percent-encode special characters in its password and virtual host.
 
 Running roles pick the tenant up without a restart. They also reconnect by themselves after El Capitan or RabbitMQ restarts.
@@ -93,7 +91,7 @@ A mapping that was created for host processes stores a loopback address, which m
 
 ### Plain HTTP and AMQP
 
-Compose sets `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true`. It permits exactly `http://el-capitan:8080` and `amqp://…@el-capitan-rabbitmq:5672`, for El Capitan mappings only. It is off by default and refused with `NODE_ENV=production`, which is the default of the image. If you turn it off, stored mappings with these addresses stop working and can only be disabled. Other mappings are unaffected. MCP servers are unaffected.
+Compose sets `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true`. It permits exactly `http://el-capitan:8080` and `amqp://…@el-capitan-rabbitmq:5672`, for El Capitan mappings only. The El Capitan SDK refuses plain HTTP on its own, and gets an exception for that one address only. It is off by default and refused with `NODE_ENV=production`, which is the default of the image. If you turn it off, stored mappings with these addresses stop working and can only be disabled. Other mappings are unaffected. MCP servers are unaffected.
 
 ## Upgrade
 

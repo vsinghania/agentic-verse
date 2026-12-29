@@ -86,13 +86,15 @@ The task policy controls external retries and timeouts. A busy turn with no susp
 
 ## Verification
 
-Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.5.0 and a v0.5.0 engine on schema 15 with isolated PostgreSQL and RabbitMQ. Build the engine from the `v0.5.0` tag, which has no published binary or image.
+Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.6.0 and a v0.6.0 engine on schema 16 with isolated PostgreSQL and RabbitMQ. Build the engine from the `v0.6.0` tag, which has no published binary or image.
 
 ```sh
 npm run test:el-capitan
 ```
 
 The suite runs every test without an opt-in flag. It covers seven execution and session cases, two [tenant mapping](tenant_mappings.md) lifecycles, two [capacity](tenant_mappings.md#capacity) cases and one [provisioning and suspension](tenant_administration.md) case. The last one needs engine v0.5.0. The capacity cases read the broker's queues to prove that a full worker leaves tasks there, that a second replica with room takes them, and that definitions and tenants do not share slots. Set `EL_CAPITAN_TEST_ROTATION` to `{"api_key","broker_url"}` with a second API key and broker user of the second tenant to include credential rotation. Without it that part is skipped. The overall deadline test requires schema 13 or later and fails on older engines.
+
+With SDK 0.6.0 the whole suite passed with rotation and no skips on an engine built from the `v0.6.0` tag, PostgreSQL 18.7 and RabbitMQ 4.4.1 with a three-hour acknowledgement timeout.
 
 With SDK 0.5.0 the whole suite passed with rotation and no skips on an engine built from the `v0.5.0` tag, PostgreSQL 18.7 and RabbitMQ 4.4.1 with a three-hour acknowledgement timeout.
 

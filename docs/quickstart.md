@@ -33,7 +33,7 @@ export CREDENTIAL_ENCRYPTION_KEY="$(node -p \
 AgenticVerse works with the independently deployed El Capitan engine. This guide
 needs [v0.5.0](https://github.com/vsinghania/el-capitan/tree/v0.5.0) or newer,
 which creates a tenant with its API key and RabbitMQ user in one request. The El
-Capitan TypeScript SDK 0.5.0 is already in our lockfile.
+Capitan TypeScript SDK 0.6.0 is already in our lockfile.
 
 Use a running compatible engine, or start a development engine from a checkout of
 the `v0.5.0` tag. Its

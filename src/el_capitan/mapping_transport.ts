@@ -1,11 +1,12 @@
 import { ValidationError } from '../lib/app_error.js';
-import type { ElCapitanMappingSettings } from './el_capitan.types.js';
+import type { ElCapitanCredentials, ElCapitanMappingSettings, EngineAccess } from './el_capitan.types.js';
 
 type MappingAddresses = Pick<ElCapitanMappingSettings, 'broker_url'> & { endpoint: string };
 
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 // El Capitan's fixed names and internal ports on the shared Docker network of a local machine.
-const COMPOSE_ENDPOINT = 'http://el-capitan:8080/';
+const COMPOSE_ORIGIN = 'http://el-capitan:8080';
+const COMPOSE_ENDPOINT = `${COMPOSE_ORIGIN}/`;
 const COMPOSE_BROKER_HOST = 'el-capitan-rabbitmq:5672';
 
 /**
@@ -41,6 +42,13 @@ export class MappingTransport {
 
   isEndpointAllowed(endpoint: string): boolean {
     return this.allow_local_compose || !this.isComposeEndpoint(endpoint);
+  }
+
+  /** The SDK refuses plain HTTP outside loopback on its own. It gets an exception only for the address allowed here. */
+  resolveAccess(credentials: ElCapitanCredentials): EngineAccess {
+    return this.allow_local_compose && this.isComposeEndpoint(credentials.endpoint)
+      ? { ...credentials, insecure_http_origin: COMPOSE_ORIGIN }
+      : credentials;
   }
 
   private isComposeEndpoint(endpoint: string): boolean {

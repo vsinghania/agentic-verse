@@ -54,6 +54,20 @@ export class EngineApi {
     return api;
   }
 
+  /** Serves another origin too, such as a container name that does not resolve here. Returns the URLs requested there. */
+  routeOrigin(context: TestContext, origin: string): string[] {
+    const urls: string[] = [];
+    const send = globalThis.fetch;
+    context.mock.method(globalThis, 'fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (typeof input !== 'string' || !input.startsWith(`${origin}/`)) {
+        return send(input, init);
+      }
+      urls.push(input);
+      return send(this.endpoint + input.slice(origin.length), init);
+    });
+    return urls;
+  }
+
   get client(): WorkflowClient {
     return WorkflowClient.create({ endpoint: this.endpoint, api_key: 'fixture-key' });
   }

@@ -5,6 +5,12 @@ export interface ElCapitanCredentials {
   api_key: string;
 }
 
+/** What the SDK needs to reach an engine. `MappingTransport` decides on the exception, which is never stored. */
+export interface EngineAccess extends ElCapitanCredentials {
+  /** The only origin outside loopback that may receive the API key over plain HTTP. */
+  insecure_http_origin?: string;
+}
+
 export interface SessionDefinition {
   definition_version_id: string;
   content_hash: string;

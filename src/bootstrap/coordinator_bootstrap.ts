@@ -18,12 +18,12 @@ export class CoordinatorBootstrap {
   }
 
   createCoordinator(): Coordinator {
-    const { mapping_service, mapping_verifier } = this.mapping_dependencies;
+    const { mapping_service, mapping_transport, mapping_verifier } = this.mapping_dependencies;
     return new Coordinator(
       this.run_dependencies.run_dispatch_service,
       new TaskGatewayDirectory(
         mapping_service,
-        new ElCapitanGatewayFactory(mapping_verifier),
+        new ElCapitanGatewayFactory(mapping_verifier, mapping_transport),
         this.app_config.tenant_mappings.refresh_ms,
       ),
     );
