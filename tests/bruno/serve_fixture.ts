@@ -18,7 +18,7 @@ try {
   const directory = await mkdtemp(join(tmpdir(), 'agenticverse-bruno-'));
   cleanup.after(() => rm(directory, { recursive: true, force: true }));
   await createBrunoWorkspace(directory, base_url, {
-    ...environment, ...await createCustomers(), ...createEngineTenant(), ALLOW_DESTRUCTIVE_RUNS: 'true',
+    ...environment, ...await createCustomers(), ...createEngineTenant(), ...createEngineTenant('api'), ALLOW_DESTRUCTIVE_RUNS: 'true',
   });
   process.stdout.write(`The API fixture is ready at ${base_url}\n`);
   process.stdout.write(`Open this copy of the collection in Bruno, or run the CLI in it: ${directory}\n`);

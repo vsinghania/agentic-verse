@@ -11,6 +11,8 @@ export async function setupProvisioning(context: CleanupScope, config: NodeJS.Pr
   function createRequest(name: string) {
     const engine_tenant_id = `engine-${name.toLowerCase()}`;
     const api_key = `private-key-${name}`;
+    const broker_url = `amqps://wfe-tenant-${engine_tenant_id}.a1:private-broker-${name}@broker.example/`;
+    engine.brokerUrls.set(api_key, broker_url);
     engine.tenants.set(api_key, { id: engine_tenant_id, status: 'active' });
     return {
       name,
@@ -18,7 +20,7 @@ export async function setupProvisioning(context: CleanupScope, config: NodeJS.Pr
         endpoint: engine.endpoint,
         tenant_id: engine_tenant_id,
         api_key,
-        broker_url: `amqps://wfe-tenant-${engine_tenant_id}.a1:private-broker-${name}@broker.example/`,
+        broker_url,
         concurrency_per_subscription: 1,
       },
     };

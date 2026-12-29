@@ -6,10 +6,10 @@ info:
 request:
   auth:
     type: bearer
-    token: "{{tenantApiKey}}"
+    token: "{{process.env.TEST_TENANT_API_KEY}}"
 
 docs:
   content: |-
     Scenarios with fixed inputs and assertions. Run a whole scenario in order. Each one creates its own data and starts with a reset of its variables.
-    Use a disposable database. See the README for the prerequisites of each scenario.
+    Use a separate disposable test tenant and database; never reuse the interactive tenant key. See the README for the prerequisites of each scenario.
   type: text/markdown

@@ -10,14 +10,20 @@ request:
   scripts:
     - type: before-request
       code: |-
-        // Folder and CLI runs need an explicit opt-in in .env, because this scenario changes shared state or needs a fixture.
-        if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+        if (req.getTags().includes("execution") && bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("Execution checks need the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+        // Folder and CLI runs also require the shared-state opt-in.
+        else if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
           bru.runner.skipRequest();
         }
 
 docs:
   content: |-
-    Needs `OPERATOR_API_KEY` and an El Capitan tenant that was never connected. The `EL_CAPITAN_*` values are its first credentials and the `NEW_EL_CAPITAN_*` values are its replacement.
+    Needs `OPERATOR_API_KEY` and an El Capitan tenant that was never connected. The `TEST_EL_CAPITAN_*` values are its first credentials and the `TEST_NEW_EL_CAPITAN_*` values are its replacement.
     An El Capitan tenant can be connected once, so another run of this scenario needs a new one.
     Requests tagged `execution` also need a coordinator, a worker and the scripted model.
   type: text/markdown

@@ -10,8 +10,14 @@ request:
   scripts:
     - type: before-request
       code: |-
-        // Folder and CLI runs need an explicit opt-in in .env, because this scenario changes shared state or needs a fixture.
-        if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+        if (bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("This scenario needs the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+        // Folder and CLI runs also require the shared-state opt-in.
+        else if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
           bru.runner.skipRequest();
         }
 

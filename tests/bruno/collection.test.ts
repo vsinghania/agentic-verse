@@ -79,10 +79,20 @@ void describe('Bruno collection', { concurrency: 4 }, () => {
     assert.equal(summary.skippedRequests, summary.totalRequests);
   });
 
+  void test('Run scenarios require the disposable fixture opt-in', async (context) => {
+    const fixture = await startBrunoFixture(context);
+    const paths = ['Smoke', 'Validation', 'Idempotency', 'Pagination', 'Tenant Isolation', 'Execution', 'Session Lifecycle']
+      .map((scenario) => `Tests/${scenario}`);
+    const summary = await runCollection(context, fixture, paths, {
+      ...await fixture.createCustomers(), BRUNO_ADMISSION_FIXTURE: 'false', ALLOW_DESTRUCTIVE_RUNS: 'true',
+    });
+    assert.equal(summary.skippedRequests, summary.totalRequests);
+  });
+
   void test('The API section works in order and leaves out destructive requests', async (context) => {
     const fixture = await startBrunoFixture(context);
     const environment = {
-      ...fixture.createEngineTenant(),
+      ...fixture.createEngineTenant('api'),
       TENANT_API_KEY: fixture.environment.EXECUTION_TENANT_API_KEY ?? '',
     };
 
@@ -94,7 +104,7 @@ void describe('Bruno collection', { concurrency: 4 }, () => {
   void test('The destructive API requests work after an opt-in', async (context) => {
     const fixture = await startBrunoFixture(context);
     const environment = {
-      ...await fixture.createCustomers(), ...fixture.createEngineTenant(), ALLOW_DESTRUCTIVE_RUNS: 'true',
+      ...await fixture.createCustomers(), ...fixture.createEngineTenant('api'), ALLOW_DESTRUCTIVE_RUNS: 'true',
     };
 
     const summary = await runCollection(context, fixture, DESTRUCTIVE_API_PATHS.map((path) => `API/${path}`), environment);
@@ -112,7 +122,7 @@ void describe('Bruno collection', { concurrency: 4 }, () => {
     });
     const target = { base_url: await listenOnLoopback(context, recorder), environment: {} };
 
-    await runCollection(context, target, RAW_JSON_PATHS, { TENANT_API_KEY: 'unused' });
+    await runCollection(context, target, RAW_JSON_PATHS, { TEST_TENANT_API_KEY: 'unused', BRUNO_ADMISSION_FIXTURE: 'true' });
 
     assert.deepEqual(bodies, ['{"input": ', '{"name": "Validation", "instructions": "Validation", "name": ""}']);
   });
@@ -131,33 +141,41 @@ async function runCollection(
   await createBrunoWorkspace(directory, target.base_url, environment);
 
   const report = join(directory, 'report.json');
-  const output = await executeBruno(directory, ['run', ...paths, '--env', 'Local', '--reporter-json', report]);
-  const [result] = JSON.parse(await readFile(report, 'utf8')) as { summary: Summary }[];
-  assert.ok(result, output);
+  const { output, succeeded } = await executeBruno(directory, [
+    'run', ...paths, '--env', 'Local', '--reporter-json', report, '--reporter-skip-body', '--reporter-skip-all-headers',
+  ]);
+  // Neither CLI output nor report bodies may appear in assertion failure messages.
+  assert.equal(findSecret(output, environment), undefined, 'The CLI output contains a secret');
+  let results: { summary: Summary }[];
+  try {
+    results = JSON.parse(await readFile(report, 'utf8')) as { summary: Summary }[];
+  } catch {
+    throw new Error('Bruno did not produce a readable report');
+  }
+  const result = results[0];
+  assert.ok(result, 'Bruno did not produce a result');
   const { summary } = result;
   assert.ok(summary.totalRequests > 0);
-  assert.deepEqual([summary.failedRequests, summary.errorRequests, summary.failedAssertions, summary.failedTests], [0, 0, 0, 0], output);
-  assert.equal(findSecret(output, environment), undefined, 'The CLI output contains a secret');
+  assert.deepEqual([summary.failedRequests, summary.errorRequests, summary.failedAssertions, summary.failedTests], [0, 0, 0, 0],
+    'Bruno reported failed requests, assertions or tests');
+  assert.ok(succeeded, 'Bruno CLI exited unsuccessfully');
   return summary;
 }
 
-async function executeBruno(directory: string, args: string[]): Promise<string> {
+async function executeBruno(directory: string, args: string[]): Promise<{ output: string; succeeded: boolean }> {
   const { BRUNO_CLI_PATH } = process.env;
   const [command, prefix] = BRUNO_CLI_PATH ? [BRUNO_CLI_PATH, []] : ['npx', ['--yes', '--package', BRUNO_CLI, 'bru']];
   try {
     const { stdout, stderr } = await execute(command, [...prefix, ...args], { cwd: directory, timeout: 300_000, maxBuffer: 32 * 1024 * 1024 });
-    return stdout + stderr;
+    return { output: stdout + stderr, succeeded: true };
   } catch (error) {
-    // A failed request exits with 1. The report says which one.
+    // Never propagate the exec error: its stdout/stderr may include newly issued secrets.
     const { stdout, stderr } = error as { stdout?: string; stderr?: string };
-    if (!stdout) {
-      throw error;
-    }
-    return stdout + (stderr ?? '');
+    return { output: (stdout ?? '') + (stderr ?? ''), succeeded: false };
   }
 }
 
 function findSecret(output: string, environment: BrunoEnvironment): string | undefined {
-  const is_public = /ORIGIN$|ENDPOINT$|_TENANT_ID$|^ALLOW_/;
-  return Object.entries(environment).find(([name, value]) => !is_public.test(name) && output.includes(value))?.[0];
+  const is_public = /ORIGIN$|ENDPOINT$|_TENANT_ID$|^ALLOW_|^BRUNO_ADMISSION_FIXTURE$/;
+  return Object.entries(environment).find(([name, value]) => value.length > 0 && !is_public.test(name) && output.includes(value))?.[0];
 }

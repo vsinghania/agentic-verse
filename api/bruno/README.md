@@ -25,7 +25,7 @@ Most requests create rows that no route deletes. Use a disposable local database
 
 Git ignores `.env`. `environments/Local.yml` is tracked, so never type a key into it.
 
-This tenant has no El Capitan mapping. Its runs are accepted and stay `QUEUED`, even if a coordinator and worker are running, so no model is called.
+The tenant created by the CLI has no El Capitan mapping. Its runs stay `QUEUED`. Use a distinct disposable `TEST_TENANT_API_KEY` for test scenarios; never use a mapped interactive tenant for admission tests. The fixture creates separate identities for you.
 
 ## API section
 
@@ -47,16 +47,16 @@ The API accepts the `codex` runtime and `handoff` edges, but no worker can execu
 
 ### Provisioning a tenant
 
-The `EL_CAPITAN_*` values belong to one El Capitan tenant that is not connected yet. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant) shows how to create one. `EL_CAPITAN_ENDPOINT` is the address that the API uses, not Bruno:
+The provisioning request body contains the tenant ID and endpoint; replace its example ID with an El Capitan tenant that is not connected yet. The two `PROVISION_EL_CAPITAN_*` secrets belong to that same tenant. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant) shows how to create one. `endpoint` is the address that the API uses, not Bruno:
 
-| API runs | `EL_CAPITAN_ENDPOINT` |
+| API runs | `endpoint` |
 | --- | --- |
 | In containers, on `dark-platform` | `http://el-capitan:8080` |
 | On the host | `http://127.0.0.1:8080`, which the API must allow with `EL_CAPITAN_ALLOWED_ENDPOINTS` |
 
-**Provision tenant** returns 201 with the tenant key, once. A replay returns 200 without the key. If the first response was lost, replay it, send **Issue tenant key** and revoke the lost key. For another tenant, change the `EL_CAPITAN_*` values and the `Idempotency-Key`.
+**Provision tenant** returns 201 with the tenant key, once. A replay returns 200 without the key. If the first response was lost, replay it, send **Issue tenant key** and revoke the lost key. For another tenant, change the request-local ID and endpoint as needed, the two provisioning secrets and the `Idempotency-Key`.
 
-**Rotate mapping credentials** sends the separate `NEW_EL_CAPITAN_*` values. See [tenant administration](../../docs/tenant_administration.md) for errors and recovery.
+**Rotate mapping credentials** sends the separate `ROTATE_EL_CAPITAN_*` secrets. See [tenant administration](../../docs/tenant_administration.md) for errors and recovery.
 
 A run of a tenant with a mapping calls the model in its configuration. This can incur charges.
 
@@ -64,24 +64,30 @@ A run of a tenant with a mapping calls the model in its configuration. This can 
 
 Run a scenario as a whole, because its requests depend on each other. Each one can be repeated, except **Tenant Lifecycle**.
 
-| Scenario | Needs besides `TENANT_API_KEY` | Opt-in |
+| Scenario | Needs besides `TEST_TENANT_API_KEY` | Opt-in |
 | --- | --- | --- |
-| Smoke, Validation, Idempotency, API Key Lifecycle | Nothing | No |
-| Pagination, Credential Lifecycle | `MCP_SECRET`, `ROTATED_MCP_SECRET` and credential encryption | No |
+| Smoke, Validation, Idempotency | Test fixture | No |
+| API Key Lifecycle | Nothing | No |
+| Pagination | Test fixture and `TEST_MCP_SECRET` | No |
+| Credential Lifecycle | `TEST_MCP_SECRET`, `TEST_ROTATED_MCP_SECRET` and credential encryption | No |
 | MCP Lifecycle | The secrets above, `OPERATOR_API_KEY` and the [MCP fixture](#mcp-fixture) | Yes |
 | Global Agent Lifecycle | `PLATFORM_API_KEY` | Yes |
-| Tenant Isolation | `SECOND_TENANT_API_KEY`, `PLATFORM_API_KEY`, `OPERATOR_API_KEY` | Yes |
-| Tenant Lifecycle | `OPERATOR_API_KEY`, `EL_CAPITAN_*` of an El Capitan tenant that was never connected, and `NEW_EL_CAPITAN_*`. Without the [test fixture](#test-fixture), exclude the tag `execution`. | Yes |
+| Tenant Isolation | Test fixture, `SECOND_TENANT_API_KEY`, `PLATFORM_API_KEY`, `OPERATOR_API_KEY` | Yes |
+| Tenant Lifecycle | `OPERATOR_API_KEY`, `TEST_EL_CAPITAN_*` of an El Capitan tenant that was never connected, and `TEST_NEW_EL_CAPITAN_*`. Without the [test fixture](#test-fixture), exclude the tag `execution`. | Yes |
 | Execution, Session Lifecycle | The [test fixture](#test-fixture) | Yes |
 
-The opt-in is `ALLOW_DESTRUCTIVE_RUNS=true` in `.env`. Without it, a folder or CLI run skips the scenario. A second customer and the platform tenant come from `tenant:provision -- customer <name>` and `tenant:provision -- platform <name>`. A database has one platform tenant.
+Scenarios that submit runs (including Validation) require `BRUNO_ADMISSION_FIXTURE=true`, set automatically by `npm run bruno:fixture`. Outside the fixture, folder/CLI runs skip those scenarios and individual requests refuse to run. Tenant Lifecycle's non-execution requests can still run against a disposable real deployment; its execution-tagged requests require the fixture. Do not enable this marker against a live deployment.
+
+The destructive opt-in is `ALLOW_DESTRUCTIVE_RUNS=true` in `.env`. Without it, a folder or CLI run skips the scenario. A second customer and the platform tenant come from `tenant:provision -- customer <name>` and `tenant:provision -- platform <name>`. A database has one platform tenant.
 
 ### Command line
 
-Install the [Bruno CLI](https://docs.usebruno.com/bru-cli/overview) 4.3.0 outside this repository and run it from `api/bruno`:
+Install the [Bruno CLI](https://docs.usebruno.com/bru-cli/overview) 4.3.0 outside this repository. Run admission scenarios from the temporary collection printed by `npm run bruno:fixture`; run the non-execution tenant lifecycle against a disposable deployment from `api/bruno`:
 
 ```sh
+# In the temporary fixture collection:
 bru run "Tests/Smoke" "Tests/Validation" "Tests/Idempotency" --env Local
+# In api/bruno, against a disposable deployment:
 bru run "Tests/Tenant Lifecycle" --env Local --exclude-tags execution
 ```
 

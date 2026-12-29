@@ -32,6 +32,8 @@ export class EngineApi {
   onDefinition: () => Promise<Reply | undefined> | Reply | undefined = () => undefined;
   /** The tenant that owns each API key. Every tenant has its own definition version IDs. */
   readonly tenants = new Map<string, EngineTenant>();
+  // Private transport expectations; never include broker credentials in the identity response.
+  readonly brokerUrls = new Map<string, string>();
   private readonly definitions = new Map<string, unknown>();
 
   private constructor(readonly endpoint: string) {}

@@ -256,7 +256,7 @@ void test('.env.example lists exactly the private values that the collection rea
   assert.deepEqual(listed.sort(), [...new Set(used)].sort());
   // Only defaults that are not secret are filled in.
   assert.deepEqual([...example.matchAll(/^([A-Z_]+)=.+$/gm)].map(([line]) => line), [
-    'ALLOW_DESTRUCTIVE_RUNS=false', 'EL_CAPITAN_ENDPOINT=http://el-capitan:8080',
+    'ALLOW_DESTRUCTIVE_RUNS=false', 'BRUNO_ADMISSION_FIXTURE=false',
   ]);
 });
 

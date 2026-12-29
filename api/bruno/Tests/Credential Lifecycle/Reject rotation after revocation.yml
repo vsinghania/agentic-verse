@@ -17,7 +17,7 @@ http:
     type: json
     data: |-
       {
-        "secret": "{{process.env.ROTATED_MCP_SECRET}}"
+        "secret": "{{process.env.TEST_ROTATED_MCP_SECRET}}"
       }
   auth: inherit
 

@@ -79,9 +79,11 @@ export class LocalRunWorker {
     }
   }
 
-  // A mapping with a retired key gets no work, so a run after a rotation proves that the new key is in use.
+  // A mapping must have both current credentials to receive work. A successful run after rotation checks both.
   private isAcceptedByEngine(mapping: ElCapitanMapping): boolean {
-    return this.engine.tenants.get(mapping.credentials.api_key)?.id === mapping.el_capitan_tenant_id;
+    const key = mapping.credentials.api_key;
+    return this.engine.tenants.get(key)?.id === mapping.el_capitan_tenant_id &&
+      this.engine.brokerUrls.get(key) === mapping.broker_url;
   }
 
   private async drainTenant(tenant_id: string): Promise<void> {
