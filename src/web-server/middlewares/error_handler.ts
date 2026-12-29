@@ -7,6 +7,7 @@ const HTTP_STATUS: Record<AppErrorCode, number> = {
   invalid_input: 400,
   unauthenticated: 401,
   forbidden: 403,
+  tenant_suspended: 403,
   not_found: 404,
   conflict: 409,
   upstream_failure: 502,

@@ -1,0 +1,44 @@
+info:
+  name: Change concurrency
+  type: http
+  seq: 1
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/{{provisionedTenantId}}/el-capitan-mapping"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "concurrency_per_subscription": 2,
+        "expected_revision": "{{mappingRevision}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("mappingRevision", res.getBody().revision);
+        }
+    - type: tests
+      code: |-
+        test("The concurrency is changed", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().configuration.concurrency_per_subscription).to.equal(2);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Both definitions get this many slots in every worker process.

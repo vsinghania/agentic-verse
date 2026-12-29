@@ -183,10 +183,11 @@ test('credentials are encrypted, bound to their mapping and fail closed', async 
 test('only an active customer tenant is mapped and nothing is stored before verification', async (context) => {
   const { service, verification, provision, provisionTenants, countRows, database } = await setup(context);
   const platform = await provision('platform', 'Platform');
-  const [alpha, disabled] = await provisionTenants(2);
-  assert.ok(alpha && disabled);
-  await database.db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, disabled));
-  for (const tenant_id of [platform.tenant_id, disabled, randomUUID()]) {
+  const [alpha, suspended, incomplete] = await provisionTenants(3);
+  assert.ok(alpha && suspended && incomplete);
+  await database.db.update(tenants).set({ status: 'suspended' }).where(eq(tenants.id, suspended));
+  await database.db.update(tenants).set({ status: 'provisioning' }).where(eq(tenants.id, incomplete));
+  for (const tenant_id of [platform.tenant_id, suspended, incomplete, randomUUID()]) {
     await assert.rejects(service.importMappings([createSettings(tenant_id)], signal), conflict);
   }
 
@@ -199,7 +200,7 @@ test('only an active customer tenant is mapped and nothing is stored before veri
 
   // The tenant is checked again inside the transaction.
   verification.before = async () => {
-    await database.db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, alpha));
+    await database.db.update(tenants).set({ status: 'suspended' }).where(eq(tenants.id, alpha));
   };
   await assert.rejects(service.importMappings([createSettings(alpha)], signal), conflict);
   assert.equal(await countRows(), 0);
@@ -407,8 +408,10 @@ test('changes keep the identity, increment the revision and reject stale writers
   assert.deepEqual(await service.findAuthority(id), { mapping_active: false, tenant, revision: 4n });
   assert.equal((await service.enableMapping(id, signal)).revision, '5');
   assert.deepEqual(await service.findAuthority(id), { mapping_active: true, tenant, revision: 5n });
-  // A tenant that lost its access is reported apart from an operator's change to the mapping.
-  await database.db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, alpha));
+  // Suspension leaves the authority in place, so accepted work can finish.
+  await database.db.update(tenants).set({ status: 'suspended' }).where(eq(tenants.id, alpha));
+  assert.deepEqual(await service.findAuthority(id), { mapping_active: true, tenant, revision: 5n });
+  await database.db.update(tenants).set({ status: 'provisioning' }).where(eq(tenants.id, alpha));
   assert.deepEqual(await service.findAuthority(id), { mapping_active: true, tenant: undefined, revision: 5n });
   await database.db.update(tenants).set({ status: 'active' }).where(eq(tenants.id, alpha));
   assert.equal(await service.findAuthority(randomUUID()), undefined);

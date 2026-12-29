@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { version as uuidVersion } from 'uuid';
 
+import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
 import { CredentialService } from '../../src/credential/credential_service.js';
 import { CredentialRepository } from '../../src/credential/repositories/credential_repository.js';
 import { credentials } from '../../src/credential/repositories/credential.schema.js';
@@ -81,8 +82,11 @@ test('provisions tenant keys explicitly and applies tenant scope and live revoca
   await db.update(tenant_api_keys).set({ expires_at: sql`now() - interval '1 second'` })
     .where(eq(tenant_api_keys.id, second.id));
   assert.deepEqual(await request('/v1/api-keys', 401, { api_key: second.api_key }), denied);
-  await db.update(tenants).set({ status: 'disabled' }).where(eq(tenants.id, beta.tenant_id));
+  // An incomplete tenant looks like an unknown key. A suspended one is told why.
+  await db.update(tenants).set({ status: 'provisioning' }).where(eq(tenants.id, beta.tenant_id));
   assert.deepEqual(await request('/v1/api-keys', 401, { api_key: beta.api_key }), denied);
+  await db.update(tenants).set({ status: 'suspended' }).where(eq(tenants.id, beta.tenant_id));
+  assert.equal((await request('/v1/api-keys', 403, { api_key: beta.api_key })).error.code, 'tenant_suspended');
   for (const key of [alpha.api_key, beta.api_key, second.api_key, platform.api_key]) {
     assert.ok(!output().includes(key));
   }
@@ -98,7 +102,11 @@ test('scopes subjects, encrypted credentials and instruction policy mutations', 
   const encryption_key = env.CREDENTIAL_ENCRYPTION_KEY;
   assert.ok(encryption_key);
   const service = new CredentialService(
-    new CredentialRepository(fixture.database.transactions), subjects, new CredentialCipher(encryption_key, 'local-v1'),
+    new CredentialRepository(fixture.database.transactions),
+    subjects,
+    new CredentialCipher(encryption_key, 'local-v1'),
+    new ControlPlaneDependencies(fixture.database).tenant_lock,
+    fixture.database.transactions,
   );
 
   const simultaneous = await Promise.all(Array.from({ length: 9 }, () => subjects.resolveSubject(alpha.context, 'owner')));

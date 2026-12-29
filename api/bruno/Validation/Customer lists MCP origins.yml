@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/v1/mcp-egress-origins?limit=1"
+  url: "{{baseUrl}}/v1/admin/mcp-egress-origins?limit=1"
   headers:
     - name: Authorization
       value: "Bearer {{tenantApiKey}}"
@@ -15,8 +15,8 @@ runtime:
     - type: tests
       code: |-
         test("A customer cannot read the origin registry", function () {
-          expect(res.getStatus()).to.equal(403);
-          expect(res.getBody().error.code).to.equal("forbidden");
+          expect(res.getStatus()).to.equal(401);
+          expect(res.getBody().error.code).to.equal("unauthenticated");
           expect(res.getBody().error.message).to.be.a("string");
         });
 

@@ -1,0 +1,3205 @@
+{
+  "id": "11513490-8cb4-468c-9b5b-654459876b03",
+  "prevId": "061f9115-6381-48f7-bb95-eadad81a5a68",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.agent_invocations": {
+      "name": "agent_invocations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output": {
+          "name": "output",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'STARTED'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_tool_id": {
+          "name": "origin_tool_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_version_id": {
+          "name": "agent_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agent_invocation_attempt": {
+          "name": "agent_invocation_attempt",
+          "tableFrom": "agent_invocations",
+          "tableTo": "run_attempts",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_invocation_parent": {
+          "name": "agent_invocation_parent",
+          "tableFrom": "agent_invocations",
+          "tableTo": "agent_invocations",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "parent_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_invocation_origin": {
+          "name": "agent_invocation_origin",
+          "tableFrom": "agent_invocations",
+          "tableTo": "tool_invocations",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "origin_tool_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agent_invocation_history": {
+          "name": "agent_invocation_history",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ]
+        },
+        "agent_invocation_identity": {
+          "name": "agent_invocation_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "agent_invocation_kind": {
+          "name": "agent_invocation_kind",
+          "value": "(\"agent_invocations\".\"kind\" = 'entry' AND \"agent_invocations\".\"parent_id\" IS NULL AND \"agent_invocations\".\"origin_tool_id\" IS NULL)\n    OR (\"agent_invocations\".\"kind\" = 'delegation' AND \"agent_invocations\".\"parent_id\" IS NOT NULL AND \"agent_invocations\".\"origin_tool_id\" IS NOT NULL)"
+        },
+        "agent_invocation_status": {
+          "name": "agent_invocation_status",
+          "value": "\"agent_invocations\".\"status\" IN ('STARTED','COMPLETED','FAILED','UNKNOWN')\n    AND (\"agent_invocations\".\"status\" = 'STARTED') = (\"agent_invocations\".\"completed_at\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.agent_versions": {
+      "name": "agent_versions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "config": {
+          "name": "config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_agent_version_id": {
+          "name": "source_agent_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agent_versions_agent_tenant_fk": {
+          "name": "agent_versions_agent_tenant_fk",
+          "tableFrom": "agent_versions",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "tenant_id",
+            "agent_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agent_versions_source_fk": {
+          "name": "agent_versions_source_fk",
+          "tableFrom": "agent_versions",
+          "tableTo": "agent_versions",
+          "columnsFrom": [
+            "source_agent_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agent_versions_tenant_identity": {
+          "name": "agent_versions_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "agent_id",
+            "id"
+          ]
+        },
+        "agent_versions_ordinal": {
+          "name": "agent_versions_ordinal",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "agent_id",
+            "version"
+          ]
+        },
+        "agent_versions_source_identity": {
+          "name": "agent_versions_source_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "agent_id",
+            "source_agent_version_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "agent_versions_ordinal_valid": {
+          "name": "agent_versions_ordinal_valid",
+          "value": "\"agent_versions\".\"version\" > 0"
+        },
+        "agent_versions_config_object": {
+          "name": "agent_versions_config_object",
+          "value": "jsonb_typeof(\"agent_versions\".\"config\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.agents": {
+      "name": "agents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "default_version_id": {
+          "name": "default_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_agent_id": {
+          "name": "source_agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agents_tenant_id_tenants_id_fk": {
+          "name": "agents_tenant_id_tenants_id_fk",
+          "tableFrom": "agents",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agents_source_fk": {
+          "name": "agents_source_fk",
+          "tableFrom": "agents",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "source_agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "agents_default_version_fk": {
+          "name": "agents_default_version_fk",
+          "tableFrom": "agents",
+          "tableTo": "agent_versions",
+          "columnsFrom": [
+            "tenant_id",
+            "id",
+            "default_version_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "agent_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agents_tenant_identity": {
+          "name": "agents_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        },
+        "agents_source_identity": {
+          "name": "agents_source_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "source_agent_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "agents_name_valid": {
+          "name": "agents_name_valid",
+          "value": "length(btrim(\"agents\".\"name\")) BETWEEN 1 AND 120"
+        },
+        "agents_status_valid": {
+          "name": "agents_status_valid",
+          "value": "\"agents\".\"status\" IN ('active', 'disabled')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.credentials": {
+      "name": "credentials",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "binding_key": {
+          "name": "binding_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mechanism": {
+          "name": "mechanism",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "header_name": {
+          "name": "header_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "allowed_origin": {
+          "name": "allowed_origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encryption_key_id": {
+          "name": "encryption_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encrypted_secret": {
+          "name": "encrypted_secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "credentials_tenant_id_tenants_id_fk": {
+          "name": "credentials_tenant_id_tenants_id_fk",
+          "tableFrom": "credentials",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "credentials_subject_tenant_fk": {
+          "name": "credentials_subject_tenant_fk",
+          "tableFrom": "credentials",
+          "tableTo": "subjects",
+          "columnsFrom": [
+            "tenant_id",
+            "subject_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "credentials_tenant_identity": {
+          "name": "credentials_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        },
+        "credentials_scope_binding_unique": {
+          "name": "credentials_scope_binding_unique",
+          "nullsNotDistinct": true,
+          "columns": [
+            "tenant_id",
+            "subject_id",
+            "binding_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "credentials_mechanism_valid": {
+          "name": "credentials_mechanism_valid",
+          "value": "(\n    (\"credentials\".\"mechanism\" = 'bearer' AND \"credentials\".\"header_name\" IS NULL) OR\n    (\"credentials\".\"mechanism\" = 'api_key' AND \"credentials\".\"header_name\" IS NOT NULL\n      AND \"credentials\".\"header_name\" IN ('x-api-key', 'api-key'))\n  )"
+        },
+        "credentials_binding_valid": {
+          "name": "credentials_binding_valid",
+          "value": "\"credentials\".\"binding_key\" ~ '^[A-Za-z0-9_.-]{1,100}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.dispatch_outbox": {
+      "name": "dispatch_outbox",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PENDING'"
+        },
+        "policy": {
+          "name": "policy",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"max_attempts\":3,\"max_suspensions\":0,\"attempt_timeout_ms\":30000,\"retry_base_ms\":250,\"retry_cap_ms\":2000}'::jsonb"
+        },
+        "attempt_count": {
+          "name": "attempt_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reservation_id": {
+          "name": "reservation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reserved_until": {
+          "name": "reserved_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dispatch_due": {
+          "name": "dispatch_due",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"dispatch_outbox\".\"status\" = 'PENDING'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dispatch_owned_run": {
+          "name": "dispatch_owned_run",
+          "tableFrom": "dispatch_outbox",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dispatch_one_per_run": {
+          "name": "dispatch_one_per_run",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dispatch_status_valid": {
+          "name": "dispatch_status_valid",
+          "value": "\"dispatch_outbox\".\"status\" IN ('PENDING','DISPATCHED')"
+        },
+        "dispatch_reservation_shape": {
+          "name": "dispatch_reservation_shape",
+          "value": "\n    (\"dispatch_outbox\".\"reservation_id\" IS NULL) = (\"dispatch_outbox\".\"reserved_until\" IS NULL)\n    AND (\"dispatch_outbox\".\"status\" = 'PENDING' OR \"dispatch_outbox\".\"reservation_id\" IS NULL)\n    AND \"dispatch_outbox\".\"attempt_count\" >= 0\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.instruction_policies": {
+      "name": "instruction_policies",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "instructions": {
+          "name": "instructions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "instruction_policies_list": {
+          "name": "instruction_policies_list",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "instruction_policies_tenant_id_tenants_id_fk": {
+          "name": "instruction_policies_tenant_id_tenants_id_fk",
+          "tableFrom": "instruction_policies",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "instruction_policies_name_valid": {
+          "name": "instruction_policies_name_valid",
+          "value": "length(btrim(\"instruction_policies\".\"name\")) BETWEEN 1 AND 120"
+        },
+        "instruction_policies_text_valid": {
+          "name": "instruction_policies_text_valid",
+          "value": "length(btrim(\"instruction_policies\".\"instructions\")) BETWEEN 1 AND 16384"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.mcp_egress_origins": {
+      "name": "mcp_egress_origins",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mcp_egress_origins_origin_unique": {
+          "name": "mcp_egress_origins_origin_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "origin"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "mcp_egress_origins_origin_valid": {
+          "name": "mcp_egress_origins_origin_valid",
+          "value": "length(\"mcp_egress_origins\".\"origin\") BETWEEN 1 AND 512"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.mcp_servers": {
+      "name": "mcp_servers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "endpoint_url": {
+          "name": "endpoint_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "transport": {
+          "name": "transport",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'streamable_http'"
+        },
+        "auth_scope": {
+          "name": "auth_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "auth_mechanism": {
+          "name": "auth_mechanism",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "discovery_subject_id": {
+          "name": "discovery_subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "binding_key": {
+          "name": "binding_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "discovered_at": {
+          "name": "discovered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mcp_servers_tenant_id_tenants_id_fk": {
+          "name": "mcp_servers_tenant_id_tenants_id_fk",
+          "tableFrom": "mcp_servers",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mcp_servers_credential_tenant_fk": {
+          "name": "mcp_servers_credential_tenant_fk",
+          "tableFrom": "mcp_servers",
+          "tableTo": "credentials",
+          "columnsFrom": [
+            "tenant_id",
+            "credential_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mcp_servers_subject_tenant_fk": {
+          "name": "mcp_servers_subject_tenant_fk",
+          "tableFrom": "mcp_servers",
+          "tableTo": "subjects",
+          "columnsFrom": [
+            "tenant_id",
+            "discovery_subject_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mcp_servers_tenant_identity": {
+          "name": "mcp_servers_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "mcp_servers_status_valid": {
+          "name": "mcp_servers_status_valid",
+          "value": "\"mcp_servers\".\"status\" IN ('active', 'disabled')"
+        },
+        "mcp_servers_transport_valid": {
+          "name": "mcp_servers_transport_valid",
+          "value": "\"mcp_servers\".\"transport\" = 'streamable_http'"
+        },
+        "mcp_servers_revision_valid": {
+          "name": "mcp_servers_revision_valid",
+          "value": "\"mcp_servers\".\"revision\" > 0"
+        },
+        "mcp_servers_auth_valid": {
+          "name": "mcp_servers_auth_valid",
+          "value": "(\n    (\"mcp_servers\".\"auth_scope\" = 'none' AND \"mcp_servers\".\"auth_mechanism\" IS NULL AND \"mcp_servers\".\"credential_id\" IS NULL\n      AND \"mcp_servers\".\"discovery_subject_id\" IS NULL AND \"mcp_servers\".\"binding_key\" IS NULL)\n    OR\n    (\"mcp_servers\".\"auth_scope\" = 'tenant' AND \"mcp_servers\".\"auth_mechanism\" IS NOT NULL AND \"mcp_servers\".\"credential_id\" IS NOT NULL\n      AND \"mcp_servers\".\"discovery_subject_id\" IS NULL AND \"mcp_servers\".\"binding_key\" IS NULL)\n    OR\n    (\"mcp_servers\".\"auth_scope\" = 'subject' AND \"mcp_servers\".\"auth_mechanism\" IS NOT NULL AND \"mcp_servers\".\"credential_id\" IS NULL\n      AND \"mcp_servers\".\"discovery_subject_id\" IS NOT NULL AND \"mcp_servers\".\"binding_key\" IS NOT NULL)\n  ) AND (\"mcp_servers\".\"auth_mechanism\" IS NULL OR \"mcp_servers\".\"auth_mechanism\" IN ('bearer', 'api_key'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_invocations": {
+      "name": "model_invocations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output": {
+          "name": "output",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'STARTED'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response_id": {
+          "name": "response_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "total_tokens": {
+          "name": "total_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "model_invocation_parent": {
+          "name": "model_invocation_parent",
+          "tableFrom": "model_invocations",
+          "tableTo": "agent_invocations",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "parent_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "model_invocation_history": {
+          "name": "model_invocation_history",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "model_invocation_status": {
+          "name": "model_invocation_status",
+          "value": "\"model_invocations\".\"status\" IN ('STARTED','COMPLETED','FAILED','UNKNOWN')\n    AND (\"model_invocations\".\"status\" = 'STARTED') = (\"model_invocations\".\"completed_at\" IS NULL)"
+        },
+        "model_invocation_usage": {
+          "name": "model_invocation_usage",
+          "value": "\"model_invocations\".\"input_tokens\" >= 0 AND \"model_invocations\".\"output_tokens\" >= 0 AND \"model_invocations\".\"total_tokens\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.operator_api_keys": {
+      "name": "operator_api_keys",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_digest": {
+          "name": "key_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "operator_api_keys_key_digest_unique": {
+          "name": "operator_api_keys_key_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key_digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "operator_api_keys_digest_valid": {
+          "name": "operator_api_keys_digest_valid",
+          "value": "\"operator_api_keys\".\"key_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "operator_api_keys_label_valid": {
+          "name": "operator_api_keys_label_valid",
+          "value": "length(btrim(\"operator_api_keys\".\"label\")) BETWEEN 1 AND 120"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.raw_run_events": {
+      "name": "raw_run_events",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "runtime": {
+          "name": "runtime",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "raw_run_events_owned_attempt": {
+          "name": "raw_run_events_owned_attempt",
+          "tableFrom": "raw_run_events",
+          "tableTo": "run_attempts",
+          "columnsFrom": [
+            "tenant_id",
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "raw_run_events_sequence": {
+          "name": "raw_run_events_sequence",
+          "columns": [
+            "tenant_id",
+            "attempt_id",
+            "sequence"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "raw_run_events_bounds": {
+          "name": "raw_run_events_bounds",
+          "value": "\"raw_run_events\".\"sequence\" > 0 AND octet_length(\"raw_run_events\".\"payload\"::text) <= 8192\n    AND length(\"raw_run_events\".\"event_type\") BETWEEN 1 AND 80 AND \"raw_run_events\".\"runtime\" IN ('openai_agents','codex')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.run_attempts": {
+      "name": "run_attempts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_number": {
+          "name": "attempt_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "el_capitan_attempt_id": {
+          "name": "el_capitan_attempt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fencing_token": {
+          "name": "fencing_token",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "worker_id": {
+          "name": "worker_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'RUNNING'"
+        },
+        "usage": {
+          "name": "usage",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_raw_event_sequence": {
+          "name": "next_raw_event_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "attempts_owned_run": {
+          "name": "attempts_owned_run",
+          "tableFrom": "run_attempts",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "attempts_run_identity": {
+          "name": "attempts_run_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ]
+        },
+        "attempts_tenant_identity": {
+          "name": "attempts_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        },
+        "attempts_run_ordinal": {
+          "name": "attempts_run_ordinal",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "attempt_number"
+          ]
+        },
+        "attempts_tenant_engine_attempt": {
+          "name": "attempts_tenant_engine_attempt",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "el_capitan_attempt_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "attempts_identity_positive": {
+          "name": "attempts_identity_positive",
+          "value": "\"run_attempts\".\"attempt_number\" > 0 AND \"run_attempts\".\"fencing_token\" > 0\n    AND \"run_attempts\".\"next_raw_event_sequence\" > 0"
+        },
+        "attempts_status_valid": {
+          "name": "attempts_status_valid",
+          "value": "\"run_attempts\".\"status\" IN ('RUNNING','SUCCEEDED','FAILED','ABANDONED')"
+        },
+        "attempts_terminal_shape": {
+          "name": "attempts_terminal_shape",
+          "value": "(\"run_attempts\".\"status\" = 'RUNNING') = (\"run_attempts\".\"completed_at\" IS NULL)\n    AND (\"run_attempts\".\"status\" = 'FAILED') = (\"run_attempts\".\"error\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.run_events": {
+      "name": "run_events",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "run_events_owned_run": {
+          "name": "run_events_owned_run",
+          "tableFrom": "run_events",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "run_events_owned_attempt": {
+          "name": "run_events_owned_attempt",
+          "tableFrom": "run_events",
+          "tableTo": "run_attempts",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "run_events_sequence": {
+          "name": "run_events_sequence",
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "sequence"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "run_events_bounds": {
+          "name": "run_events_bounds",
+          "value": "\"run_events\".\"sequence\" > 0 AND octet_length(\"run_events\".\"payload\"::text) <= 8192"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.runs": {
+      "name": "runs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'QUEUED'"
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "session_sequence": {
+          "name": "session_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runtime_context": {
+          "name": "runtime_context",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pinned_graph": {
+          "name": "pinned_graph",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entry_node_id": {
+          "name": "entry_node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_node_id": {
+          "name": "final_node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output": {
+          "name": "output",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active_attempt_id": {
+          "name": "active_attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "el_capitan_task_id": {
+          "name": "el_capitan_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "el_capitan_terminal_status": {
+          "name": "el_capitan_terminal_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "el_capitan_workflow_run_id": {
+          "name": "el_capitan_workflow_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_event_sequence": {
+          "name": "next_event_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "error": {
+          "name": "error",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "runs_session_queue": {
+          "name": "runs_session_queue",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "session_sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"runs\".\"session_id\" IS NOT NULL AND \"runs\".\"status\" = 'QUEUED' AND \"runs\".\"entry_node_id\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "runs_unconfirmed_bound_scan": {
+          "name": "runs_unconfirmed_bound_scan",
+          "columns": [
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\n    \"runs\".\"el_capitan_task_id\" IS NOT NULL AND \"runs\".\"el_capitan_terminal_status\" IS NULL\n  ",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "runs_tenant_id_tenants_id_fk": {
+          "name": "runs_tenant_id_tenants_id_fk",
+          "tableFrom": "runs",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "runs_owned_session": {
+          "name": "runs_owned_session",
+          "tableFrom": "runs",
+          "tableTo": "sessions",
+          "columnsFrom": [
+            "tenant_id",
+            "session_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "runs_owned_subject": {
+          "name": "runs_owned_subject",
+          "tableFrom": "runs",
+          "tableTo": "subjects",
+          "columnsFrom": [
+            "tenant_id",
+            "subject_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "runs_owned_active_attempt": {
+          "name": "runs_owned_active_attempt",
+          "tableFrom": "runs",
+          "tableTo": "run_attempts",
+          "columnsFrom": [
+            "tenant_id",
+            "id",
+            "active_attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "runs_tenant_identity": {
+          "name": "runs_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        },
+        "runs_session_identity": {
+          "name": "runs_session_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "session_id",
+            "id"
+          ]
+        },
+        "runs_session_sequence": {
+          "name": "runs_session_sequence",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "session_id",
+            "session_sequence"
+          ]
+        },
+        "runs_tenant_key": {
+          "name": "runs_tenant_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "idempotency_key"
+          ]
+        },
+        "runs_tenant_task": {
+          "name": "runs_tenant_task",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "el_capitan_task_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "runs_graph_owner": {
+          "name": "runs_graph_owner",
+          "value": "\n    (\"runs\".\"session_id\" IS NULL AND \"runs\".\"session_sequence\" IS NULL\n      AND \"runs\".\"pinned_graph\" IS NOT NULL AND \"runs\".\"entry_node_id\" IS NOT NULL)\n    OR (\"runs\".\"session_id\" IS NOT NULL AND \"runs\".\"session_sequence\" IS NOT NULL AND \"runs\".\"session_sequence\" > 0\n      AND \"runs\".\"pinned_graph\" IS NULL AND (\"runs\".\"entry_node_id\" IS NOT NULL OR \"runs\".\"status\" IN ('QUEUED','FAILED')))\n  "
+        },
+        "runs_context_shape": {
+          "name": "runs_context_shape",
+          "value": "\n    (\"runs\".\"session_id\" IS NOT NULL AND \"runs\".\"status\" = 'SUCCEEDED') = (\"runs\".\"runtime_context\" IS NOT NULL)\n    AND (\"runs\".\"runtime_context\" IS NULL OR jsonb_typeof(\"runs\".\"runtime_context\") = 'object')\n  "
+        },
+        "runs_source_valid": {
+          "name": "runs_source_valid",
+          "value": "\n    (\"runs\".\"source\" = 'api' AND \"runs\".\"idempotency_key\" IS NOT NULL AND \"runs\".\"request_hash\" IS NOT NULL\n      AND \"runs\".\"el_capitan_workflow_run_id\" IS NULL)\n    OR (\"runs\".\"source\" = 'el_capitan' AND \"runs\".\"idempotency_key\" IS NULL AND \"runs\".\"request_hash\" IS NULL\n      AND \"runs\".\"el_capitan_task_id\" IS NOT NULL)\n  "
+        },
+        "runs_status_valid": {
+          "name": "runs_status_valid",
+          "value": "\"runs\".\"status\" IN ('QUEUED','RUNNING','RETRYING','SUCCEEDED','FAILED')"
+        },
+        "runs_terminal_shape": {
+          "name": "runs_terminal_shape",
+          "value": "\n    (\"runs\".\"status\" IN ('SUCCEEDED','FAILED')) = (\"runs\".\"completed_at\" IS NOT NULL)\n    AND (\"runs\".\"status\" = 'SUCCEEDED') = (\"runs\".\"final_node_id\" IS NOT NULL AND \"runs\".\"output\" IS NOT NULL)\n    AND (\"runs\".\"status\" = 'FAILED') = (\"runs\".\"error\" IS NOT NULL)\n  "
+        },
+        "runs_event_sequence_positive": {
+          "name": "runs_event_sequence_positive",
+          "value": "\"runs\".\"next_event_sequence\" > 0"
+        },
+        "runs_engine_terminal_status_valid": {
+          "name": "runs_engine_terminal_status_valid",
+          "value": "\n    \"runs\".\"el_capitan_terminal_status\" IS NULL OR\n    (\"runs\".\"el_capitan_task_id\" IS NOT NULL AND \"runs\".\"el_capitan_terminal_status\" IN ('succeeded','failed','skipped'))\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pinned_graph": {
+          "name": "pinned_graph",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entry_node_id": {
+          "name": "entry_node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_active_node_id": {
+          "name": "last_active_node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "continuation_policy": {
+          "name": "continuation_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'entry_agent'"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'OPEN'"
+        },
+        "active_run_id": {
+          "name": "active_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_by_run_id": {
+          "name": "paused_by_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_run_sequence": {
+          "name": "next_run_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_tenant_id_tenants_id_fk": {
+          "name": "sessions_tenant_id_tenants_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_owned_subject": {
+          "name": "sessions_owned_subject",
+          "tableFrom": "sessions",
+          "tableTo": "subjects",
+          "columnsFrom": [
+            "tenant_id",
+            "subject_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_owned_active_run": {
+          "name": "sessions_owned_active_run",
+          "tableFrom": "sessions",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "tenant_id",
+            "id",
+            "active_run_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "session_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "sessions_owned_paused_run": {
+          "name": "sessions_owned_paused_run",
+          "tableFrom": "sessions",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "tenant_id",
+            "id",
+            "paused_by_run_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "session_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sessions_tenant_identity": {
+          "name": "sessions_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sessions_sequence_positive": {
+          "name": "sessions_sequence_positive",
+          "value": "\"sessions\".\"next_run_sequence\" > 0"
+        },
+        "sessions_policy_valid": {
+          "name": "sessions_policy_valid",
+          "value": "\"sessions\".\"continuation_policy\" IN ('entry_agent','last_active')"
+        },
+        "sessions_status_valid": {
+          "name": "sessions_status_valid",
+          "value": "\n    (\"sessions\".\"status\" = 'OPEN' AND \"sessions\".\"paused_by_run_id\" IS NULL)\n    OR (\"sessions\".\"status\" = 'PAUSED' AND \"sessions\".\"active_run_id\" IS NULL AND \"sessions\".\"paused_by_run_id\" IS NOT NULL)\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.subjects": {
+      "name": "subjects",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_ref": {
+          "name": "external_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "subjects_tenant_id_tenants_id_fk": {
+          "name": "subjects_tenant_id_tenants_id_fk",
+          "tableFrom": "subjects",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "subjects_tenant_external_ref": {
+          "name": "subjects_tenant_external_ref",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "external_ref"
+          ]
+        },
+        "subjects_tenant_identity": {
+          "name": "subjects_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "subjects_external_ref_valid": {
+          "name": "subjects_external_ref_valid",
+          "value": "length(btrim(\"subjects\".\"external_ref\")) BETWEEN 1 AND 256"
+        },
+        "subjects_status_valid": {
+          "name": "subjects_status_valid",
+          "value": "\"subjects\".\"status\" IN ('active', 'disabled')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tenant_api_keys": {
+      "name": "tenant_api_keys",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_digest": {
+          "name": "key_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "tenant_api_keys_tenant_id": {
+          "name": "tenant_api_keys_tenant_id",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tenant_api_keys_tenant_id_tenants_id_fk": {
+          "name": "tenant_api_keys_tenant_id_tenants_id_fk",
+          "tableFrom": "tenant_api_keys",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tenant_api_keys_key_digest_unique": {
+          "name": "tenant_api_keys_key_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key_digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tenant_api_keys_digest_valid": {
+          "name": "tenant_api_keys_digest_valid",
+          "value": "\"tenant_api_keys\".\"key_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "tenant_api_keys_label_valid": {
+          "name": "tenant_api_keys_label_valid",
+          "value": "length(btrim(\"tenant_api_keys\".\"label\")) BETWEEN 1 AND 120"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tenant_mappings": {
+      "name": "tenant_mappings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_product": {
+          "name": "target_product",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_tenant_id": {
+          "name": "target_tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "configuration": {
+          "name": "configuration",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encrypted_credentials": {
+          "name": "encrypted_credentials",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encryption_key_id": {
+          "name": "encryption_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tenant_mappings_tenant_id_tenants_id_fk": {
+          "name": "tenant_mappings_tenant_id_tenants_id_fk",
+          "tableFrom": "tenant_mappings",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tenant_mappings_tenant_product_unique": {
+          "name": "tenant_mappings_tenant_product_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "target_product"
+          ]
+        },
+        "tenant_mappings_product_target_unique": {
+          "name": "tenant_mappings_product_target_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "target_product",
+            "target_tenant_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tenant_mappings_product_valid": {
+          "name": "tenant_mappings_product_valid",
+          "value": "\"tenant_mappings\".\"target_product\" IN ('el_capitan')"
+        },
+        "tenant_mappings_target_valid": {
+          "name": "tenant_mappings_target_valid",
+          "value": "length(\"tenant_mappings\".\"target_tenant_id\") BETWEEN 1 AND 128"
+        },
+        "tenant_mappings_status_valid": {
+          "name": "tenant_mappings_status_valid",
+          "value": "\"tenant_mappings\".\"status\" IN ('active', 'disabled')"
+        },
+        "tenant_mappings_revision_positive": {
+          "name": "tenant_mappings_revision_positive",
+          "value": "\"tenant_mappings\".\"revision\" > 0"
+        },
+        "tenant_mappings_configuration_valid": {
+          "name": "tenant_mappings_configuration_valid",
+          "value": "jsonb_typeof(\"tenant_mappings\".\"configuration\") = 'object'\n    AND octet_length(\"tenant_mappings\".\"configuration\"::text) <= 8192"
+        },
+        "tenant_mappings_credentials_valid": {
+          "name": "tenant_mappings_credentials_valid",
+          "value": "length(\"tenant_mappings\".\"encrypted_credentials\") BETWEEN 1 AND 8192\n    AND length(\"tenant_mappings\".\"encryption_key_id\") BETWEEN 1 AND 64"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tenant_provisionings": {
+      "name": "tenant_provisionings",
+      "schema": "",
+      "columns": {
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_fingerprint": {
+          "name": "request_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fingerprint_key_id": {
+          "name": "fingerprint_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "initial_key_id": {
+          "name": "initial_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tenant_provisionings_tenant_id_tenants_id_fk": {
+          "name": "tenant_provisionings_tenant_id_tenants_id_fk",
+          "tableFrom": "tenant_provisionings",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tenant_provisionings_initial_key_id_tenant_api_keys_id_fk": {
+          "name": "tenant_provisionings_initial_key_id_tenant_api_keys_id_fk",
+          "tableFrom": "tenant_provisionings",
+          "tableTo": "tenant_api_keys",
+          "columnsFrom": [
+            "initial_key_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tenant_provisionings_tenant_id_unique": {
+          "name": "tenant_provisionings_tenant_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tenant_provisionings_key_valid": {
+          "name": "tenant_provisionings_key_valid",
+          "value": "\"tenant_provisionings\".\"idempotency_key\" ~ '^[!-~]{1,128}$'"
+        },
+        "tenant_provisionings_fingerprint_valid": {
+          "name": "tenant_provisionings_fingerprint_valid",
+          "value": "\"tenant_provisionings\".\"request_fingerprint\" ~ '^[0-9a-f]{64}$'\n    AND length(\"tenant_provisionings\".\"fingerprint_key_id\") BETWEEN 1 AND 64"
+        },
+        "tenant_provisionings_completion_valid": {
+          "name": "tenant_provisionings_completion_valid",
+          "value": "(\"tenant_provisionings\".\"completed_at\" IS NULL) = (\"tenant_provisionings\".\"initial_key_id\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tenants": {
+      "name": "tenants",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'customer'"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "limits": {
+          "name": "limits",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "retention_policy": {
+          "name": "retention_policy",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "tenants_one_platform": {
+          "name": "tenants_one_platform",
+          "columns": [
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"tenants\".\"kind\" = 'platform'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "tenants_kind_valid": {
+          "name": "tenants_kind_valid",
+          "value": "\"tenants\".\"kind\" IN ('customer', 'platform')"
+        },
+        "tenants_name_nonempty": {
+          "name": "tenants_name_nonempty",
+          "value": "\"tenants\".\"name\" ~ '[^[:space:]]'"
+        },
+        "tenants_status_valid": {
+          "name": "tenants_status_valid",
+          "value": "\"tenants\".\"status\" IN ('provisioning', 'active', 'suspended')"
+        },
+        "tenants_limits_object": {
+          "name": "tenants_limits_object",
+          "value": "jsonb_typeof(\"tenants\".\"limits\") = 'object'"
+        },
+        "tenants_retention_policy_object": {
+          "name": "tenants_retention_policy_object",
+          "value": "jsonb_typeof(\"tenants\".\"retention_policy\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tool_invocations": {
+      "name": "tool_invocations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output": {
+          "name": "output",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'STARTED'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_id": {
+          "name": "tool_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "server_id": {
+          "name": "server_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "call_id": {
+          "name": "call_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_safety": {
+          "name": "retry_safety",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_of": {
+          "name": "retry_of",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "binding_hash": {
+          "name": "binding_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tool_invocation_parent": {
+          "name": "tool_invocation_parent",
+          "tableFrom": "tool_invocations",
+          "tableTo": "agent_invocations",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "parent_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tool_invocation_tool": {
+          "name": "tool_invocation_tool",
+          "tableFrom": "tool_invocations",
+          "tableTo": "tools",
+          "columnsFrom": [
+            "tenant_id",
+            "tool_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tool_invocation_server": {
+          "name": "tool_invocation_server",
+          "tableFrom": "tool_invocations",
+          "tableTo": "mcp_servers",
+          "columnsFrom": [
+            "tenant_id",
+            "server_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tool_invocation_retry": {
+          "name": "tool_invocation_retry",
+          "tableFrom": "tool_invocations",
+          "tableTo": "tool_invocations",
+          "columnsFrom": [
+            "tenant_id",
+            "run_id",
+            "retry_of"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tool_invocation_identity": {
+          "name": "tool_invocation_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "attempt_id",
+            "id"
+          ]
+        },
+        "tool_invocation_operation": {
+          "name": "tool_invocation_operation",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "run_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tool_invocation_identity_shape": {
+          "name": "tool_invocation_identity_shape",
+          "value": "(\"tool_invocations\".\"tool_id\" IS NULL) = (\"tool_invocations\".\"server_id\" IS NULL)\n    AND (\"tool_invocations\".\"retry_of\" IS NULL OR \"tool_invocations\".\"operation_id\" = \"tool_invocations\".\"retry_of\")\n    AND (\"tool_invocations\".\"operation_id\" IS NULL OR \"tool_invocations\".\"operation_id\" = coalesce(\"tool_invocations\".\"retry_of\", \"tool_invocations\".\"id\"))"
+        },
+        "tool_invocation_status": {
+          "name": "tool_invocation_status",
+          "value": "\"tool_invocations\".\"status\" IN ('STARTED','COMPLETED','FAILED','UNKNOWN')\n    AND (\"tool_invocations\".\"status\" = 'STARTED') = (\"tool_invocations\".\"completed_at\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tools": {
+      "name": "tools",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mcp_server_id": {
+          "name": "mcp_server_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "native_name": {
+          "name": "native_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_schema": {
+          "name": "input_schema",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output_schema": {
+          "name": "output_schema",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_safety": {
+          "name": "retry_safety",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
+        "idempotency_key_supported": {
+          "name": "idempotency_key_supported",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "available": {
+          "name": "available",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "tools_list": {
+          "name": "tools_list",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tools_tenant_id_tenants_id_fk": {
+          "name": "tools_tenant_id_tenants_id_fk",
+          "tableFrom": "tools",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tools_mcp_server_tenant_fk": {
+          "name": "tools_mcp_server_tenant_fk",
+          "tableFrom": "tools",
+          "tableTo": "mcp_servers",
+          "columnsFrom": [
+            "tenant_id",
+            "mcp_server_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tools_tenant_identity": {
+          "name": "tools_tenant_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        },
+        "tools_server_native_name": {
+          "name": "tools_server_native_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "mcp_server_id",
+            "native_name"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tools_type_valid": {
+          "name": "tools_type_valid",
+          "value": "(\"tools\".\"type\" = 'mcp' AND \"tools\".\"mcp_server_id\" IS NOT NULL)\n    OR (\"tools\".\"type\" = 'built_in' AND \"tools\".\"mcp_server_id\" IS NULL)"
+        },
+        "tools_retry_safety_valid": {
+          "name": "tools_retry_safety_valid",
+          "value": "\"tools\".\"retry_safety\" IN ('read_only', 'idempotent', 'non_idempotent', 'unknown')"
+        },
+        "tools_idempotency_key_valid": {
+          "name": "tools_idempotency_key_valid",
+          "value": "NOT \"tools\".\"idempotency_key_supported\" OR \"tools\".\"type\" = 'mcp'"
+        },
+        "tools_input_schema_object": {
+          "name": "tools_input_schema_object",
+          "value": "jsonb_typeof(\"tools\".\"input_schema\") = 'object'"
+        },
+        "tools_output_schema_object": {
+          "name": "tools_output_schema_object",
+          "value": "\"tools\".\"output_schema\" IS NULL OR jsonb_typeof(\"tools\".\"output_schema\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

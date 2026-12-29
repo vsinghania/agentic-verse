@@ -29,11 +29,11 @@ export class ControlPlaneDependencies {
   constructor(database: Database) {
     const transactions = database.transactions;
     const tenant_repository = new TenantRepository(transactions, transactions);
-    this.tenant_service = new TenantService(tenant_repository);
+    this.tenant_service = new TenantService(tenant_repository, transactions);
     this.tenant_lock = tenant_repository;
 
     const tool_repository = new ToolRepository(transactions, transactions);
-    this.tool_service = new ToolService(tool_repository);
+    this.tool_service = new ToolService(tool_repository, this.tenant_lock, transactions);
     // Server and tool rows reconcile in one transaction, so the server repository writes the tool catalogue directly.
     this.mcp_server_repository = new McpServerRepository(transactions, transactions, tool_repository);
     this.mcp_egress_origin_repository = new McpEgressOriginRepository(transactions);

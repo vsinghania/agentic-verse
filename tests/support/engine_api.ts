@@ -14,12 +14,23 @@ type Reply = { status: number; body?: unknown };
 export const DEFINITION_IDS = { v1: 'definition-v1', v2: 'definition-v2' } as const;
 export const CONTENT_HASHES = { v1: 'a'.repeat(64), v2: 'b'.repeat(64) } as const;
 
+interface EngineTenant {
+  id: string;
+  status: 'active' | 'suspended';
+}
+
 /** Serves the engine's public HTTP contract to the real SDK. Broker delivery belongs to the real transport suite. */
 export class EngineApi {
   readonly lookups: string[] = [];
   readonly registrations: { worker_id: string; capabilities: unknown[] }[] = [];
   onLookup: (version: string) => Promise<Reply | undefined> | Reply | undefined = () => undefined;
   onRegister: () => Promise<Reply> | Reply = () => ({ status: 401 });
+  /** Runs before each identity request. A returned reply replaces the usual one. */
+  onIdentity: (request: IncomingMessage) => Promise<Reply | undefined> | Reply | undefined = () => undefined;
+  /** Runs before each definition is stored. A returned reply replaces the usual one. */
+  onDefinition: () => Promise<Reply | undefined> | Reply | undefined = () => undefined;
+  /** The tenant that owns each API key. Every tenant has its own definition version IDs. */
+  readonly tenants = new Map<string, EngineTenant>();
   private readonly definitions = new Map<string, unknown>();
 
   private constructor(readonly endpoint: string) {}
@@ -71,30 +82,40 @@ export class EngineApi {
 
   private async route(request: IncomingMessage): Promise<Reply> {
     const url = request.url ?? '';
+    const tenant = this.tenants.get(request.headers.authorization?.replace('Bearer ', '') ?? '');
+    if (url === '/v1/tenants/me') {
+      return await this.onIdentity(request) ?? (tenant ? { status: 200, body: tenant } : { status: 401 });
+    }
     if (url === '/v1/workers/register') {
       this.registrations.push(JSON.parse(await this.readBody(request)));
       return this.onRegister();
     }
     if (request.method === 'POST' && url === '/v1/task-definitions') {
-      return this.saveDefinition(JSON.parse(await this.readBody(request)), String(request.headers['idempotency-key']));
+      const definition = JSON.parse(await this.readBody(request));
+      const reply = await this.onDefinition();
+      return reply ?? this.saveDefinition(definition, String(request.headers['idempotency-key']), tenant);
     }
     const version = /\/versions\/(\d+)/.exec(url)?.[1] ?? '';
     this.lookups.push(version);
-    return await this.onLookup(version) ?? { status: 200, body: this.definitions.get(version) };
+    return await this.onLookup(version) ?? { status: 200, body: this.definitions.get(`${tenant?.id ?? ''}:${version}`) };
   }
 
-  private saveDefinition(definition: Omit<RegisterTaskDefinitionRequest, 'idempotency_key'>, key: string): Reply {
+  private saveDefinition(
+    definition: Omit<RegisterTaskDefinitionRequest, 'idempotency_key'>,
+    key: string,
+    tenant: EngineTenant | undefined,
+  ): Reply {
     const version = key.endsWith(':v2') ? 'v2' : 'v1';
     const stored = {
       ...definition,
-      id: DEFINITION_IDS[version],
+      id: tenant ? `${tenant.id}-${version}` : DEFINITION_IDS[version],
       task_definition_id: 'definition',
       scope: 'tenant',
       version: Number(version.slice(1)),
       content_hash: CONTENT_HASHES[version],
       created_at: '2026-01-01T00:00:00Z',
     };
-    this.definitions.set(version.slice(1), stored);
+    this.definitions.set(`${tenant?.id ?? ''}:${version.slice(1)}`, stored);
     return { status: 201, body: stored };
   }
 

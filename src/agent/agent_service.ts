@@ -24,7 +24,7 @@ export class AgentService implements AgentServiceInterface, AgentGraphPinning {
 
   @Transactional((service: AgentService) => service.transactions)
   async createAgent(context: TenantContext, input: AgentCreate) {
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const version_id = Id.generate();
     const agent = await this.repository.createAgent({
       id: Id.generate(),
@@ -46,7 +46,7 @@ export class AgentService implements AgentServiceInterface, AgentGraphPinning {
 
   @Transactional((service: AgentService) => service.transactions)
   async publishVersion(context: TenantContext, agent_id: string, config: AgentConfig) {
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const selection = new AgentVersionSelection(this.repository);
     await selection.requireActiveAgent(context.tenant_id, agent_id);
     const version = await this.repository.createVersion({
@@ -76,7 +76,7 @@ export class AgentService implements AgentServiceInterface, AgentGraphPinning {
 
   @Transactional((service: AgentService) => service.transactions)
   async updateAgent(context: TenantContext, id: string, patch: AgentUpdate) {
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const updated = await this.repository.updateAgent(context.tenant_id, id, patch);
     if (!updated) {
       throw new NotFoundError();
@@ -118,7 +118,7 @@ export class AgentService implements AgentServiceInterface, AgentGraphPinning {
     if (context.kind !== 'customer') {
       throw new ForbiddenError();
     }
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const selection = new AgentVersionSelection(this.repository);
     const agent = await selection.requireActiveAgent(context.tenant_id, id);
     const imports = new GlobalAgentImport(this.repository, selection, context.tenant_id);
@@ -135,7 +135,7 @@ export class AgentService implements AgentServiceInterface, AgentGraphPinning {
 
   @Transactional((service: AgentService) => service.transactions)
   private async pinGraphWithTenantLock(context: TenantIdentity, selector: AgentSelector) {
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     return this.pinAgentGraph(context, selector);
   }
 

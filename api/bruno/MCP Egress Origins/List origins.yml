@@ -5,10 +5,10 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/v1/mcp-egress-origins?limit=100"
+  url: "{{baseUrl}}/v1/admin/mcp-egress-origins?limit=100"
   headers:
     - name: Authorization
-      value: "Bearer {{platformApiKey}}"
+      value: "Bearer {{operatorApiKey}}"
 
 runtime:
   scripts:

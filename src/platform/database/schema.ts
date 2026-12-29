@@ -1,5 +1,7 @@
 export { tenants } from '../../tenant/repositories/tenant.schema.js';
 export { tenant_api_keys } from '../../tenant/repositories/tenant_api_key.schema.js';
+export { operator_api_keys } from '../../operator/repositories/operator_api_key.schema.js';
+export { tenant_provisionings } from '../../tenant_provisioning/repositories/tenant_provisioning.schema.js';
 export { tenant_mappings } from '../../tenant_mapping/repositories/tenant_mapping.schema.js';
 export { subjects } from '../../subject/repositories/subject.schema.js';
 export { credentials } from '../../credential/repositories/credential.schema.js';

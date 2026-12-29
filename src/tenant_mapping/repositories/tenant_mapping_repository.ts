@@ -46,7 +46,7 @@ export class TenantMappingRepository implements TenantMappingRepositoryInterface
     const [row] = await this.connections.getConnection().select({
       tenant_id: tenants.id,
       kind: tenants.kind,
-      tenant_status: tenants.status,
+      status: tenants.status,
       mapping_status: tenant_mappings.status,
       revision: tenant_mappings.revision,
     }).from(tenant_mappings).innerJoin(tenants, eq(tenants.id, tenant_mappings.tenant_id)).where(and(
@@ -57,10 +57,9 @@ export class TenantMappingRepository implements TenantMappingRepositoryInterface
       return undefined;
     }
     const { tenant_id, kind, revision } = row;
-    const is_active_customer = row.tenant_status === 'active' && kind === 'customer';
     return {
       mapping_active: row.mapping_status === 'active',
-      tenant: is_active_customer ? { tenant_id, kind } : undefined,
+      tenant: this.isReady(row) ? { tenant_id, kind } : undefined,
       revision,
     };
   }
@@ -107,6 +106,10 @@ export class TenantMappingRepository implements TenantMappingRepositoryInterface
     mapping: typeof tenant_mappings.$inferSelect,
     tenant: typeof tenants.$inferSelect,
   ): TenantMappingRecord {
-    return { ...mapping, tenant_active: tenant.status === 'active' && tenant.kind === 'customer' };
+    return { ...mapping, tenant_ready: this.isReady(tenant) };
+  }
+
+  private isReady(tenant: Pick<typeof tenants.$inferSelect, 'kind' | 'status'>): boolean {
+    return tenant.kind === 'customer' && tenant.status !== 'provisioning';
   }
 }

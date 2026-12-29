@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { PinnedGraph } from '../agent/agent.types.js';
 import type { AgentGraphPinning } from '../agent/agent_service_interface.js';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/app_error.js';
+import { ConflictError, ForbiddenError, NotFoundError, TenantSuspendedError, ValidationError } from '../lib/app_error.js';
 import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import { Id } from '../lib/id.js';
 import type { JsonValue } from '../lib/json.types.js';
@@ -43,7 +43,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
   @Transactional((service: RunService) => service.transactions)
   async createRun(context: TenantIdentity, input: RunCreate, key: string) {
     this.requireCustomerTenant(context);
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const request_hash = this.hashRequest(input);
     const existing = await this.run_repository.findRunByKey(context.tenant_id, key);
     if (existing) {
@@ -65,7 +65,7 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
     resumed_run_id?: string,
   ) {
     this.requireCustomerTenant(context);
-    await this.tenant_lock.acquire(context.tenant_id);
+    const tenant_status = await this.tenant_lock.acquire(context.tenant_id);
     const registered = await this.run_repository.findRunByTask(context.tenant_id, task_id);
     if (resumed_run_id !== undefined && registered?.run.id !== resumed_run_id) {
       throw new ConflictError('Resume does not identify a registered run');
@@ -76,6 +76,10 @@ export class RunService implements RunServiceInterface, ExternalRunAdmission, Se
         throw new ConflictError('Session admission has not been reserved');
       }
       return this.admitExternalTurn(context.tenant_id, registered.run);
+    }
+    // A registered run was accepted earlier and settles. This task would create a new one.
+    if (tenant_status !== 'active') {
+      throw new TenantSuspendedError();
     }
     const run = await this.persistRun(context, input, {
       source: 'el_capitan',

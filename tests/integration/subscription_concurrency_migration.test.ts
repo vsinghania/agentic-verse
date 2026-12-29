@@ -191,7 +191,7 @@ test('the upgrade renames the setting once, keeps everything else and can be rol
   assert.equal(JSON.parse(listed.stdout)[2].configuration.concurrency_per_subscription, 6);
 
   // Neither the migration command nor the statement itself changes a migrated database again.
-  await migrate(database_url);
+  await upgrade();
   await client.query(await readFile(`drizzle/${MIGRATION}.sql`, 'utf8'));
   assert.deepEqual(await readRows(), after);
   assert.equal(await countMigrations(), 14);
@@ -211,10 +211,14 @@ test('the upgrade renames the setting once, keeps everything else and can be rol
   assert.deepEqual(await readRuns(), later_runs);
   await assert.rejects(rollBack(), /not the latest applied migration/);
 
-  await migrate(database_url);
+  await upgrade();
   assert.equal(await countMigrations(), 14);
   assert.equal((await requireRow(standalone)).configuration.concurrency_per_subscription, 2);
   assert.ok((await mapping_service.loadMappings()).every((entry) => entry.mapping));
+
+  // Later migrations build on this one, so it can no longer be reversed on its own.
+  await migrate(database_url);
+  await assert.rejects(rollBack(), /not the latest applied migration/);
 });
 
 test('the upgrade refuses more than 32 slots until the previous release frees some', { timeout: 60_000 }, async (context) => {

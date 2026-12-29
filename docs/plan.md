@@ -23,7 +23,7 @@ On Node 22.24.0 and PostgreSQL 18.7, GitHub Actions passed a clean install, Type
 
 ## M1 implementation and verification
 
-M1 implements the nine-table control plane and the internal graph resolver. The [control-plane guide](m1_control_plane.md) documents tenant provisioning, credentials, discovery, graph selection and the HTTP contract.
+M1 implements the nine-table control plane and the internal graph resolver. The [control-plane guide](m1_control_plane.md) documents credentials, discovery, graph selection and the HTTP contract.
 
 The M1 verification suite covers clean installation, upgrades from M0 and initial M1, migration reapplication, tenant isolation, paginated SDK discovery, stale refresh races, concurrent publication and import, compiled startup and graceful shutdown, and trace isolation and exporter redaction. The unit suite also checks dependency boundaries across production TypeScript. See the [M1 pull request](https://github.com/vsinghania/agentic-verse/pull/2) for exact-head CI and local test results.
 
@@ -37,24 +37,24 @@ The [execution guide](m3_execution.md) covers the worker, SDK evidence, migratio
 
 ## M4 implementation and verification
 
-The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. The current pins are El Capitan SDK 0.4.0 and engine v0.3.0 on schema 14. The deadline test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
+The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. The current pins are El Capitan SDK 0.5.0 and engine v0.5.0 on schema 15. The deadline test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
 
 ## Checkpoint after M4
 
-AgenticVerse is at an engineering checkpoint after M4 on El Capitan SDK 0.3.0 and engine v0.3.0, schema 14. M0–M4 are implemented. The checkpoint adds no features. It bounds schema validator state, fails standalone runs that have no result after engine success, moves attempt finalization into the service layer, and applies one raw event limit per attempt. AgenticVerse has since moved to SDK 0.4.0 with [capacity per subscription](tenant_mappings.md#capacity). The [architecture](architecture.md#checkpoint-after-m4) summarizes the checkpoint changes and the [M2 guide](m2_execution.md#ownership-and-recovery) covers older rows.
+AgenticVerse is at an engineering checkpoint after M4 on El Capitan SDK 0.3.0 and engine v0.3.0, schema 14. M0–M4 are implemented. The checkpoint adds no features. It bounds schema validator state, fails standalone runs that have no result after engine success, moves attempt finalization into the service layer, and applies one raw event limit per attempt. AgenticVerse has since moved to SDK 0.4.0 with [capacity per subscription](tenant_mappings.md#capacity), and to SDK 0.5.0 with [tenant provisioning over HTTP](tenant_administration.md). The [architecture](architecture.md#checkpoint-after-m4) summarizes the checkpoint changes and the [M2 guide](m2_execution.md#ownership-and-recovery) covers older rows.
 
 The unit suite checks that repeated MCP schema loads retain nothing. The PostgreSQL suites cover reconciliation races and rollback, attempt finalization, the raw event limit and streams that exceed it. The real engine suite adds a task that succeeds without a local result.
 
 M5 is parked. Artifact Vault and Dark are the next priorities, and both live outside this repository. The following work is deferred.
 
-- Dark integration: tenant provisioning and [El Capitan mappings](tenant_mappings.md) use operator commands today. Mappings are stored with encrypted credentials, and running roles follow their changes. Dark will still need privileged idempotent product provisioning over an API and admission that depends on readiness. Dark provisions only the products a tenant is entitled to. Settle the tenant identity relationship when the integration starts.
+- Dark integration: operators can [provision and suspend tenants](tenant_administration.md) over an idempotent HTTP API. Dark will still need admission that depends on readiness. Dark provisions only the products a tenant is entitled to. Settle the tenant identity relationship when the integration starts.
 - Run cancellation by users, which needs semantics compatible with El Capitan.
 - Credential provisioning again after revocation, which needs a binding policy decision.
 - Run filtering and additional inspection fields and timestamps for Dark.
 
 ## Early integration risk checks
 
-- El Capitan: validate idempotent submission, stable task/attempt/fence identity, permanent failure, exact suspension/resume, cancellation and tenant-specific worker credentials. Current SDK supports one authenticated tenant per worker instance. Determine mapping/provisioning and bounded instance ownership before claiming one deployment supports arbitrary tenants.
+- El Capitan: validate idempotent submission, stable task/attempt/fence identity, permanent failure, exact suspension/resume, cancellation and tenant-specific worker credentials. The SDK supports one authenticated tenant per worker instance, so one process serves at most the [mapped tenants that fit its slots](tenant_mappings.md#capacity).
 - Codex: prove durable thread data/workspace restoration and attempt isolation, not merely thread ID persistence. SDK-native tool/model telemetry may differ; do not promise unsupported guarantees.
 - OpenAI Agents: validate nested-run correlation, hook ordering, model-call visibility and awaited managed tool interception against pinned SDK.
 - Shared products: independently released contracts, verified caller context and artifact IDs, not shared tables or unverified versions.

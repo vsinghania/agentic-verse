@@ -25,7 +25,7 @@ export class SessionService implements SessionServiceInterface, SessionAdmission
     if (context.kind !== 'customer') {
       throw new ForbiddenError('Sessions require a customer tenant');
     }
-    await this.tenant_lock.acquire(context.tenant_id);
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const subject = input.subject_external_ref === undefined
       ? undefined
       : await this.subjects.resolveSubject(context, input.subject_external_ref);
@@ -53,6 +53,7 @@ export class SessionService implements SessionServiceInterface, SessionAdmission
 
   @Transactional((service: SessionService) => service.transactions)
   async resumeSession(context: TenantIdentity, id: string) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const session = await this.lockSession({ tenant_id: context.tenant_id, id });
     if (session.status === 'PAUSED') {
       await this.sessions.reopen(session);

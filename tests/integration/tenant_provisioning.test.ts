@@ -1,0 +1,354 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { test } from 'node:test';
+
+import { eq, sql } from 'drizzle-orm';
+import { version as uuidVersion } from 'uuid';
+
+import { tenant_api_keys } from '../../src/tenant/repositories/tenant_api_key.schema.js';
+import { tenants } from '../../src/tenant/repositories/tenant.schema.js';
+import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_mapping.schema.js';
+import { tenant_provisionings } from '../../src/tenant_provisioning/repositories/tenant_provisioning.schema.js';
+import { createGate } from '../support/gate.js';
+import { createMappingService } from '../support/mappings.js';
+import { setupProvisioning } from '../support/provisioning.js';
+
+type Fixture = Awaited<ReturnType<typeof setupProvisioning>>;
+
+const PRIVATE_VALUES = /private-|amqps:|wfe-tenant-|broker\.example|avk_|avo_/;
+
+/** The state after a failed attempt: one incomplete tenant and nothing that could be used. */
+async function requireIncomplete({ database: { db } }: Fixture, tenant_count = 1): Promise<void> {
+  const rows = await db.select().from(tenants);
+  assert.deepEqual(rows.map((tenant) => tenant.status), Array.from({ length: tenant_count }, () => 'provisioning'));
+  assert.equal(await db.$count(tenant_api_keys), 0);
+  assert.equal(await db.$count(tenant_mappings), 0);
+  assert.deepEqual((await db.select().from(tenant_provisionings)).map((row) => row.completed_at),
+    Array.from({ length: tenant_count }, () => null));
+}
+
+test('one request provisions a usable tenant, and a replay returns it without its key', { timeout: 30_000 }, async (context) => {
+  const fixture = await setupProvisioning(context);
+  const { administer, createRequest, database, engine, env, output, provisionOverHttp, request } = fixture;
+  const body = { ...createRequest('Acme'), initial_api_key: { label: 'Backend' } };
+  const created = await provisionOverHttp(body, 'acme', 201);
+  assert.deepEqual(created, {
+    tenant: { ...created.tenant, name: 'Acme', kind: 'customer', status: 'active' },
+    api_key: { id: created.api_key.id, key: created.api_key.key },
+    tenant_mapping: {
+      id: created.tenant_mapping.id,
+      target_product: 'el_capitan',
+      target_tenant_id: 'engine-acme',
+      status: 'active',
+      revision: '1',
+    },
+  });
+  assert.deepEqual([created.tenant.id, created.api_key.id, created.tenant_mapping.id].map(uuidVersion), [7, 7, 7]);
+
+  const auth = { api_key: created.api_key.key };
+  const { items: [key] } = await request('/v1/api-keys', 200, auth);
+  assert.deepEqual([key.id, key.label], [created.api_key.id, 'Backend']);
+
+  // Both definitions were registered in the engine tenant and pinned.
+  const [entry] = await createMappingService(database, env).loadMappings();
+  assert.equal(entry?.tenant_id, created.tenant.id);
+  assert.equal(entry?.mapping?.definition_version_id, 'engine-acme-v1');
+  assert.equal(entry?.mapping?.session_definition?.definition_version_id, 'engine-acme-v2');
+  assert.deepEqual(entry?.mapping?.credentials, { endpoint: engine.endpoint, api_key: 'private-key-Acme' });
+
+  // A replay needs no engine.
+  engine.onIdentity = () => assert.fail('A completed request called the engine');
+  const replay = await provisionOverHttp(body, 'acme', 200);
+  assert.deepEqual(replay, { ...created, api_key: { id: created.api_key.id } });
+  assert.deepEqual(await administer(`/tenants/${created.tenant.id}`, 200), {
+    ...created.tenant, tenant_mapping: created.tenant_mapping,
+  });
+
+  // It describes the tenant as it is now, and revoking the first key does not lose the record.
+  await administer(`/tenants/${created.tenant.id}`, 200, { method: 'PATCH', body: { status: 'suspended' } });
+  await administer(`/tenants/${created.tenant.id}/api-keys/${created.api_key.id}/revoke`, 200, { method: 'POST' });
+  const later = await provisionOverHttp(body, 'acme', 200);
+  assert.deepEqual([later.tenant.status, later.api_key], ['suspended', { id: created.api_key.id }]);
+
+  assert.doesNotMatch(JSON.stringify([replay, later]) + output(), PRIVATE_VALUES);
+  const { rows } = await database.db.execute(sql`
+    SELECT (SELECT json_agg(p) FROM tenant_provisionings p) AS provisionings, (SELECT json_agg(m) FROM tenant_mappings m) AS mappings
+  `);
+  assert.doesNotMatch(JSON.stringify(rows), PRIVATE_VALUES);
+});
+
+test('an idempotency key belongs to one request, whichever operator sends it', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, operators, provisionOverHttp, request } = await setupProvisioning(context);
+  const body = createRequest('Acme');
+  const { el_capitan } = body;
+  const created = await provisionOverHttp(body, 'acme', 201);
+
+  const changes = [
+    { ...body, name: 'Other' },
+    { ...body, initial_api_key: { label: 'Other' } },
+    { ...body, el_capitan: { ...el_capitan, api_key: 'private-key-other' } },
+    { ...body, el_capitan: { ...el_capitan, broker_url: el_capitan.broker_url.replace('private-broker', 'private-changed') } },
+    { ...body, el_capitan: { ...el_capitan, concurrency_per_subscription: 2 } },
+  ];
+  for (const change of changes) {
+    const { error } = await provisionOverHttp(change, 'acme', 409);
+    assert.doesNotMatch(error.message, PRIVATE_VALUES);
+  }
+  // Defaults that are written out describe the same request.
+  await provisionOverHttp({ ...body, initial_api_key: { label: 'Initial key' } }, 'acme', 200);
+
+  const replacement = await operators.issueKey({ label: 'Replacement operator' });
+  const replay = await request('/v1/admin/tenants', 200, {
+    api_key: replacement.api_key, body, headers: { 'Idempotency-Key': 'acme' },
+  });
+  assert.equal(replay.tenant.id, created.tenant.id);
+  assert.equal(await database.db.$count(tenants), 1);
+});
+
+test('invalid input creates nothing and no error repeats a value', { timeout: 30_000 }, async (context) => {
+  const { administer, createRequest, database, engine, output, provisionOverHttp } = await setupProvisioning(context);
+  engine.onIdentity = () => assert.fail('An invalid request called the engine');
+  const body = createRequest('Acme');
+  const { el_capitan } = body;
+  const invalid = [
+    {},
+    { ...body, name: ' ' },
+    { ...body, status: 'active' },
+    { ...body, tenant_id: 'private-tenant' },
+    { ...body, el_capitan: { ...el_capitan, api_key: 'private key' } },
+    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqp://worker:private-broker@broker.example/' } },
+    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqps://broker.example/private-path' } },
+    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqps://wfe-tenant-engine-other.a1:private-broker@broker.example/' } },
+    { ...body, el_capitan: { ...el_capitan, endpoint: 'https://private-engine.example' } },
+    { ...body, el_capitan: { ...el_capitan, endpoint: `${el_capitan.endpoint}/private-path` } },
+    { ...body, el_capitan: { ...el_capitan, endpoint: 'http://private-remote.example' } },
+    { ...body, el_capitan: { ...el_capitan, concurrency_per_subscription: 9 } },
+    { ...body, el_capitan: { ...el_capitan, definition_version_id: 'private-definition' } },
+  ];
+  for (const input of invalid) {
+    const { error } = await provisionOverHttp(input, 'invalid', 400);
+    assert.equal(error.code, 'invalid_input');
+    assert.doesNotMatch(JSON.stringify(error), PRIVATE_VALUES);
+  }
+  await administer('/tenants', 400, { body });
+  await provisionOverHttp(body, 'has space', 400);
+  assert.equal(await database.db.$count(tenants), 0);
+  assert.equal(await database.db.$count(tenant_provisionings), 0);
+  assert.doesNotMatch(output(), PRIVATE_VALUES);
+});
+
+test('provisioning is unavailable until the deployment allows an engine and has a key', { timeout: 30_000 }, async (context) => {
+  await context.test('no allowed engine', async (subtest) => {
+    const { createRequest, provisionOverHttp, database } = await setupProvisioning(subtest, { EL_CAPITAN_ALLOWED_ENDPOINTS: '' });
+    const { error } = await provisionOverHttp(createRequest('Acme'), 'acme', 503);
+    assert.match(error.message, /EL_CAPITAN_ALLOWED_ENDPOINTS/);
+    assert.equal(await database.db.$count(tenants), 0);
+  });
+  await context.test('no encryption key', async (subtest) => {
+    const { createRequest, provisionOverHttp, database } = await setupProvisioning(subtest, { CREDENTIAL_ENCRYPTION_KEY: undefined });
+    await provisionOverHttp(createRequest('Acme'), 'acme', 503);
+    assert.equal(await database.db.$count(tenants), 0);
+  });
+});
+
+test('an engine failure leaves the tenant incomplete and the same request resumes it', { timeout: 30_000 }, async (context) => {
+  const fixture = await setupProvisioning(context);
+  const { administer, createRequest, engine, output, provisionOverHttp } = fixture;
+  const body = createRequest('Acme');
+  const engine_tenant = engine.tenants.get('private-key-Acme');
+  assert.ok(engine_tenant);
+
+  // Each failure ends one attempt. The status tells whether repeating the request can help.
+  const failures: [string, number, () => void][] = [
+    ['unreachable', 503, () => { engine.onIdentity = () => ({ status: 500 }); }],
+    ['redirected', 503, () => { engine.onIdentity = () => ({ status: 307 }); }],
+    ['malformed', 503, () => { engine.onIdentity = () => ({ status: 200, body: { id: 'engine-acme' } }); }],
+    ['unknown status', 503, () => { engine.onIdentity = () => ({ status: 200, body: { id: 'engine-acme', status: 'other' } }); }],
+    ['too old for the identity API', 503, () => { engine.onIdentity = () => ({ status: 404 }); }],
+    ['suspended', 503, () => { engine_tenant.status = 'suspended'; }],
+    ['key of another tenant', 409, () => { engine_tenant.id = 'engine-other'; }],
+    ['rejected key', 409, () => { engine.onIdentity = () => ({ status: 401 }); }],
+    ['definitions unavailable', 503, () => { engine.onDefinition = () => ({ status: 503 }); }],
+    ['different definition', 409, () => {
+      engine.onDefinition = () => ({ status: 409, body: { error: { code: 'idempotency_conflict', message: 'Conflict' } } });
+    }],
+  ];
+  for (const [name, status, arrange] of failures) {
+    arrange();
+    const { error } = await provisionOverHttp(body, 'acme', status);
+    assert.doesNotMatch(error.message, PRIVATE_VALUES, name);
+    await requireIncomplete(fixture);
+    engine.onIdentity = () => undefined;
+    engine.onDefinition = () => undefined;
+    Object.assign(engine_tenant, { id: 'engine-acme', status: 'active' });
+  }
+
+  // Only the original request completes the tenant.
+  const { items: [incomplete] } = await administer('/tenants', 200);
+  assert.deepEqual([incomplete.status, incomplete.tenant_mapping], ['provisioning', null]);
+  const path = `/tenants/${incomplete.id}`;
+  await administer(path, 409, { method: 'PATCH', body: { status: 'active' } });
+  await administer(path, 409, { method: 'PATCH', body: { status: 'suspended' } });
+  await administer(`${path}/api-keys`, 409, { body: { label: 'Early key' } });
+  await requireIncomplete(fixture);
+
+  const created = await provisionOverHttp(body, 'acme', 201);
+  assert.equal(created.tenant.id, incomplete.id);
+  assert.doesNotMatch(output(), PRIVATE_VALUES);
+});
+
+test('a key for another engine tenant never registers definitions there', { timeout: 30_000 }, async (context) => {
+  const { createRequest, engine, provisionOverHttp } = await setupProvisioning(context);
+  const body = createRequest('Acme');
+  createRequest('Other');
+  engine.onDefinition = () => assert.fail('Definitions were registered');
+  await provisionOverHttp({ ...body, el_capitan: { ...body.el_capitan, api_key: 'private-key-Other' } }, 'acme', 409);
+});
+
+test('concurrent requests create one tenant and one key, without locks during engine calls', { timeout: 30_000 }, async (context) => {
+  const { createRequest, base_url, database, engine, operators } = await setupProvisioning(context);
+  const body = createRequest('Acme');
+  const { api_key } = await operators.issueKey({ label: 'Concurrent operator' });
+  // Every request waits here at once, so anything still locked belongs to one that is calling the engine.
+  let arrived = 0;
+  let held: unknown;
+  const inspected = createGate();
+  context.after(() => inspected.resolve());
+  engine.onIdentity = async () => {
+    if (++arrived === 5) {
+      const { rows } = await database.db.execute(sql`
+        SELECT
+          (SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory' AND database = (
+            SELECT oid FROM pg_database WHERE datname = current_database()
+          )) AS advisory_locks,
+          (SELECT count(*)::int FROM pg_stat_activity
+            WHERE datname = current_database() AND state LIKE 'idle in transaction%') AS open_transactions
+      `);
+      held = rows[0];
+      inspected.resolve();
+    }
+    await inspected.promise;
+    return undefined;
+  };
+  const responses = await Promise.all(Array.from({ length: 5 }, async () => {
+    const response = await fetch(`${base_url}/v1/admin/tenants`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${api_key}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'acme' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() };
+  }));
+  assert.deepEqual(held, { advisory_locks: 0, open_transactions: 0 });
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 200, 200, 200, 201]);
+  assert.deepEqual(new Set(responses.map((response) => response.cache)), new Set(['no-store']));
+  assert.equal(new Set(responses.map((response) => response.body.tenant.id)).size, 1);
+  assert.equal(responses.filter((response) => response.body.api_key.key !== undefined).length, 1);
+  assert.equal(await database.db.$count(tenant_api_keys), 1);
+  assert.equal(await database.db.$count(tenant_mappings), 1);
+});
+
+test('a slow attempt cannot finish after a faster one', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, engine, provisionOverHttp } = await setupProvisioning(context);
+  const body = createRequest('Acme');
+  const arrived = createGate();
+  const released = createGate();
+  context.after(() => released.resolve());
+  let calls = 0;
+  engine.onIdentity = async () => {
+    if (++calls === 1) {
+      arrived.resolve();
+      await released.promise;
+    }
+    return undefined;
+  };
+  const slow = provisionOverHttp(body, 'acme', 200);
+  await arrived.promise;
+  const fast = await provisionOverHttp(body, 'acme', 201);
+  released.resolve();
+  assert.deepEqual(await slow, { ...fast, api_key: { id: fast.api_key.id } });
+  assert.equal(await database.db.$count(tenant_api_keys), 1);
+});
+
+test('a failed or abandoned commit publishes nothing and can be repeated', { timeout: 30_000 }, async (context) => {
+  const fixture = await setupProvisioning(context);
+  const { createRequest, base_url, database, engine, operators, provisionOverHttp } = fixture;
+  const body = createRequest('Acme');
+  await database.db.execute(sql`ALTER TABLE tenant_mappings ADD CONSTRAINT fixture_failure CHECK (false) NOT VALID`);
+  await provisionOverHttp(body, 'acme', 500);
+  await requireIncomplete(fixture);
+  await database.db.execute(sql`ALTER TABLE tenant_mappings DROP CONSTRAINT fixture_failure`);
+
+  // The key is shown once, so a caller that disconnects must not consume it.
+  const { api_key } = await operators.issueKey({ label: 'Disconnecting operator' });
+  const caller = new AbortController();
+  const abandoned = createGate();
+  engine.onIdentity = async (incoming) => {
+    caller.abort();
+    // The API gives up its own request to the engine once it sees the disconnect.
+    await once(incoming.socket, 'close');
+    abandoned.resolve();
+    return undefined;
+  };
+  await assert.rejects(fetch(`${base_url}/v1/admin/tenants`, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${api_key}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'acme' },
+    body: JSON.stringify(body),
+    signal: caller.signal,
+  }), { name: 'AbortError' });
+  await abandoned.promise;
+  await requireIncomplete(fixture);
+
+  engine.onIdentity = () => undefined;
+  assert.ok((await provisionOverHttp(body, 'acme', 201)).api_key.key);
+});
+
+test('a lost response is recovered with a new key and the old one is revoked', { timeout: 30_000 }, async (context) => {
+  const { administer, createRequest, provisionOverHttp, request } = await setupProvisioning(context);
+  const body = createRequest('Acme');
+  const lost = await provisionOverHttp(body, 'acme', 201);
+  const { tenant, api_key } = await provisionOverHttp(body, 'acme', 200);
+  assert.equal(api_key.key, undefined);
+
+  const replacement = await administer(`/tenants/${tenant.id}/api-keys`, 201, { body: { label: 'Replacement' } });
+  await administer(`/tenants/${tenant.id}/api-keys/${api_key.id}/revoke`, 200, { method: 'POST' });
+  await request('/v1/api-keys', 200, { api_key: replacement.api_key });
+  await request('/v1/api-keys', 401, { api_key: lost.api_key.key });
+});
+
+test('engine tenants, credentials and capacity stay exclusive in the final commit', { timeout: 30_000 }, async (context) => {
+  const fixture = await setupProvisioning(context);
+  const { administer, createRequest, database, provisionOverHttp } = fixture;
+  await provisionOverHttp(createRequest('Acme'), 'acme', 201);
+  await provisionOverHttp(createRequest('Acme'), 'duplicate', 409);
+  const { items } = await administer('/tenants', 200);
+  assert.deepEqual(items.map((tenant: { status: string }) => tenant.status), ['active', 'provisioning']);
+
+  // Each tenant uses both definitions, so one at 8 takes 16 of the 32 slots.
+  const large = createRequest('Large');
+  await provisionOverHttp({ ...large, el_capitan: { ...large.el_capitan, concurrency_per_subscription: 8 } }, 'large', 201);
+  const blocked = createRequest('Blocked');
+  const body = { ...blocked, el_capitan: { ...blocked.el_capitan, concurrency_per_subscription: 8 } };
+  const { error } = await provisionOverHttp(body, 'blocked', 409);
+  assert.match(error.message, /slots/);
+  assert.equal(await database.db.$count(tenant_mappings), 2);
+
+  // Nothing about the tenant has to change once there is room.
+  const [first] = items;
+  await administer(`/tenants/${first.id}/el-capitan-mapping/disable`, 200, { method: 'POST' });
+  await provisionOverHttp(body, 'blocked', 201);
+});
+
+test('a changed encryption key cannot compare requests, but completed tenants stay', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, provisionOverHttp } = await setupProvisioning(context, {
+    CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('base64url'),
+  });
+  const body = createRequest('Acme');
+  const { tenant } = await provisionOverHttp(body, 'acme', 201);
+  await database.db.update(tenant_provisionings).set({ fingerprint_key_id: 'previous' });
+  const { error } = await provisionOverHttp(body, 'acme', 409);
+  assert.match(error.message, /encryption key changed/);
+  const [stored] = await database.db.select().from(tenants).where(eq(tenants.id, tenant.id));
+  assert.equal(stored?.status, 'active');
+});

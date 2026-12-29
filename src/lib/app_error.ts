@@ -9,6 +9,7 @@ export type AppErrorCode =
   | 'invalid_input'
   | 'unauthenticated'
   | 'forbidden'
+  | 'tenant_suspended'
   | 'not_found'
   | 'conflict'
   | 'upstream_failure'
@@ -31,6 +32,13 @@ export class UnauthenticatedError extends AppError {
 export class ForbiddenError extends AppError {
   constructor(message = 'Operation is forbidden', options?: ErrorOptions) {
     super('forbidden', message, options);
+  }
+}
+
+/** The tenant's accepted work still settles. Only new work, changes and tenant requests are refused. */
+export class TenantSuspendedError extends AppError {
+  constructor(message = 'Tenant is suspended', options?: ErrorOptions) {
+    super('tenant_suspended', message, options);
   }
 }
 

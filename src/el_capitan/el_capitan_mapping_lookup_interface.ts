@@ -7,6 +7,6 @@ export interface ElCapitanMappingLookup {
    * Throws DatabaseUnavailableError when the set is unknown, which never means that it is empty.
    */
   loadMappings(): Promise<ElCapitanMappingEntry[]>;
-  /** Reads the current state of one mapping and its local tenant. Starting new remote work needs both to be active. */
+  /** Reads the current state of one mapping and its local tenant. Starting remote work needs both. */
   findAuthority(id: string): Promise<TenantMappingAuthority | undefined>;
 }

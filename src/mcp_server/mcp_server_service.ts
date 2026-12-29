@@ -1,9 +1,13 @@
 import type { CredentialResolver } from '../credential/credential_service_interface.js';
+import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/app_error.js';
+import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { TenantContext } from '../tenant/tenant.types.js';
+import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { ToolCatalogueReader } from '../tool/tool_service_interface.js';
+import type { DiscoveredTool } from '../tool/tool.types.js';
 import type { McpDiscoveryInterface, McpEndpointPolicy } from './mcp_discovery_interface.js';
 import type { McpAuthBinding, McpServerInput, McpServerPatch } from './mcp_server.types.js';
 import type { McpServerRepositoryInterface } from './repositories/mcp_server_repository_interface.js';
@@ -16,11 +20,13 @@ export class McpServerService implements McpServerServiceInterface {
     private readonly tools: ToolCatalogueReader,
     private readonly egress: McpEndpointPolicy,
     private readonly discovery: McpDiscoveryInterface,
+    private readonly tenant_lock: TenantLockInterface,
+    private readonly transactions: TransactionManagerInterface,
   ) {}
 
   async registerServer(context: TenantContext, input: McpServerInput) {
     const { connection, catalogue } = await this.discoverCatalogue(context, input);
-    return this.repository.createServer(context.tenant_id, connection, catalogue);
+    return this.storeServer(context, connection, catalogue);
   }
 
   async listServers(context: TenantContext, page: PageQuery) {
@@ -69,23 +75,44 @@ export class McpServerService implements McpServerServiceInterface {
 
   private async reconcileServer(context: TenantContext, id: string, revision: number, input: McpServerInput) {
     const { connection, catalogue } = await this.discoverCatalogue(context, input);
-    const updated = await this.repository.replaceCatalogue(context.tenant_id, id, revision, connection, catalogue);
+    const updated = await this.replaceCatalogue(context, id, revision, connection, catalogue);
     if (!updated) {
       throw new ConflictError('MCP server changed during discovery');
     }
     return updated;
   }
 
+  // Discovery ran outside a transaction and can take seconds, so the tenant is checked again with each write.
+  @Transactional((service: McpServerService) => service.transactions)
+  private async storeServer(context: TenantContext, connection: McpServerInput, catalogue: DiscoveredTool[]) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
+    return this.repository.createServer(context.tenant_id, connection, catalogue);
+  }
+
+  @Transactional((service: McpServerService) => service.transactions)
+  private async replaceCatalogue(
+    context: TenantContext,
+    id: string,
+    revision: number,
+    connection: McpServerInput,
+    catalogue: DiscoveredTool[],
+  ) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
+    return this.repository.replaceCatalogue(context.tenant_id, id, revision, connection, catalogue);
+  }
+
   private isMetadataOnly(patch: McpServerPatch): patch is McpServerPatch & { status?: 'disabled' | undefined } {
     return patch.endpoint_url === undefined && patch.auth === undefined && patch.status !== 'active';
   }
 
+  @Transactional((service: McpServerService) => service.transactions)
   private async updateMetadata(
     context: TenantContext,
     id: string,
     revision: number,
     patch: { name?: string | undefined; status?: 'disabled' | undefined },
   ) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const updated = await this.repository.updateMetadata(context.tenant_id, id, revision, patch.name, patch.status);
     if (!updated) {
       throw new ConflictError();

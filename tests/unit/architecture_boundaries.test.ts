@@ -153,6 +153,14 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
       'src/tenant_mapping/tenant_mapping_service.ts',
       "import type { ElCapitanMapping } from '../el_capitan/el_capitan.types.js';",
     ],
+    [
+      'src/web-server/middlewares/operator_auth.ts',
+      "import type { OperatorService } from '../../operator/operator_service.js';",
+    ],
+    [
+      'src/tenant_provisioning/tenant_provisioning_service.ts',
+      "import type { ElCapitanProvisioningService } from '../el_capitan/el_capitan_provisioning_service.js';",
+    ],
     ['src/coordinator/coordinator.ts', "import { ElCapitanClient } from '../el_capitan/adapters/el_capitan_client.js';"],
     ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
   ];

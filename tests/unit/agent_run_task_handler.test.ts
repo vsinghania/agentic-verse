@@ -10,7 +10,7 @@ import type { TaskClientInterface, TaskExecution, WorkerTask } from 'el-capitan-
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
-import { ConflictError, ForbiddenError, NotFoundError } from '../../src/lib/app_error.js';
+import { ConflictError, ForbiddenError, NotFoundError, TenantSuspendedError } from '../../src/lib/app_error.js';
 import { Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
 import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_execution_error.js';
@@ -266,7 +266,7 @@ test('a disabled mapping retires the worker but still runs the last allowed atte
   assert.equal((await handle({ ...v2, ...last_attempt, input: session })).kind, 'suspension');
 });
 
-test('a disabled tenant is refused, whether or not its mapping is active', async (context) => {
+test('a tenant without a usable mapping is refused, whether or not that mapping is active', async (context) => {
   const { behavior, rejectPermanently } = setup(context);
   behavior.tenant = undefined;
   for (const mapping_active of [true, false]) {
@@ -277,7 +277,9 @@ test('a disabled tenant is refused, whether or not its mapping is active', async
 
 test('only definitive domain errors become permanent and every span ends', async (context) => {
   const { exporter, behavior, calls, handle, rejectPermanently } = setup(context);
-  for (const error of [new ConflictError('conflict'), new NotFoundError(), new ForbiddenError('forbidden')]) {
+  for (const error of [
+    new ConflictError('conflict'), new NotFoundError(), new ForbiddenError('forbidden'), new TenantSuspendedError(),
+  ]) {
     behavior.admission_error = error;
     await rejectPermanently({ input: agent }, ['tenant', 'metadata', 'admit'], error);
   }
@@ -300,7 +302,7 @@ test('only definitive domain errors become permanent and every span ends', async
   assert.deepEqual(calls, []);
 
   const statuses = exporter.getFinishedSpans().map((span) => span.status.code);
-  assert.equal(statuses.length, 10);
-  assert.ok(statuses.slice(0, 9).every((status) => status === SpanStatusCode.ERROR));
-  assert.equal(statuses[9], SpanStatusCode.UNSET);
+  assert.equal(statuses.length, 11);
+  assert.ok(statuses.slice(0, 10).every((status) => status === SpanStatusCode.ERROR));
+  assert.equal(statuses[10], SpanStatusCode.UNSET);
 });

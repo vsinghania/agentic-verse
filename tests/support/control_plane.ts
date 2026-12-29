@@ -5,6 +5,7 @@ import { devNull } from 'node:os';
 import type { TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
+import { OperatorDependencies } from '../../src/bootstrap/operator_dependencies.js';
 import { Config } from '../../src/platform/config/config.js';
 import { Database } from '../../src/platform/database/database.js';
 import { Logging } from '../../src/platform/logging/logger.js';
@@ -30,7 +31,10 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
   const settings = Config.parse(env);
   const database = Database.create(settings.database);
   context.after(() => database.close());
-  const tenants = new TenantService(new TenantRepository(database.transactions, database.transactions));
+  const tenants = new TenantService(
+    new TenantRepository(database.transactions, database.transactions),
+    database.transactions,
+  );
   const base_url = await listenOnLoopback(context, new ApiBootstrap(database, settings).createApp());
 
   async function provision(kind: 'customer' | 'platform', name: string) {
@@ -75,12 +79,21 @@ export async function setupControlPlane(context: TestContext, config: NodeJS.Pro
     return body;
   }
 
-  let platform: ReturnType<typeof provision> | undefined;
+  const { operator_service: operators } = new OperatorDependencies(database);
+  let operator: ReturnType<typeof operators.issueKey> | undefined;
 
-  async function approveOrigin(origin: string) {
-    platform ??= provision('platform', 'Platform');
-    return request('/v1/mcp-egress-origins', 201, { api_key: (await platform).api_key, body: { origin } });
+  /** Sends a request to the admin API as one shared test operator. */
+  async function administer(path: string, status: number, options: Parameters<typeof request>[2] = {}) {
+    operator ??= operators.issueKey({ label: 'Test operator' });
+    return request(`/v1/admin${path}`, status, { api_key: (await operator).api_key, ...options });
   }
 
-  return { database, env, base_url, approveOrigin, output: () => lines.join(''), provision, provisionFromCli, request };
+  async function approveOrigin(origin: string) {
+    return administer('/mcp-egress-origins', 201, { body: { origin } });
+  }
+
+  return {
+    database, env, base_url, tenants, operators, administer, approveOrigin, output: () => lines.join(''),
+    provision, provisionFromCli, request,
+  };
 }

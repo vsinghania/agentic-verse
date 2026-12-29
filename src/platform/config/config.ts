@@ -4,6 +4,15 @@ import { z } from 'zod';
 const integerSetting = (minimum: number, maximum: number) =>
   z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(minimum).max(maximum));
 
+const MAX_ALLOWED_ENDPOINTS = 16;
+
+/** An HTTP(S) URL without credentials, query or fragment. */
+const isPlainHttpUrl = (value: string): boolean => {
+  const url = URL.parse(value);
+  return url !== null && (url.protocol === 'http:' || url.protocol === 'https:') &&
+    !url.username && !url.password && !url.search && !url.hash;
+};
+
 // Ignoring these would silently drop an operator's previous configuration during an upgrade.
 const RETIRED_SETTINGS = [
   {
@@ -36,6 +45,9 @@ const environment_schema = z.object({
     Buffer.from(value, 'base64url').toString('base64url') === value
   ).optional(),
   CREDENTIAL_ENCRYPTION_KEY_ID: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).default('local-v1'),
+  EL_CAPITAN_ALLOWED_ENDPOINTS: z.string().default('').transform((value) =>
+    value.split(',').map((endpoint) => endpoint.trim()).filter((endpoint) => endpoint.length > 0)
+  ).pipe(z.array(z.string().max(2048).refine(isPlainHttpUrl)).max(MAX_ALLOWED_ENDPOINTS)),
   TENANT_MAPPING_REFRESH_MS: integerSetting(100, 60_000).prefault('5000'),
   MCP_ALLOW_LOOPBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   OPENAI_API_KEY: z.string().min(1).max(512).regex(/^[!-~]+$/).optional(),
@@ -45,11 +57,7 @@ const environment_schema = z.object({
   DB_CONNECT_TIMEOUT_MS: integerSetting(1, 10_000).prefault('1000'),
   DB_QUERY_TIMEOUT_MS: integerSetting(1, 10_000).prefault('1000'),
   OTEL_SERVICE_NAME: z.string().regex(/^[a-zA-Z0-9_.-]{1,100}$/).default('agenticverse'),
-  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.string().max(2048).refine((value) => {
-    const url = URL.parse(value);
-    return url !== null && (url.protocol === 'http:' || url.protocol === 'https:') &&
-      !url.username && !url.password && !url.search && !url.hash;
-  }).optional(),
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.string().max(2048).refine(isPlainHttpUrl).optional(),
   SHUTDOWN_TIMEOUT_MS: integerSetting(1, 60_000).prefault('10000'),
 });
 
@@ -85,6 +93,8 @@ export interface AppConfig {
   }>;
   readonly credential_encryption: Readonly<{ key: string; key_id: string }> | undefined;
   readonly tenant_mappings: Readonly<{ refresh_ms: number }>;
+  /** The engines that operators may connect tenants to over HTTP. */
+  readonly el_capitan: Readonly<{ allowed_endpoints: readonly string[] }>;
   readonly tracing: TracingConfig;
   readonly openai_api_key: string | undefined;
 }
@@ -100,8 +110,8 @@ export class Config {
 
     const result = environment_schema.safeParse(env);
     if (!result.success) {
-      const fields = result.error.issues.map((issue) => issue.path.join('.'));
-      throw new InvalidConfigurationError(fields);
+      const fields = new Set(result.error.issues.map((issue) => String(issue.path[0])));
+      throw new InvalidConfigurationError(Array.from(fields));
     }
 
     const values = result.data;
@@ -127,6 +137,7 @@ export class Config {
         key_id: values.CREDENTIAL_ENCRYPTION_KEY_ID,
       },
       tenant_mappings: { refresh_ms: values.TENANT_MAPPING_REFRESH_MS },
+      el_capitan: { allowed_endpoints: values.EL_CAPITAN_ALLOWED_ENDPOINTS },
       tracing: {
         service_name: values.OTEL_SERVICE_NAME,
         endpoint: values.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,

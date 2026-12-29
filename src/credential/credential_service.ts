@@ -1,10 +1,13 @@
+import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import { Id } from '../lib/id.js';
 import { Pagination } from '../lib/pagination.js';
 import type { PageQuery } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../lib/app_error.js';
 import type { CredentialCipher } from './credential_cipher.js';
+import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { SubjectServiceInterface } from '../subject/subject_service_interface.js';
 import type { TenantContext, TenantIdentity } from '../tenant/tenant.types.js';
+import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { CredentialRepositoryInterface } from './repositories/credential_repository_interface.js';
 import type { CredentialBinding, CredentialInput, CredentialRotation } from './credential.types.js';
 import type { CredentialResolver, CredentialServiceInterface } from './credential_service_interface.js';
@@ -24,9 +27,13 @@ export class CredentialService implements CredentialServiceInterface, Credential
     private readonly repository: CredentialRepositoryInterface,
     private readonly subjects: SubjectServiceInterface,
     private readonly cipher: CredentialCipher | undefined,
+    private readonly tenant_lock: TenantLockInterface,
+    private readonly transactions: TransactionManagerInterface,
   ) {}
 
+  @Transactional((service: CredentialService) => service.transactions)
   async createCredential(context: TenantContext, input: CredentialInput) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const cipher = this.requireCipher();
     this.validateExpiration(input.expires_at);
     const subject = input.subject_external_ref === undefined
@@ -64,7 +71,9 @@ export class CredentialService implements CredentialServiceInterface, Credential
     return credential;
   }
 
+  @Transactional((service: CredentialService) => service.transactions)
   async rotateCredential(context: TenantContext, id: string, input: CredentialRotation) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const credential = await this.getCredential(context, id);
     this.validateExpiration(input.expires_at);
     const identity = { ...credential, tenant_id: context.tenant_id };
@@ -78,7 +87,9 @@ export class CredentialService implements CredentialServiceInterface, Credential
     return rotated;
   }
 
+  @Transactional((service: CredentialService) => service.transactions)
   async revokeCredential(context: TenantContext, id: string) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     const revoked = await this.repository.revokeCredential(context.tenant_id, id);
     if (!revoked) {
       throw new NotFoundError();

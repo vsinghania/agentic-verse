@@ -5,10 +5,10 @@ info:
 
 http:
   method: PATCH
-  url: "{{baseUrl}}/v1/mcp-egress-origins/{{mcpOriginId}}"
+  url: "{{baseUrl}}/v1/admin/mcp-egress-origins/{{mcpOriginId}}"
   headers:
     - name: Authorization
-      value: "Bearer {{platformApiKey}}"
+      value: "Bearer {{operatorApiKey}}"
     - name: Content-Type
       value: "application/json"
   body:

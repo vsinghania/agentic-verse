@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 import { ServiceUnavailableError } from '../lib/app_error.js';
 
@@ -21,6 +21,12 @@ export class CredentialCipher {
       encryption_key_id: this.key_id,
       encrypted_secret: Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url'),
     };
+  }
+
+  /** A keyed digest for comparing secret-bearing values. Nobody without the key can test a guess against it. */
+  fingerprint(value: string, purpose: string): { digest: string; key_id: string } {
+    const key = Buffer.from(hkdfSync('sha256', this.key, Buffer.alloc(0), purpose, 32));
+    return { digest: createHmac('sha256', key).update(value).digest('hex'), key_id: this.key_id };
   }
 
   decrypt(encrypted_secret: string, key_id: string, identity: string): string {

@@ -4,7 +4,7 @@ import { ValidationError } from '../lib/app_error.js';
 import type { JsonValue } from '../lib/json.types.js';
 import { InvalidConfigurationError } from '../platform/config/config.js';
 import type {
-  ElCapitanCredentials, ElCapitanMappingSettings, MappingCredentialsInput, MappingUpdateInput,
+  ElCapitanConnection, ElCapitanCredentials, ElCapitanMappingSettings, MappingCredentialsInput, MappingUpdateInput,
 } from './el_capitan.types.js';
 
 export const MAX_MAPPING_INPUT_BYTES = 48 * 1024;
@@ -33,21 +33,31 @@ const session_definition = z.strictObject({
   ...definition,
   suspension_timeout_ms: z.int().min(1).max(9_223_372_036_854).optional(),
 }).optional();
-const concurrency_per_subscription = z.int().min(1).max(8);
+export const concurrency_per_subscription = z.int().min(1).max(8);
 // Its replacement counts differently, so the retired name is reported and never read as an alias.
 const RETIRED_CONCURRENCY_FIELD = 'concurrency';
+const el_capitan_tenant_id = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/);
+
+export const el_capitan_connection = z.strictObject({
+  tenant_id: el_capitan_tenant_id,
+  endpoint,
+  // The SDK's own rule. Checking it here refuses the request before a tenant is reserved.
+  api_key: z.string().regex(/^[!-~]{1,256}$/),
+  broker_url,
+  concurrency_per_subscription: concurrency_per_subscription.default(1),
+}) satisfies z.ZodType<ElCapitanConnection>;
 
 const mapping_settings = z.strictObject({
   session_definition,
   tenant_id: z.uuid(),
-  el_capitan_tenant_id: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/),
+  el_capitan_tenant_id,
   ...definition,
   credentials,
   broker_url,
   concurrency_per_subscription: concurrency_per_subscription.default(1),
 }) satisfies z.ZodType<ElCapitanMappingSettings>;
 
-const mapping_credentials = z.strictObject({ api_key, broker_url }) satisfies z.ZodType<MappingCredentialsInput>;
+export const mapping_credentials = z.strictObject({ api_key, broker_url }) satisfies z.ZodType<MappingCredentialsInput>;
 const mapping_update = z.strictObject({
   concurrency_per_subscription: concurrency_per_subscription.optional(),
   session_definition,

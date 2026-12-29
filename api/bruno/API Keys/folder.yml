@@ -8,5 +8,5 @@ request: {}
 docs:
   content: |-
     Run in order. The sequence issues a temporary key, uses it, and revokes only that key.
-    Tenants are provisioned with the `tenant:provision` CLI, not over HTTP.
+    Operators create tenants with **Tenant Administration**.
   type: text/markdown

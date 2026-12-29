@@ -25,7 +25,10 @@ async function main(): Promise<void> {
   Logging.configure('silent');
   const database = Database.create(config.database);
   try {
-    const tenants = new TenantService(new TenantRepository(database.transactions, database.transactions));
+    const tenants = new TenantService(
+      new TenantRepository(database.transactions, database.transactions),
+      database.transactions,
+    );
     const result = await tenants.provisionTenant(name, parsed.data);
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {

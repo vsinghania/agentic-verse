@@ -1,0 +1,52 @@
+info:
+  name: Replay provisioning
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Idempotency-Key
+      value: "{{provisioningKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{provisionedTenantName}}",
+        "initial_api_key": {
+          "label": "Bruno initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{elCapitanTenantId}}",
+          "endpoint": "{{elCapitanEndpoint}}",
+          "api_key": "{{elCapitanApiKey}}",
+          "broker_url": "{{elCapitanBrokerUrl}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("The finished tenant is returned without its key", function () {
+          expect(res.getStatus()).to.equal(200);
+          expect(res.getBody().tenant.id).to.equal(bru.interpolate("{{provisionedTenantId}}"));
+          expect(res.getBody().api_key.id).to.equal(bru.interpolate("{{provisionedKeyId}}"));
+          expect(res.getBody().api_key).to.not.have.property("key");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  If the first response was lost, issue a new key and revoke `api_key.id`.

@@ -56,13 +56,15 @@ export class WorkerBootstrap {
   }
 
   createToolProvider(): ManagedToolInterface {
-    const { tool_service, subject_service, mcp_server_repository, mcp_egress_origin_repository } =
+    const { tool_service, subject_service, tenant_lock, mcp_server_repository, mcp_egress_origin_repository } =
       this.control_plane_dependencies;
     const { credential_encryption: encryption, mcp } = this.app_config;
     const credential_service = new CredentialService(
       new CredentialRepository(this.database.transactions),
       subject_service,
       encryption && new CredentialCipher(encryption.key, encryption.key_id),
+      tenant_lock,
+      this.database.transactions,
     );
     return new McpToolProvider(
       tool_service,

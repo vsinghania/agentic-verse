@@ -16,7 +16,7 @@ import { tools } from '../../src/tool/repositories/tool.schema.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { mockTool, startMockMcp } from '../support/mock_mcp.js';
 
-const origins_path = '/v1/mcp-egress-origins';
+const origins_path = '/mcp-egress-origins';
 const keyed_schema = {
   type: 'object',
   properties: { input: { type: 'string' }, idempotency_key: { type: 'string' } },
@@ -27,55 +27,58 @@ function keyedTool(name = 'write', inputSchema: object = keyed_schema) {
   return { name, description: name, inputSchema };
 }
 
-test('only the platform tenant manages the exact, paginated origin registry', { timeout: 30_000 }, async (context) => {
-  const { request, provision } = await setupControlPlane(context);
+test('only an operator manages the exact, paginated origin registry', { timeout: 30_000 }, async (context) => {
+  const { administer, request, provision } = await setupControlPlane(context);
   const platform = { api_key: (await provision('platform', 'Platform')).api_key };
   const customer = { api_key: (await provision('customer', 'Customer')).api_key };
-  assert.deepEqual(await request(origins_path, 200, platform), { items: [], next_cursor: null });
+  assert.deepEqual(await administer(origins_path, 200), { items: [], next_cursor: null });
 
-  const first = await request(origins_path, 201, { ...platform, body: { origin: 'https://one.example' } });
+  const first = await administer(origins_path, 201, { body: { origin: 'https://one.example' } });
   assert.equal(uuidVersion(first.id), 7);
   assert.deepEqual([first.origin, first.enabled], ['https://one.example', true]);
-  const second = await request(origins_path, 201, { ...platform, body: { origin: 'https://one.example:8443' } });
+  const second = await administer(origins_path, 201, { body: { origin: 'https://one.example:8443' } });
 
-  await request(origins_path, 401);
-  await request(origins_path, 403, customer);
-  await request(origins_path, 403, { ...customer, body: { origin: 'https://two.example' } });
-  await request(`${origins_path}/${first.id}`, 403, { ...customer, method: 'PATCH', body: { enabled: false } });
+  // Only an operator approves origins. The platform tenant no longer does, and the former path is gone.
+  await request(`/v1/admin${origins_path}`, 401);
+  for (const tenant of [platform, customer]) {
+    await request(`/v1/admin${origins_path}`, 401, tenant);
+    await request(`/v1/admin${origins_path}`, 401, { ...tenant, body: { origin: 'https://two.example' } });
+    await request(`/v1/admin${origins_path}/${first.id}`, 401, { ...tenant, method: 'PATCH', body: { enabled: false } });
+    await request(`/v1${origins_path}`, 404, tenant);
+  }
 
-  const disabled = await request(`${origins_path}/${first.id}`, 200, { ...platform, method: 'PATCH', body: { enabled: false } });
+  const disabled = await administer(`${origins_path}/${first.id}`, 200, { method: 'PATCH', body: { enabled: false } });
   assert.deepEqual(disabled, { ...first, enabled: false, updated_at: disabled.updated_at });
-  await request(origins_path, 409, { ...platform, body: { origin: first.origin } });
-  await request(origins_path, 409, { ...platform, body: { origin: second.origin } });
-  const page = await request(`${origins_path}?limit=1`, 200, platform);
+  await administer(origins_path, 409, { body: { origin: first.origin } });
+  await administer(origins_path, 409, { body: { origin: second.origin } });
+  const page = await administer(`${origins_path}?limit=1`, 200);
   assert.deepEqual(page, { items: [disabled], next_cursor: first.id });
-  const rest = await request(`${origins_path}?limit=1&after=${page.next_cursor}`, 200, platform);
+  const rest = await administer(`${origins_path}?limit=1&after=${page.next_cursor}`, 200);
   assert.deepEqual(rest, { items: [second], next_cursor: null });
-  const enabled = await request(`${origins_path}/${first.id}`, 200, { ...platform, method: 'PATCH', body: { enabled: true } });
+  const enabled = await administer(`${origins_path}/${first.id}`, 200, { method: 'PATCH', body: { enabled: true } });
   assert.equal(enabled.enabled, true);
 
-  await request(`${origins_path}/${randomUUID()}`, 404, { ...platform, method: 'PATCH', body: { enabled: true } });
+  await administer(`${origins_path}/${randomUUID()}`, 404, { method: 'PATCH', body: { enabled: true } });
   for (const body of [{}, { enabled: 'true' }, { enabled: true, origin: 'https://two.example' }]) {
-    await request(`${origins_path}/${first.id}`, 400, { ...platform, method: 'PATCH', body });
+    await administer(`${origins_path}/${first.id}`, 400, { method: 'PATCH', body });
   }
   for (const origin of [
     'https://*.example', 'https://two.example/mcp', 'https://two.example/', 'https://user:secret@two.example',
     'https://two.example?a=b', 'https://two.example#a', 'http://two.example', 'http://127.0.0.1:5000',
   ]) {
-    await request(origins_path, 400, { ...platform, body: { origin } });
+    await administer(origins_path, 400, { body: { origin } });
   }
-  assert.equal((await request(origins_path, 200, platform)).items.length, 2);
+  assert.equal((await administer(origins_path, 200)).items.length, 2);
 });
 
 test('production rejects a persisted loopback approval', { timeout: 30_000 }, async (context) => {
   const remote = await startMockMcp(context);
-  const { request, provision, database } = await setupControlPlane(context, {
+  const { administer, request, provision, database } = await setupControlPlane(context, {
     NODE_ENV: 'production',
     MCP_ALLOW_LOOPBACK: 'true',
   });
-  const platform = { api_key: (await provision('platform', 'Platform')).api_key };
   const customer = { api_key: (await provision('customer', 'Customer')).api_key };
-  await request(origins_path, 400, { ...platform, body: { origin: remote.origin } });
+  await administer(origins_path, 400, { body: { origin: remote.origin } });
   await database.db.insert(mcp_egress_origins).values({ origin: remote.origin });
   await request('/v1/mcp-servers', 400, { ...customer, body: { name: 'Loopback', endpoint_url: remote.endpoint } });
   assert.equal(remote.requests, 0);

@@ -1,0 +1,64 @@
+info:
+  name: Provision tenant
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Idempotency-Key
+      value: "{{provisioningKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "{{provisionedTenantName}}",
+        "initial_api_key": {
+          "label": "Bruno initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{elCapitanTenantId}}",
+          "endpoint": "{{elCapitanEndpoint}}",
+          "api_key": "{{elCapitanApiKey}}",
+          "broker_url": "{{elCapitanBrokerUrl}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200 || res.getStatus() === 201) {
+          bru.setVar("provisionedTenantId", res.getBody().tenant.id);
+          bru.setVar("provisionedKeyId", res.getBody().api_key.id);
+        }
+        if (res.getStatus() === 201) {
+          bru.setVar("provisionedTenantKey", res.getBody().api_key.key);
+        }
+    - type: tests
+      code: |-
+        test("The tenant is ready", function () {
+          expect(res.getStatus()).to.equal(201);
+          expect(res.getBody().tenant.status).to.equal("active");
+          expect(res.getBody().tenant_mapping.status).to.equal("active");
+          // Compare a boolean so a failure never prints the key.
+          expect(/^avk_[A-Za-z0-9_-]{43}$/.test(res.getBody().api_key.key)).to.equal(true);
+          expect(res.getHeader("cache-control")).to.equal("no-store");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  Repeat it after a timeout or a 5xx. The same `provisioningKey` and body continue the same tenant.
+  Change `provisioningKey` for another tenant. An El Capitan tenant can be connected only once.
