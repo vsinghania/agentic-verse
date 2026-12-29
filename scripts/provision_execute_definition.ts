@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { ElCapitanClient } from '../src/el_capitan/adapters/el_capitan_client.js';
 import { AgentRunTaskDefinition } from '../src/el_capitan/adapters/agent_run_task_definition.js';
 import { ElCapitanInput } from '../src/el_capitan/el_capitan.schemas.js';
+import { InvalidConfigurationError } from '../src/platform/config/config.js';
 
 try {
   dotenv.config({ quiet: true });
@@ -21,6 +22,8 @@ try {
   // Errors and causes from SDK configuration and transport can contain connection details.
   const status = typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
     ? ` (HTTP ${error.status})` : '';
-  process.stderr.write(`El Capitan execute definition setup failed${status}\n`);
+  process.stderr.write(error instanceof InvalidConfigurationError
+    ? `${error.message}\n`
+    : `El Capitan execute definition setup failed${status}\n`);
   process.exitCode = 1;
 }

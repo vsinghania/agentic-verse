@@ -30,7 +30,7 @@ export interface ElCapitanMapping extends ElCapitanMappingSettings {
   revision: bigint;
 }
 
-export type MappingFailure = 'configuration_invalid' | 'credentials_unavailable';
+export type MappingFailure = 'configuration_invalid' | 'credentials_unavailable' | 'transport_not_allowed';
 
 export type ElCapitanMappingEntry = {
   id: string;

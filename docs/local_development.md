@@ -1,18 +1,19 @@
 # Local development
 
-Use Node 22.24.0 from `.nvmrc` with npm 10 or newer. AgenticVerse supports Node 22.12 through the end of the Node 22 release line. Docker Compose runs PostgreSQL 18.7 on loopback with a named data volume. The API starts with only its database configuration and local npm dependencies.
+Use Node 22.24.0 from `.nvmrc` with npm 10 or newer. AgenticVerse supports Node 22.12 through the end of the Node 22 release line. This guide runs the processes on the host and only PostgreSQL 18.7 in Docker, on loopback with a named data volume. To run everything in containers, see [local deployment](local_deployment.md). The API starts with only its database configuration and local npm dependencies.
 
 ## Start the API
 
 ```sh
-cp .env.example .env
-docker compose up -d --wait
+make env infra-up
 npm ci
 npm run db:migrate
 npm run dev
 ```
 
-Compose waits for the PostgreSQL health check. Change `POSTGRES_PORT` and the port in `DATABASE_URL` together if the default port is in use. Use an existing `.env` if one is already configured. The example values are for local development.
+`make env` creates `.env` with a new encryption key and keeps an existing file. `make infra-up` waits for the PostgreSQL health check. Change `POSTGRES_PORT` and the port in `DATABASE_URL` together if the default port is in use. The example values are for local development.
+
+Both guides use the same database volume. `make up` replaces the PostgreSQL container with one that has no host port, and `make infra-up` publishes the port again.
 
 ```sh
 curl -fsS http://127.0.0.1:3000/healthz
@@ -37,6 +38,7 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
 | `TENANT_MAPPING_REFRESH_MS` | `5000` | How often the coordinator and worker reread the [tenant mappings](tenant_mappings.md), from 100 to 60000 ms. |
 | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Empty | API only. Up to 16 El Capitan base URLs, separated by commas, that [tenants can be provisioned](tenant_administration.md#provision-a-tenant) with. Provisioning over HTTP is off while empty. |
+| `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT` | `false` | Permits plain HTTP and AMQP to El Capitan's two names on the [local Compose network](local_deployment.md#plain-http-and-amqp). Refused in production. Host processes do not need it. |
 | `MCP_ALLOW_LOOPBACK` | `false` | Permits approved literal loopback MCP origins. Always off in production. |
 | `MCP_DISCOVERY_TIMEOUT_MS` | `5000` | MCP discovery deadline from 100 to 10000 ms. |
 | `MCP_TOOL_TIMEOUT_MS` | `10000` | Worker deadline for one MCP tool call from 100 to 60000 ms. |
@@ -48,7 +50,7 @@ Compose requires `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` to init
 
 SIGINT and SIGTERM stop accepting HTTP work, drain active requests, then close the database pool and flush tracing within the process deadline. Clean shutdown exits with status 0. Configuration errors, HTTP startup failures, cleanup failures and exceeded shutdown deadlines exit with status 1. The readiness client timeout limits how long the application waits. PostgreSQL applies its own statement timeout.
 
-Use `docker compose stop` to stop the local database while retaining data and `docker compose up -d --wait` to resume it.
+Use `docker compose stop` to stop the local database while retaining data and `make infra-up` to resume it.
 
 ## Control plane
 

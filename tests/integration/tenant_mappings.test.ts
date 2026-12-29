@@ -17,6 +17,7 @@ import { CredentialCipher } from '../../src/credential/credential_cipher.js';
 import { ElCapitanMappingCodec } from '../../src/el_capitan/el_capitan.schemas.js';
 import { ElCapitanMappingService } from '../../src/el_capitan/el_capitan_mapping_service.js';
 import type { ElCapitanMappingSettings } from '../../src/el_capitan/el_capitan.types.js';
+import { MappingTransport } from '../../src/el_capitan/mapping_transport.js';
 import { MappingUnavailableError } from '../../src/el_capitan/mapping_unavailable_error.js';
 import { Id } from '../../src/lib/id.js';
 import { tenants } from '../../src/tenant/repositories/tenant.schema.js';
@@ -60,7 +61,7 @@ async function setup(context: TestContext) {
     );
   }
 
-  function createService(encoded_key?: string, key_id?: string) {
+  function createService(encoded_key?: string, key_id?: string, allow_local_compose = false) {
     return new ElCapitanMappingService(
       database.transactions,
       createStorage(encoded_key, key_id),
@@ -71,6 +72,7 @@ async function setup(context: TestContext) {
           await verification.before?.();
         },
       },
+      new MappingTransport(allow_local_compose),
     );
   }
 
@@ -178,6 +180,41 @@ test('credentials are encrypted, bound to their mapping and fail closed', async 
     },
   }), 'credentials_unavailable');
   assert.equal(await readFailure({ configuration: { endpoint: 'http://remote.example' } }), 'configuration_invalid');
+});
+
+test('a local Compose mapping works only while the deployment opts in', async (context) => {
+  const { createService, env, provisionTenants, service: closed, countRows, verified } = await setup(context);
+  const open = createService(env.CREDENTIAL_ENCRYPTION_KEY, undefined, true);
+  const [alpha, beta] = await provisionTenants(2);
+  assert.ok(alpha && beta);
+  const endpoint = 'http://el-capitan:8080';
+  const compose_broker = 'amqp://compose-worker:private-broker@el-capitan-rabbitmq:5672/';
+  const settings = createSettings(alpha, {
+    credentials: { endpoint, api_key: 'private-compose-key' }, broker_url: compose_broker,
+  });
+  const not_allowed = { code: 'invalid_input', message: /ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT/ };
+
+  await assert.rejects(closed.importMappings([settings], signal), not_allowed);
+  assert.equal(await countRows(), 0);
+  assert.equal(verified.length, 0);
+
+  const [created] = await open.importMappings([settings], signal);
+  assert.ok(created);
+  assert.equal((await open.loadMappings())[0]?.mapping?.broker_url, compose_broker);
+  const { api_key } = settings.credentials;
+  await open.rotateCredentials(created.id, { api_key, broker_url: compose_broker.replace('compose-', 'rotated-') }, signal);
+
+  // Withdrawing the opt-in stops the stored mapping. It can still be disabled, but not changed or enabled.
+  assert.equal((await closed.loadMappings())[0]?.failure, 'transport_not_allowed');
+  const verified_count = verified.length;
+  await assert.rejects(closed.rotateCredentials(created.id, { api_key, broker_url: compose_broker }, signal), not_allowed);
+  await closed.disableMapping(created.id);
+  await assert.rejects(closed.enableMapping(created.id, signal), /transport_not_allowed/);
+  assert.equal(verified.length, verified_count);
+  assert.equal((await open.enableMapping(created.id, signal)).status, 'active');
+
+  const secure = createSettings(beta);
+  await assert.rejects(closed.importMappings([{ ...secure, broker_url: compose_broker }], signal), not_allowed);
 });
 
 test('only an active customer tenant is mapped and nothing is stored before verification', async (context) => {

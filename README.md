@@ -34,15 +34,11 @@ TypeScript on Node.js 22, Express, PostgreSQL and Drizzle ORM, Zod, Pino, OpenTe
 
 ## Quick start
 
-Install Node.js 22.24.0 (see [.nvmrc](.nvmrc)), npm 10+ and Docker with Compose v2. From a clean checkout:
+With Docker, Compose v2 and Make, from a clean checkout:
 
 ```sh
-cp .env.example .env
-docker compose up -d --wait
-npm ci
-npm run db:migrate
-npm run build
-npm start
+make env
+make up
 ```
 
 ```sh
@@ -50,7 +46,9 @@ curl -fsS http://127.0.0.1:3000/healthz
 curl -fsS http://127.0.0.1:3000/readyz
 ```
 
-This starts the control plane with local PostgreSQL. It does not start agent execution or require a model key. For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant over HTTP, starts the coordinator and worker with El Capitan v0.5.0 (schema 15) and its TypeScript SDK 0.5.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
+This starts PostgreSQL, the API, the coordinator and the worker in containers, without a tenant or a model key. The [local deployment guide](docs/local_deployment.md) covers settings, data, operator commands and the current limit on connecting El Capitan to the containers. To run the processes on the host, see [local development](docs/local_development.md).
+
+For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant over HTTP, starts the coordinator and worker with El Capitan v0.5.0 (schema 15) and its TypeScript SDK 0.5.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
 
 ## Documentation
 
@@ -58,6 +56,7 @@ This starts the control plane with local PostgreSQL. It does not start agent exe
 | --- | --- |
 | [Quickstart](docs/quickstart.md) | Local setup, standalone run and session turns |
 | [Architecture](docs/architecture.md) | Ownership, process roles, execution and storage contracts |
+| [Local deployment](docs/local_deployment.md) | The full stack in Docker Compose, shared network, operator commands and reset |
 | [Local development](docs/local_development.md) | Configuration, migrations, testing and shutdown |
 | [Control plane](docs/m1_control_plane.md) | Agents, versions, credentials, MCP origins, tools and API routes |
 | [Tenant administration](docs/tenant_administration.md) | Operator keys, provisioning, suspending and recovering tenants, and the `/v1/admin` routes |

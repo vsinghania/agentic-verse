@@ -18,7 +18,7 @@ Mappings live in the `tenant_mappings` table. New customers get theirs when an o
 
 The encryption binds the credentials to the mapping ID, both tenant IDs, the product and the endpoint. Ciphertext copied to another row, or a row whose endpoint was edited, cannot be decrypted.
 
-The two tenant IDs, the endpoint and an existing definition version cannot be changed. Remapping a tenant is not supported.
+The two tenant IDs, the endpoint and an existing definition version cannot be changed. Remapping a tenant is not supported. The endpoint is resolved where the roles run, so host processes and containers [need different mappings](local_deployment.md#connect-el-capitan).
 
 ## Requirements
 
@@ -85,7 +85,7 @@ Secrets are never accepted as arguments. Pipe the JSON to standard input, or use
 }
 ```
 
-`concurrency_per_subscription` defaults to 1. The former `concurrency` field is rejected, because it counted differently. `session_definition` is needed only for [external session tasks](m4_sessions.md#provisioning-and-rollout) and also accepts `suspension_timeout_ms`. Remote endpoints require HTTPS and AMQPS. HTTP and AMQP work at loopback only.
+`concurrency_per_subscription` defaults to 1. The former `concurrency` field is rejected, because it counted differently. `session_definition` is needed only for [external session tasks](m4_sessions.md#provisioning-and-rollout) and also accepts `suspension_timeout_ms`. Remote endpoints require HTTPS and AMQPS. HTTP and AMQP work at loopback, and at `http://el-capitan:8080` and `el-capitan-rabbitmq:5672` if a [local Compose deployment](local_deployment.md#plain-http-and-amqp) opts in.
 
 ### What is verified
 
@@ -199,6 +199,7 @@ Stopping the process is limited separately. Running attempts then have `SHUTDOWN
 | --- | --- |
 | No mappings | Both roles stay up and idle. The coordinator warns `Pending runs have no El Capitan tenant mapping` |
 | Missing or wrong encryption key, or an altered row | `Tenant mapping could not be read`. That tenant is skipped |
+| Local Compose address without its opt-in | `Tenant mapping could not be read` with the reason `transport_not_allowed`. That tenant is skipped |
 | Rejected API key, wrong definition or unreachable engine | `Tenant worker was unavailable` or `Tenant mapping could not be verified`, with a reason. That tenant is retried with a delay that grows to 60 seconds |
 | AgenticVerse database unavailable | Every worker stops taking tasks and drains. Work resumes after the next successful read |
 

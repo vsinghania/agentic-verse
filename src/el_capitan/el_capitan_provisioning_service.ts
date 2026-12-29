@@ -4,6 +4,7 @@ import type {
   ElCapitanMappingStorage, ElCapitanProvisioningInterface, ElCapitanTenantGateway,
 } from './el_capitan_provisioning_interface.js';
 import { MappingBroker } from './mapping_broker.js';
+import type { MappingTransport } from './mapping_transport.js';
 
 export class ElCapitanProvisioningService implements ElCapitanProvisioningInterface {
   private readonly allowed_endpoints: ReadonlySet<string>;
@@ -11,6 +12,7 @@ export class ElCapitanProvisioningService implements ElCapitanProvisioningInterf
   constructor(
     private readonly tenant_gateway: ElCapitanTenantGateway,
     private readonly mapping_storage: ElCapitanMappingStorage,
+    private readonly mapping_transport: MappingTransport,
     allowed_endpoints: readonly string[],
   ) {
     this.allowed_endpoints = new Set(allowed_endpoints.map((endpoint) => this.normalize(endpoint)));
@@ -24,6 +26,7 @@ export class ElCapitanProvisioningService implements ElCapitanProvisioningInterf
     if (!this.allowed_endpoints.has(this.normalize(connection.endpoint))) {
       throw new ValidationError('The El Capitan endpoint is not in EL_CAPITAN_ALLOWED_ENDPOINTS');
     }
+    this.mapping_transport.requireAllowed(connection);
     MappingBroker.requireTenant(connection.broker_url, connection.tenant_id);
   }
 

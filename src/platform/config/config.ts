@@ -27,8 +27,14 @@ const RETIRED_SETTINGS = [
   },
 ];
 
-const environment_schema = z.object({
+const local_compose_settings = {
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+};
+const local_compose_schema = z.object(local_compose_settings);
+
+const environment_schema = z.object({
+  ...local_compose_settings,
   HOST: z.string().trim().min(1).default('127.0.0.1'),
   PORT: integerSetting(0, 65_535).prefault('3000'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
@@ -93,8 +99,12 @@ export interface AppConfig {
   }>;
   readonly credential_encryption: Readonly<{ key: string; key_id: string }> | undefined;
   readonly tenant_mappings: Readonly<{ refresh_ms: number }>;
-  /** The engines that operators may connect tenants to over HTTP. */
-  readonly el_capitan: Readonly<{ allowed_endpoints: readonly string[] }>;
+  readonly el_capitan: Readonly<{
+    /** The engines that operators may connect tenants to over HTTP. */
+    allowed_endpoints: readonly string[];
+    /** Permits plain HTTP and AMQP to El Capitan's two names on the local Compose network. */
+    allow_local_compose_transport: boolean;
+  }>;
   readonly tracing: TracingConfig;
   readonly openai_api_key: string | undefined;
 }
@@ -108,13 +118,8 @@ export class Config {
       }
     }
 
-    const result = environment_schema.safeParse(env);
-    if (!result.success) {
-      const fields = new Set(result.error.issues.map((issue) => String(issue.path[0])));
-      throw new InvalidConfigurationError(Array.from(fields));
-    }
-
-    const values = result.data;
+    const values = this.decode(environment_schema, env);
+    this.requireLocalDeployment(values);
     return {
       environment: values.NODE_ENV,
       openai_api_key: values.OPENAI_API_KEY,
@@ -137,11 +142,40 @@ export class Config {
         key_id: values.CREDENTIAL_ENCRYPTION_KEY_ID,
       },
       tenant_mappings: { refresh_ms: values.TENANT_MAPPING_REFRESH_MS },
-      el_capitan: { allowed_endpoints: values.EL_CAPITAN_ALLOWED_ENDPOINTS },
+      el_capitan: {
+        allowed_endpoints: values.EL_CAPITAN_ALLOWED_ENDPOINTS,
+        allow_local_compose_transport: values.ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT,
+      },
       tracing: {
         service_name: values.OTEL_SERVICE_NAME,
         endpoint: values.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
       },
     };
+  }
+
+  /** Reads only this opt-in, for a command that needs no other setting. */
+  static parseLocalComposeTransport(env: NodeJS.ProcessEnv): boolean {
+    const values = this.decode(local_compose_schema, env);
+    this.requireLocalDeployment(values);
+    return values.ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT;
+  }
+
+  private static decode<Output>(schema: z.ZodType<Output>, env: NodeJS.ProcessEnv): Output {
+    const result = schema.safeParse(env);
+    if (!result.success) {
+      const fields = new Set(result.error.issues.map((issue) => String(issue.path[0])));
+      throw new InvalidConfigurationError(Array.from(fields));
+    }
+    return result.data;
+  }
+
+  // Refused instead of ignored, so that a production deployment cannot carry the setting unnoticed.
+  private static requireLocalDeployment(values: z.output<typeof local_compose_schema>): void {
+    if (values.NODE_ENV === 'production' && values.ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT) {
+      throw new InvalidConfigurationError(
+        ['ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT'],
+        'It is for local Compose deployments and cannot be used with NODE_ENV=production',
+      );
+    }
   }
 }

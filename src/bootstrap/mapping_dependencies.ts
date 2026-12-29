@@ -3,6 +3,7 @@ import { ElCapitanMappingVerifier } from '../el_capitan/adapters/el_capitan_mapp
 import { HttpElCapitanTenantGateway } from '../el_capitan/adapters/el_capitan_tenant_gateway.js';
 import { ElCapitanMappingService } from '../el_capitan/el_capitan_mapping_service.js';
 import { ElCapitanProvisioningService } from '../el_capitan/el_capitan_provisioning_service.js';
+import { MappingTransport } from '../el_capitan/mapping_transport.js';
 import type { AppConfig } from '../platform/config/config.js';
 import type { Database } from '../platform/database/database.js';
 import type { TenantIdentityLookup } from '../tenant/tenant_identity_interface.js';
@@ -17,6 +18,7 @@ export class MappingDependencies {
 
   constructor(database: Database, app_config: AppConfig, tenant_identity_lookup: TenantIdentityLookup) {
     const encryption = app_config.credential_encryption;
+    const mapping_transport = new MappingTransport(app_config.el_capitan.allow_local_compose_transport);
     this.mapping_service = new ElCapitanMappingService(
       database.transactions,
       new TenantMappingService(
@@ -25,10 +27,12 @@ export class MappingDependencies {
       ),
       tenant_identity_lookup,
       this.mapping_verifier,
+      mapping_transport,
     );
     this.el_capitan_provisioning_service = new ElCapitanProvisioningService(
       new HttpElCapitanTenantGateway(),
       this.mapping_service,
+      mapping_transport,
       app_config.el_capitan.allowed_endpoints,
     );
   }
