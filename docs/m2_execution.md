@@ -30,7 +30,7 @@ npm run start:coordinator
 npm run start:worker
 ```
 
-Remote endpoints require HTTPS and AMQPS. Plain HTTP and AMQP are accepted at loopback for development. Each worker SDK instance authenticates for one tenant, and worker IDs are generated per live instance. Each process allows up to 16 mappings, up to 8 executions per instance, and 32 in aggregate. SIGINT and SIGTERM stop intake and drain owned work within the configured shutdown deadline. Workers recreate the SDK instance with bounded delay after authentication loss. A queued run with no mapping remains pending, and the coordinator reports the missing mapping. Credentials are [rotated](tenant_mappings.md#how-changes-take-effect) while the processes run.
+Remote endpoints require HTTPS and AMQPS. Plain HTTP and AMQP are accepted at loopback for development. Each worker SDK instance authenticates for one tenant, and worker IDs are generated per live instance. Each process allows up to 16 mappings, up to 8 executions per definition of a mapping, and [32 in aggregate](tenant_mappings.md#capacity). SIGINT and SIGTERM stop intake and drain owned work within the configured shutdown deadline. Workers recreate the SDK instance with bounded delay after authentication loss. A queued run with no mapping remains pending, and the coordinator reports the missing mapping. Credentials are [rotated](tenant_mappings.md#how-changes-take-effect) while the processes run.
 
 Production has two configured runtime kinds, OpenAI Agents and Codex. A worker runs a kind only when its [runtime registry](architecture.md#runtime-registry) has an adapter for it. Any other kind fails permanently with `runtime_unavailable`. M2 registered none. Tests inject deterministic adapters at composition.
 
@@ -84,7 +84,7 @@ Dispatch, reconciliation and worker execution use local OpenTelemetry spans. Log
 
 ## Verification
 
-Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with an array of two mapping objects in the [mapping format](tenant_mappings.md#commands), omitting `tenant_id` and `concurrency`. Include the [v2 mapping](m4_sessions.md) for session tests. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
+Run the ordinary build, unit and PostgreSQL integration suites as described in [local development](local_development.md). The real transport test additionally needs an isolated El Capitan engine, its own PostgreSQL and RabbitMQ, two temporary tenants with restricted credentials, and fresh definitions provisioned with the command above. Supply `EL_CAPITAN_TEST_TENANTS` with an array of two mapping objects in the [mapping format](tenant_mappings.md#commands), omitting `tenant_id` and `concurrency_per_subscription`. Apply the [acknowledgement timeout](tenant_mappings.md#rabbitmq-acknowledgement-timeout) to the test broker first, and use tenants that have no other workers or queued tasks. Include the [v2 mapping](m4_sessions.md) for session tests. The test provisions independent AgenticVerse tenants and assigns those IDs itself.
 
 ```sh
 npm run test:el-capitan

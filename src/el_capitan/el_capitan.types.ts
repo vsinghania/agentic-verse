@@ -20,7 +20,8 @@ export interface ElCapitanMappingSettings {
   content_hash: string;
   credentials: ElCapitanCredentials;
   broker_url: string;
-  concurrency: number;
+  /** Execution slots of each subscribed definition in one worker process. Subscriptions never share slots. */
+  concurrency_per_subscription: number;
 }
 
 /** One revision of a stored mapping. Its identity, endpoint and bound definitions never change between revisions. */
@@ -45,7 +46,7 @@ export interface MappingCredentialsInput {
 }
 
 export interface MappingUpdateInput {
-  concurrency?: number | undefined;
+  concurrency_per_subscription?: number | undefined;
   session_definition?: SessionDefinition | undefined;
 }
 

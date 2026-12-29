@@ -103,7 +103,7 @@ export class ElCapitanMappingService implements ElCapitanMappingServiceInterface
       status: record.status,
       settings: {
         ...settings,
-        concurrency: update.concurrency ?? settings.concurrency,
+        concurrency_per_subscription: update.concurrency_per_subscription ?? settings.concurrency_per_subscription,
         session_definition: update.session_definition ?? settings.session_definition,
       },
     }, signal);

@@ -14,6 +14,10 @@ export const fixture_schema = z.array(z.strictObject({
     suspension_timeout_ms: z.int().positive().optional(),
   }).optional(),
 })).length(2);
+
+// The test database is dropped before the roles stop. A refresh in between would fail as a defect, so none is due then.
+export const TENANT_MAPPING_REFRESH_MS = '60000';
+
 export async function until<Result>(read: () => Promise<Result>, done: (result: Result) => boolean, timeout_ms = 30_000): Promise<Result> {
   const deadline = performance.now() + timeout_ms;
   while (performance.now() < deadline) {

@@ -122,9 +122,9 @@ test('a new revision starts only after the previous worker drains, and uses the 
   const previous = await waitForWorker(0);
   const unchanged = await waitForWorker(1);
 
-  source.set({ ...mapping, revision: 2n, concurrency: 2 });
+  source.set({ ...mapping, revision: 2n, concurrency_per_subscription: 2 });
   await waitForWorker(0, 'draining');
-  source.set({ ...mapping, revision: 3n, concurrency: 3 });
+  source.set({ ...mapping, revision: 3n, concurrency_per_subscription: 3 });
   await waitForRefreshes();
   assert.equal(workers.length, 2);
   // Only process shutdown may cut assigned work short.
@@ -132,7 +132,7 @@ test('a new revision starts only after the previous worker drains, and uses the 
 
   previous.released.resolve();
   const replacement = await waitForWorker(2);
-  assert.deepEqual([replacement.mapping.revision, replacement.mapping.concurrency], [3n, 3]);
+  assert.deepEqual([replacement.mapping.revision, replacement.mapping.concurrency_per_subscription], [3n, 3]);
   assert.equal(unchanged.state, 'running');
 });
 

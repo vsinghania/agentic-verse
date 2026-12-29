@@ -50,7 +50,7 @@ curl -fsS http://127.0.0.1:3000/healthz
 curl -fsS http://127.0.0.1:3000/readyz
 ```
 
-This starts the control plane with local PostgreSQL. It does not start agent execution or require a model key. For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant, starts the coordinator and worker with El Capitan v0.3.0 (schema 14) and its TypeScript SDK 0.3.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
+This starts the control plane with local PostgreSQL. It does not start agent execution or require a model key. For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant, starts the coordinator and worker with El Capitan v0.3.0 (schema 14) and its TypeScript SDK 0.4.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
 
 ## Documentation
 

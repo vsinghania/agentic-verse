@@ -92,6 +92,13 @@
       "when": 1798459812438,
       "tag": "0012_tenant_mappings",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798490114654,
+      "tag": "0013_subscription_concurrency",
+      "breakpoints": true
     }
   ]
 }

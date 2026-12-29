@@ -155,7 +155,7 @@ test('applies and reapplies the tenant migration and preserves data across API r
     const stored = await client.query('SELECT * FROM tenants WHERE id = $1', [tenant_id]);
     assert.deepEqual(stored.rows, [{ ...tenant, kind: 'customer' }]);
     const history = await client.query('SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations');
-    assert.deepEqual(history.rows, [{ count: 13 }]);
+    assert.deepEqual(history.rows, [{ count: 14 }]);
     const tables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
     );

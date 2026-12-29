@@ -37,11 +37,11 @@ The [execution guide](m3_execution.md) covers the worker, SDK evidence, migratio
 
 ## M4 implementation and verification
 
-The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. The current pins are El Capitan SDK 0.3.0 and engine v0.3.0 on schema 14. The deadline test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
+The [session guide](m4_sessions.md) covers explicit creation, per-run context, FIFO, pause and resume, and immutable v1 and v2 routing. The real engine suite checks suspension, exact resume, acknowledgment, recovery and expiry. The current pins are El Capitan SDK 0.4.0 and engine v0.3.0 on schema 14. The deadline test compares the deadline shift with the committed suspension interval and checks post-resume cancellation.
 
 ## Checkpoint after M4
 
-AgenticVerse is at an engineering checkpoint after M4 on El Capitan SDK 0.3.0 and engine v0.3.0, schema 14. M0–M4 are implemented. The checkpoint adds no features. It bounds schema validator state, fails standalone runs that have no result after engine success, moves attempt finalization into the service layer, and applies one raw event limit per attempt. The [architecture](architecture.md#checkpoint-after-m4) summarizes the changes and the [M2 guide](m2_execution.md#ownership-and-recovery) covers older rows.
+AgenticVerse is at an engineering checkpoint after M4 on El Capitan SDK 0.3.0 and engine v0.3.0, schema 14. M0–M4 are implemented. The checkpoint adds no features. It bounds schema validator state, fails standalone runs that have no result after engine success, moves attempt finalization into the service layer, and applies one raw event limit per attempt. AgenticVerse has since moved to SDK 0.4.0 with [capacity per subscription](tenant_mappings.md#capacity). The [architecture](architecture.md#checkpoint-after-m4) summarizes the checkpoint changes and the [M2 guide](m2_execution.md#ownership-and-recovery) covers older rows.
 
 The unit suite checks that repeated MCP schema loads retain nothing. The PostgreSQL suites cover reconciliation races and rollback, attempt finalization, the raw event limit and streams that exceed it. The real engine suite adds a task that succeeds without a local result.
 

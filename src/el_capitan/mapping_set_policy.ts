@@ -1,8 +1,9 @@
 import { ConflictError } from '../lib/app_error.js';
 import { MAX_ACTIVE_MAPPINGS } from './el_capitan.schemas.js';
 import type { ElCapitanMappingSettings } from './el_capitan.types.js';
+import { MappingSubscriptions } from './mapping_subscriptions.js';
 
-const MAX_ACTIVE_CONCURRENCY = 32;
+const MAX_ACTIVE_EXECUTION_SLOTS = 32;
 
 export interface MappingSetMember {
   active: boolean;
@@ -11,31 +12,32 @@ export interface MappingSetMember {
 
 /**
  * Rules that hold across all mappings. Identities stay unique while a mapping is disabled, because its tasks may still
- * be running. Capacity counts only active mappings, because every worker replica runs all of them.
+ * be running. Capacity counts the slots of every subscription of the active mappings, because every worker replica runs
+ * all of them. It limits what operators can configure and is not a semaphore shared by running workers.
  */
 export class MappingSetPolicy {
   static validate(members: readonly MappingSetMember[]): void {
     const seen = new Set<string>();
     let active_count = 0;
-    let active_concurrency = 0;
+    let active_slots = 0;
     for (const { active, settings } of members) {
-      const { credentials, definition_version_id, session_definition } = settings;
-      this.claim(seen, 'API key', credentials.api_key);
+      this.claim(seen, 'API key', settings.credentials.api_key);
       this.claim(seen, 'broker user', this.brokerIdentity(settings.broker_url));
-      this.claim(seen, 'definition version', definition_version_id);
-      if (session_definition) {
-        this.claim(seen, 'definition version', session_definition.definition_version_id);
+      for (const { definition_version_id } of MappingSubscriptions.list(settings)) {
+        this.claim(seen, 'definition version', definition_version_id);
       }
       if (active) {
         active_count++;
-        active_concurrency += settings.concurrency;
+        active_slots += MappingSubscriptions.countExecutionSlots(settings);
       }
     }
     if (active_count > MAX_ACTIVE_MAPPINGS) {
       throw new ConflictError(`At most ${MAX_ACTIVE_MAPPINGS} El Capitan mappings can be active`);
     }
-    if (active_concurrency > MAX_ACTIVE_CONCURRENCY) {
-      throw new ConflictError(`Active El Capitan mappings can have a total concurrency of at most ${MAX_ACTIVE_CONCURRENCY}`);
+    if (active_slots > MAX_ACTIVE_EXECUTION_SLOTS) {
+      throw new ConflictError(
+        `Active El Capitan mappings would use ${active_slots} execution slots. The limit is ${MAX_ACTIVE_EXECUTION_SLOTS}`,
+      );
     }
   }
 

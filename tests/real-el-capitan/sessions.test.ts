@@ -17,7 +17,7 @@ import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { createMappingService } from '../support/mappings.js';
-import { fixture_schema, until } from '../support/el_capitan.js';
+import { fixture_schema, TENANT_MAPPING_REFRESH_MS, until } from '../support/el_capitan.js';
 import { createGate } from '../support/gate.js';
 import { RuntimeFixture } from '../support/runtime_fixture.js';
 
@@ -27,7 +27,7 @@ const agent = {
 };
 const definition = AgentRunTaskDefinition.session_reference;
 
-async function setup(context: TestContext, suspension_timeout_ms?: number, concurrency = 1) {
+async function setup(context: TestContext, suspension_timeout_ms?: number, concurrency_per_subscription = 1) {
   const raw = process.env.EL_CAPITAN_TEST_TENANTS;
   assert.ok(raw);
   const [first, second] = fixture_schema.parse(JSON.parse(raw));
@@ -41,9 +41,9 @@ async function setup(context: TestContext, suspension_timeout_ms?: number, concu
       ...first,
       tenant_id: alpha.tenant_id,
       session_definition: { ...first.session_definition, suspension_timeout_ms },
-      concurrency,
+      concurrency_per_subscription,
     },
-    { ...second, tenant_id: beta.tenant_id, concurrency: 1 },
+    { ...second, tenant_id: beta.tenant_id, concurrency_per_subscription: 1 },
   ], new AbortController().signal);
   const stored = await mapping_service.loadMappings();
   const mapping = stored.find((entry) => entry.tenant_id === alpha.tenant_id)?.mapping;
@@ -52,7 +52,7 @@ async function setup(context: TestContext, suspension_timeout_ms?: number, concu
   const auth = { api_key: alpha.api_key };
   const client = ElCapitanClient.create(first.credentials);
   const other = ElCapitanClient.create(second.credentials);
-  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000' });
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000', TENANT_MAPPING_REFRESH_MS });
   const coordinators = new CoordinatorBootstrap(database, app_config);
   const worker_bootstrap = new WorkerBootstrap(database, app_config);
   const local = new RunDependencies(database, new ControlPlaneDependencies(database));
@@ -241,7 +241,7 @@ test('a coordinator waits for committed suspension when the previous owner finis
     ...mapping.credentials,
     worker_id,
     broker_url: mapping.broker_url,
-    concurrency: 2,
+    concurrency_per_subscription: 2,
     handlers: [{
       definition,
       expected_content_hash: mapping.session_definition.content_hash,

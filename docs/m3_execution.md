@@ -2,9 +2,11 @@
 
 For sessions and the latest migration see [M4](m4_sessions.md). Apply migration `0009_m3_invocations` with `npm run db:migrate` before deploying the API, coordinator and worker. Follow the [M2 setup](m2_execution.md) for tenant mappings, credentials, RabbitMQ and the execute definition. The migration adds agent, tool and model invocation tables, a tenant-aware tool identity constraint and a policy snapshot on each outbox row. Existing rows receive the original M2 policy. Upgrade the engine and all coordinators before enabling overall timeouts at admission. Each coordinator must understand the stored policy before processing it.
 
-The lockfile pins the [El Capitan TypeScript SDK 0.3.0 prerelease](https://github.com/vsinghania/el-capitan/releases/tag/typescript-sdk-v0.3.0) from GitHub Releases. The verified asset has SHA-256 `3a044bb40bce30db085535b931a7d5b501de21c84747c4130a2876d6b5938e9e` and npm integrity `sha512-F18JK4Hfib/RjZ0B5yEZOBtLOb9oGtLMOovrkO4oOqx8l4wnPVUnchSj+smv6VLnRf/mMc70rP4PiTPjSP+Epg==`. The supported engine is [El Capitan v0.3.0](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0) on schema 14.
+The lockfile pins the [El Capitan TypeScript SDK 0.4.0 prerelease](https://github.com/vsinghania/el-capitan/releases/tag/typescript-sdk-v0.4.0) from GitHub Releases. The verified asset has SHA-256 `5b00405b406213b5535dbb7cb9bf9896188adf107780ebc7b0188737d7f4d673` and npm integrity `sha512-V6Nh1qfNCOnd7O0LVEYM6faJ0dxIAUGG33ew+eCC1u5k2NH7bMRXbrNah30vuHzIF9XfXn6waLkS5yKXfQcdyA==`. The supported engine is [El Capitan v0.3.0](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0) on schema 14.
 
 ## El Capitan upgrade
+
+SDK 0.4.0 acknowledges a broker notification after the attempt ends and gives each definition its own execution slots. It needs a longer RabbitMQ acknowledgement timeout, a database migration and a coordinated restart of AgenticVerse, but no engine upgrade. Follow the [capacity upgrade](tenant_mappings.md#upgrade-to-per-subscription-capacity). The rest of this section covers the earlier move to SDK 0.3.0 and engine schema 14.
 
 SDK 0.3.0 adds workflow schedule management and leaves the task, suspension and worker contracts used by AgenticVerse unchanged. AgenticVerse does not call the schedule API. The execute v1 and v2 definitions keep their IDs and content hashes, so the tenant mappings need no change and no AgenticVerse migration is required.
 

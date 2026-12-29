@@ -102,6 +102,7 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 - The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment, to stop intake as soon as it changed.
 - Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A disabled tenant is refused permanently.
 - Retiring a worker gives its running attempts the SDK's longest drain. Only process shutdown applies the shorter shutdown limit.
+- `MappingSubscriptions` lists the definitions a mapping subscribes to. The worker registers exactly that list, and `MappingSetPolicy` counts slots from it. Each subscription has its own `concurrency_per_subscription` slots, and the active mappings can use [32 in total](tenant_mappings.md#capacity). This limits configuration per process. It is not a shared semaphore, a cluster quota or session admission.
 - If the mappings cannot be read, no process assumes that the last known set is still allowed. Workers drain and the coordinator dispatches nothing.
 
 ### Responsibilities
@@ -165,7 +166,7 @@ The registry is a fixed map of adapters in this repository. It is not a plugin f
 
 ### Two acknowledgements and two signals
 
-The El Capitan SDK acknowledges broker messages and completes tasks. AgenticVerse only commits its own result first. Those are separate steps, and a crash between them causes a redelivery that returns the stored result.
+The El Capitan SDK completes tasks and then acknowledges their broker messages, after the attempt has ended. AgenticVerse only commits its own result first. Those are separate steps, and a crash between the commit and the completion causes a new attempt that returns the stored result. A message that is delivered again starts nothing by itself, because the engine decides who owns a task. Holding the message during the attempt is what keeps a full worker from taking more, and it needs a longer [broker timeout](tenant_mappings.md#rabbitmq-acknowledgement-timeout).
 
 The shutdown signal asks a worker to stop taking work and drain. The execution signal belongs to one assignment and comes from the SDK, which aborts it on lease loss, cancellation, deadline or an expired drain. The two are never connected directly.
 

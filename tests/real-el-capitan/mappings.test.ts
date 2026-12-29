@@ -78,14 +78,14 @@ test('running roles follow mappings that are added, disabled, enabled and rotate
     const early = [await submitRun(alpha, 'early-alpha'), await submitRun(beta, 'early-beta')] as const;
     await until(async () => output(), (log) => log.includes('Pending runs have no El Capitan tenant mapping'));
     const [alpha_mapping] = await mapping_service.importMappings(
-      [{ ...alpha_settings, tenant_id: alpha.tenant_id, concurrency: 2 }], signal,
+      [{ ...alpha_settings, tenant_id: alpha.tenant_id, concurrency_per_subscription: 2 }], signal,
     );
     assert.ok(alpha_mapping);
     await waitForSuccess(alpha, early[0]);
     const waiting = await readRun(beta, early[1]);
     assert.deepEqual([waiting.status, waiting.el_capitan_task_id], ['QUEUED', null]);
     const [beta_mapping] = await mapping_service.importMappings(
-      [{ ...beta_settings, tenant_id: beta.tenant_id, concurrency: 1 }], signal,
+      [{ ...beta_settings, tenant_id: beta.tenant_id, concurrency_per_subscription: 1 }], signal,
     );
     assert.ok(beta_mapping);
     await waitForSuccess(beta, early[1]);
@@ -154,7 +154,7 @@ test('a task claimed after its mapping is disabled keeps its only attempt', { ti
   const tenant = await provision('customer', 'Alpha');
   const client = ElCapitanClient.create(settings.credentials);
   const signal = new AbortController().signal;
-  const [mapping] = await mapping_service.importMappings([{ ...settings, tenant_id: tenant.tenant_id, concurrency: 1 }], signal);
+  const [mapping] = await mapping_service.importMappings([{ ...settings, tenant_id: tenant.tenant_id, concurrency_per_subscription: 1 }], signal);
   assert.ok(mapping);
 
   const started = createGate();

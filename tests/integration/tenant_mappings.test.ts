@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -26,6 +25,7 @@ import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_ma
 import { TenantMappingService } from '../../src/tenant_mapping/tenant_mapping_service.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { CONTENT_HASHES, DEFINITION_IDS, EngineApi } from '../support/engine_api.js';
+import { runMappingCli } from '../support/mapping_cli.js';
 
 const signal = new AbortController().signal;
 const conflict = { code: 'conflict' };
@@ -42,7 +42,7 @@ function createSettings(tenant_id: string, overrides: Partial<ElCapitanMappingSe
     content_hash: 'a'.repeat(64),
     credentials: { endpoint: 'https://engine.example', api_key: `private-key-${index}` },
     broker_url: `amqps://worker-${index}:private-broker-${index}@broker.example/`,
-    concurrency: 1,
+    concurrency_per_subscription: 1,
     ...overrides,
   };
 }
@@ -174,7 +174,7 @@ test('credentials are encrypted, bound to their mapping and fail closed', async 
   assert.equal(await readFailure({ target_tenant_id: 'engine-moved' }), 'credentials_unavailable');
   assert.equal(await readFailure({
     configuration: {
-      endpoint: 'https://attacker.example', definition_version_id: 'd', content_hash: 'a'.repeat(64), concurrency: 1,
+      endpoint: 'https://attacker.example', definition_version_id: 'd', content_hash: 'a'.repeat(64), concurrency_per_subscription: 1,
     },
   }), 'credentials_unavailable');
   assert.equal(await readFailure({ configuration: { endpoint: 'http://remote.example' } }), 'configuration_invalid');
@@ -259,7 +259,7 @@ test('capacity counts active mappings and holds under concurrent writers', async
   const [first, second, third] = mappings;
   assert.ok(first && second && third);
   const updates = await Promise.allSettled([first, second, third].map(({ id }) =>
-    service.updateMapping(id, { concurrency: 8 }, signal)
+    service.updateMapping(id, { concurrency_per_subscription: 8 }, signal)
   ));
   assert.equal(updates.filter((update) => update.status === 'fulfilled').length, 2);
 
@@ -270,6 +270,60 @@ test('capacity counts active mappings and holds under concurrent writers', async
     await createMapping(createSettings(id));
   }
   await assert.rejects(service.enableMapping(first.id, signal), conflict);
+});
+
+test('each definition uses its own slots, and a change beyond the limit alters nothing', async (context) => {
+  const { database, service, provisionTenants } = await setup(context);
+  const tenant_ids = await provisionTenants(8);
+  const createSession = () => ({ definition_version_id: `session-${++next_mapping}`, content_hash: 'b'.repeat(64) });
+  const readRows = () => database.db.select().from(tenant_mappings).orderBy(tenant_mappings.id);
+  function createBatch(ids: string[], concurrency_per_subscription: number, has_sessions: boolean) {
+    return ids.map((id) => createSettings(id, {
+      concurrency_per_subscription,
+      ...(has_sessions ? { session_definition: createSession() } : {}),
+    }));
+  }
+
+  // Three mappings with both definitions use 24 slots, and three with one definition use 6.
+  await service.importMappings(createBatch(tenant_ids.slice(0, 3), 4, true), signal);
+  const standalone = await service.importMappings(createBatch(tenant_ids.slice(3, 6), 2, false), signal);
+  const [first] = standalone;
+  assert.ok(first);
+  const before = await readRows();
+  const oversized = [
+    () => service.importMappings(createBatch(tenant_ids.slice(6, 8), 1, true), signal),
+    () => service.importMappings(createBatch(tenant_ids.slice(6, 7), 3, false), signal),
+    () => service.updateMapping(first.id, { concurrency_per_subscription: 5 }, signal),
+    () => service.updateMapping(first.id, { concurrency_per_subscription: 3, session_definition: createSession() }, signal),
+  ];
+  for (const change of oversized) {
+    await assert.rejects(change(), conflict);
+    assert.deepEqual(await readRows(), before);
+  }
+
+  // Adding sessions costs two more slots each. Only one of three concurrent changes fits.
+  const updates = await Promise.allSettled(standalone.map(({ id }) =>
+    service.updateMapping(id, { session_definition: createSession() }, signal)
+  ));
+  assert.equal(updates.filter((update) => update.status === 'fulfilled').length, 1);
+  for (const update of updates) {
+    if (update.status === 'rejected') {
+      assert.equal(update.reason.code, 'conflict');
+    }
+  }
+
+  // The set is full. A disabled mapping frees its slots and keeps its setting until they are free again.
+  const extended = (await service.listMappings()).find((mapping) =>
+    mapping.configuration?.session_definition && standalone.some(({ id }) => id === mapping.id)
+  );
+  assert.ok(extended);
+  await service.disableMapping(extended.id);
+  const [replacement] = await service.importMappings(createBatch(tenant_ids.slice(6, 7), 4, false), signal);
+  assert.ok(replacement);
+  await assert.rejects(service.enableMapping(extended.id, signal), conflict);
+  await service.disableMapping(replacement.id);
+  const enabled = await service.enableMapping(extended.id, signal);
+  assert.equal(enabled.configuration?.concurrency_per_subscription, 2);
 });
 
 test('the retained limit holds for batches and concurrent writers and keeps the set readable', async (context) => {
@@ -325,17 +379,17 @@ test('changes keep the identity, increment the revision and reject stale writers
   const { id } = await createMapping(settings);
 
   const session_definition = { definition_version_id: 'session-v2', content_hash: 'b'.repeat(64) };
-  const extended = await service.updateMapping(id, { session_definition, concurrency: 2 }, signal, 1n);
+  const extended = await service.updateMapping(id, { session_definition, concurrency_per_subscription: 2 }, signal, 1n);
   assert.equal(extended.revision, '2');
   assert.deepEqual(extended.configuration, {
     endpoint: settings.credentials.endpoint,
     definition_version_id: settings.definition_version_id,
     content_hash: settings.content_hash,
-    concurrency: 2,
+    concurrency_per_subscription: 2,
     session_definition,
   });
-  assert.equal((await service.updateMapping(id, { concurrency: 2 }, signal)).revision, '2');
-  await assert.rejects(service.updateMapping(id, { concurrency: 3 }, signal, 1n), conflict);
+  assert.equal((await service.updateMapping(id, { concurrency_per_subscription: 2 }, signal)).revision, '2');
+  await assert.rejects(service.updateMapping(id, { concurrency_per_subscription: 3 }, signal, 1n), conflict);
   await assert.rejects(service.updateMapping(id, {
     session_definition: { ...session_definition, definition_version_id: 'session-other' },
   }, signal), conflict);
@@ -364,9 +418,9 @@ test('changes keep the identity, increment the revision and reject stale writers
     delete verification.before;
     await service.disableMapping(id);
   };
-  await assert.rejects(service.updateMapping(id, { concurrency: 4 }, signal), conflict);
+  await assert.rejects(service.updateMapping(id, { concurrency_per_subscription: 4 }, signal), conflict);
   const [final] = await service.listMappings();
-  assert.deepEqual([final?.status, final?.revision, final?.configuration?.concurrency], ['disabled', '6', 2]);
+  assert.deepEqual([final?.status, final?.revision, final?.configuration?.concurrency_per_subscription], ['disabled', '6', 2]);
   await assert.rejects(service.enableMapping(randomUUID(), signal), { code: 'not_found' });
 
   // The write itself compares the revision, because disabling does not take the product lock.
@@ -380,7 +434,7 @@ test('an import commits every mapping or none and never overwrites a stored one'
   const { service, provisionTenants, countRows } = await setup(context);
   const [alpha, beta, gamma] = await provisionTenants(3);
   assert.ok(alpha && beta && gamma);
-  const batch = [createSettings(alpha, { concurrency: 2 }), createSettings(beta)];
+  const batch = [createSettings(alpha, { concurrency_per_subscription: 2 }), createSettings(beta)];
   await assert.rejects(service.importMappings([...batch, createSettings(randomUUID())], signal), conflict);
   assert.equal(await countRows(), 0);
 
@@ -392,10 +446,10 @@ test('an import commits every mapping or none and never overwrites a stored one'
   // Importing the old document again must not undo a later change.
   const [first] = imported;
   assert.ok(first);
-  await service.updateMapping(first.id, { concurrency: 3 }, signal);
+  await service.updateMapping(first.id, { concurrency_per_subscription: 3 }, signal);
   await assert.rejects(service.importMappings(batch, signal), conflict);
   const [current] = await service.listMappings();
-  assert.equal(current?.configuration?.concurrency, 3);
+  assert.equal(current?.configuration?.concurrency_per_subscription, 3);
 });
 
 test('an unreadable mapping can be disabled or rotated, and blocks changes to others', async (context) => {
@@ -478,22 +532,6 @@ test('an uncertain submission replays the same run after rotation and waits whil
   assert.equal(first.run_id, run.id);
 });
 
-async function runCli(env: NodeJS.ProcessEnv, args: string[], input = '') {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/tenant_mapping.ts', ...args], {
-    env: { PATH: process.env.PATH, DOTENV_PATH: devNull, ...env },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
-  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
-  // A command that rejects its arguments exits before it reads the input.
-  child.stdin.on('error', () => undefined).end(input);
-  const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
-  assert.doesNotMatch(stdout + stderr, /private-|amqp|encrypted_credentials|    at /);
-  return { code, stdout, stderr };
-}
-
 test('the operator CLI manages the lifecycle without printing secrets', { timeout: 60_000 }, async (context) => {
   const { env, provision } = await setupControlPlane(context);
   const alpha = await provision('customer', 'Alpha');
@@ -503,13 +541,13 @@ test('the operator CLI manages the lifecycle without printing secrets', { timeou
   const cli_env = { ...env, EL_CAPITAN_TENANTS: 'private-legacy-value' };
 
   async function succeed(args: string[], input?: unknown) {
-    const result = await runCli(cli_env, args, input === undefined ? '' : JSON.stringify(input));
+    const result = await runMappingCli(cli_env, args, input === undefined ? '' : JSON.stringify(input));
     assert.equal(result.stderr, '');
     assert.equal(result.code, 0);
     return JSON.parse(result.stdout);
   }
   async function fail(args: string[], input: string, message: RegExp) {
-    const result = await runCli(cli_env, args, input);
+    const result = await runMappingCli(cli_env, args, input);
     assert.equal(result.code, 1);
     assert.equal(result.stdout, '');
     assert.match(result.stderr, message);
@@ -528,8 +566,8 @@ test('the operator CLI manages the lifecycle without printing secrets', { timeou
   await chmod(file, 0o644);
 
   const session_definition = { definition_version_id: DEFINITION_IDS.v2, content_hash: CONTENT_HASHES.v2 };
-  const updated = await succeed(['update', created.id], { concurrency: 4, session_definition });
-  assert.deepEqual([updated.revision, updated.configuration.concurrency], ['3', 4]);
+  const updated = await succeed(['update', created.id], { concurrency_per_subscription: 4, session_definition });
+  assert.deepEqual([updated.revision, updated.configuration.concurrency_per_subscription], ['3', 4]);
   assert.equal((await succeed(['disable', created.id])).status, 'disabled');
   assert.equal((await succeed(['enable', created.id])).revision, '5');
 
@@ -539,7 +577,8 @@ test('the operator CLI manages the lifecycle without printing secrets', { timeou
     fail(['create'], JSON.stringify({ ...settings, broker_url: 'amqp://worker:private-x@remote.example/' }), /broker_url/),
     fail(['create'], JSON.stringify({ ...settings, credentials: remote_http }), /credentials\.endpoint/),
     fail(['create'], '{"private-key": ', /JSON document/),
-    fail(['create'], JSON.stringify({ ...settings, concurrency: 2 }), /different mapping/),
+    fail(['create'], JSON.stringify({ ...settings, concurrency_per_subscription: 2 }), /different mapping/),
+    fail(['update', created.id], '{"concurrency":2}', /replaced by concurrency_per_subscription/),
     fail(['disable', created.id, '--revision', '1'], '', /changed/),
     fail(['disable'], '', /Usage/),
     fail(['create', 'private-argument'], '', /Usage/),

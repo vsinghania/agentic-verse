@@ -65,7 +65,7 @@ npm run el-capitan:provision
 npm run el-capitan:provision -- --sessions
 ```
 
-The second command registers or replays execute v2 under the same name. Add the returned v2 identity to the tenant's mapping. Include it in the input of `tenant-mapping create`, or send it to `tenant-mapping update <mapping_id>` for an existing mapping. See [tenant mappings](tenant_mappings.md).
+The second command registers or replays execute v2 under the same name. Add the returned v2 identity to the tenant's mapping. Include it in the input of `tenant-mapping create`, or send it to `tenant-mapping update <mapping_id>` for an existing mapping. See [tenant mappings](tenant_mappings.md). The v2 subscription has its own slots, so adding it doubles the [capacity](tenant_mappings.md#capacity) the mapping uses.
 
 ```json
 {
@@ -86,14 +86,16 @@ The task policy controls external retries and timeouts. A busy turn with no susp
 
 ## Verification
 
-Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.3.0 and a v0.3.0 engine on schema 14 with isolated PostgreSQL and RabbitMQ. Run the engine from the [release binary](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0), or build it from the `v0.3.0` tag with its Compose file. Do not depend on a published GHCR image.
+Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.4.0 and a v0.3.0 engine on schema 14 with isolated PostgreSQL and RabbitMQ. Run the engine from the [release binary](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0), or build it from the `v0.3.0` tag with its Compose file. Do not depend on a published GHCR image.
 
 ```sh
 npm run test:el-capitan
 ```
 
-The suite runs every test without an opt-in flag. It covers seven execution and session cases and one [tenant mapping](tenant_mappings.md) lifecycle: adding, disabling and enabling mappings while the roles run. Set `EL_CAPITAN_TEST_ROTATION` to `{"api_key","broker_url"}` with a second API key and broker user of the second tenant to include credential rotation. Without it that part is skipped. The overall deadline test requires schema 13 or later and fails on older engines.
+The suite runs every test without an opt-in flag. It covers seven execution and session cases, two [tenant mapping](tenant_mappings.md) lifecycles and two [capacity](tenant_mappings.md#capacity) cases. The capacity cases read the broker's queues to prove that a full worker leaves tasks there, that a second replica with room takes them, and that definitions and tenants do not share slots. Set `EL_CAPITAN_TEST_ROTATION` to `{"api_key","broker_url"}` with a second API key and broker user of the second tenant to include credential rotation. Without it that part is skipped. The overall deadline test requires schema 13 or later and fails on older engines.
 
-The six M4 tests passed with no skips on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1. The engine database was first provisioned and exercised on schema 13 at commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, then upgraded in place to schema 14. The same tests passed with SDK 0.2.0 and 0.3.0 on both schemas. A separate manual check kept a live coordinator, workers and a suspended session task running across the schema 14 upgrade. The task resumed and succeeded with its deadline shifted by the full wait.
+With SDK 0.4.0 the whole suite, 12 tests with rotation, passed twice in a row on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1 with a three-hour acknowledgement timeout. The first capacity case fails on SDK 0.3.0, so it does detect the former prefetching.
+
+Before that, the six M4 tests passed with no skips on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1. The engine database was first provisioned and exercised on schema 13 at commit `5fd45cdff16f5ec3f53cba9af6819bc7ffe4a033`, then upgraded in place to schema 14. The same tests passed with SDK 0.2.0 and 0.3.0 on both schemas. A separate manual check kept a live coordinator, workers and a suspended session task running across the schema 14 upgrade. The task resumed and succeeded with its deadline shifted by the full wait.
 
 The 2,500 ms task remained suspended for 3,168 ms without a local reasoning attempt, and its deadline shifted by the same 3,168 ms. The same task acknowledged resume and succeeded with less than the original budget available. A separate slow resumed task received cancellation and reconciled to `task_timeout`, pausing its session. The suite also verified finite suspension expiry, retry deadlines and replay. It uses deterministic providers.
