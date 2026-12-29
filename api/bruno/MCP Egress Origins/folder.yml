@@ -3,12 +3,12 @@ info:
   type: folder
   seq: 12
   tags:
-    - platform
+    - operator
 
 request: {}
 
 docs:
   content: |-
-    Needs `PLATFORM_API_KEY`. Approval is global: every tenant can then connect to the origin.
+    Needs `OPERATOR_API_KEY`. Approval is global: every tenant can then connect to the origin.
     Approve only `mcpOrigin` of a server you control. Origins cannot be edited or deleted, only disabled.
   type: text/markdown

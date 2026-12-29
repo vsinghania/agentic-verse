@@ -27,6 +27,8 @@ export class RequestLogger {
     const fields = {
       request_id,
       method: request.method,
+      // Set only after an operator authenticated, so administration can be attributed to a key.
+      operator_key_id: response.locals.operator_context?.key_id,
       route: typeof request.route?.path === 'string' ? request.route.path : undefined,
       status_code: response.headersSent ? response.statusCode : undefined,
       response_time_ms: Math.round(performance.now() - started_ms),

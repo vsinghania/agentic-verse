@@ -23,6 +23,9 @@ export class ElCapitanMappingVerifier implements MappingVerifierInterface {
     if (error instanceof WorkerAuthenticationError || error instanceof APIError && error.status === 401) {
       return new MappingUnavailableError('authentication_rejected', { cause: error });
     }
+    if (error instanceof APIError && error.code === 'tenant_suspended') {
+      return new MappingUnavailableError('tenant_suspended', { cause: error });
+    }
     if (error instanceof ConfigurationError) {
       return new MappingUnavailableError('configuration_rejected', { cause: error });
     }

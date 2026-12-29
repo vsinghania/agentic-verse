@@ -36,7 +36,7 @@ export type ElCapitanMappingEntry = {
   id: string;
   tenant_id: string;
   revision: bigint;
-  /** False when the mapping or its local tenant is disabled. */
+  /** False when the mapping is disabled. A suspended tenant's mapping stays enabled, because its accepted work settles. */
   enabled: boolean;
 } & ({ mapping: ElCapitanMapping; failure?: undefined } | { mapping?: undefined; failure: MappingFailure });
 
@@ -44,6 +44,18 @@ export interface MappingCredentialsInput {
   api_key: string;
   broker_url: string;
 }
+
+/** Connects a local tenant to an existing El Capitan tenant. The definitions are registered, not supplied. */
+export interface ElCapitanConnection extends ElCapitanCredentials {
+  tenant_id: string;
+  broker_url: string;
+  concurrency_per_subscription: number;
+}
+
+/** The exact definition versions that a mapping subscribes to. */
+export type DefinitionPins = Required<
+  Pick<ElCapitanMappingSettings, 'definition_version_id' | 'content_hash' | 'session_definition'>
+>;
 
 export interface MappingUpdateInput {
   concurrency_per_subscription?: number | undefined;

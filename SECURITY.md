@@ -11,7 +11,10 @@ Do not expose the development configuration to the internet. Use separate
 customer tenant credentials, trusted backend callers, TLS, restricted RabbitMQ
 users, a secret manager and deployment-level network/egress controls. See the
 [control plane guide](docs/m1_control_plane.md) for tenant and tool credential
-boundaries. Tenant API keys grant full authority within their tenant.
+boundaries. Tenant API keys grant full authority within their tenant. Operator
+keys grant full authority over the deployment through `/v1/admin`. Restrict that
+path to operator networks where you can. See
+[tenant administration](docs/tenant_administration.md).
 
 ## Reporting vulnerabilities
 

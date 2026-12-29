@@ -58,7 +58,7 @@ History is read in pages of eight. Each contribution and the combined serialized
 
 ## Provisioning and rollout
 
-Drain older roles before applying `npm run db:migrate`. Deploy the new coordinator and workers before permitting session traffic. Use the [M2 tenant setup](m2_execution.md) and [M3 worker configuration](m3_execution.md). Keep the existing v1 mapping. With the same tenant credentials, provision the exact versions in order.
+Drain older roles before applying `npm run db:migrate`. Deploy the new coordinator and workers before permitting session traffic. Use the [M2 tenant setup](m2_execution.md) and [M3 worker configuration](m3_execution.md). Tenants [provisioned over HTTP](tenant_administration.md#provision-a-tenant) already have both definitions. For a mapping without v2, keep the existing v1 mapping. With the same tenant credentials, provision the exact versions in order.
 
 ```sh
 npm run el-capitan:provision
@@ -86,13 +86,15 @@ The task policy controls external retries and timeouts. A busy turn with no susp
 
 ## Verification
 
-Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.4.0 and a v0.3.0 engine on schema 14 with isolated PostgreSQL and RabbitMQ. Run the engine from the [release binary](https://github.com/vsinghania/el-capitan/releases/tag/v0.3.0), or build it from the `v0.3.0` tag with its Compose file. Do not depend on a published GHCR image.
+Run the [local checks](local_development.md) including clean and M3 upgrade migrations, reapplication and schema drift. For the real suite supply `TEST_DATABASE_URL` and two isolated tenant mappings with both definitions in `EL_CAPITAN_TEST_TENANTS` as described in M2. Use the pinned El Capitan SDK 0.5.0 and a v0.5.0 engine on schema 15 with isolated PostgreSQL and RabbitMQ. Build the engine from the `v0.5.0` tag, which has no published binary or image.
 
 ```sh
 npm run test:el-capitan
 ```
 
-The suite runs every test without an opt-in flag. It covers seven execution and session cases, two [tenant mapping](tenant_mappings.md) lifecycles and two [capacity](tenant_mappings.md#capacity) cases. The capacity cases read the broker's queues to prove that a full worker leaves tasks there, that a second replica with room takes them, and that definitions and tenants do not share slots. Set `EL_CAPITAN_TEST_ROTATION` to `{"api_key","broker_url"}` with a second API key and broker user of the second tenant to include credential rotation. Without it that part is skipped. The overall deadline test requires schema 13 or later and fails on older engines.
+The suite runs every test without an opt-in flag. It covers seven execution and session cases, two [tenant mapping](tenant_mappings.md) lifecycles, two [capacity](tenant_mappings.md#capacity) cases and one [provisioning and suspension](tenant_administration.md) case. The last one needs engine v0.5.0. The capacity cases read the broker's queues to prove that a full worker leaves tasks there, that a second replica with room takes them, and that definitions and tenants do not share slots. Set `EL_CAPITAN_TEST_ROTATION` to `{"api_key","broker_url"}` with a second API key and broker user of the second tenant to include credential rotation. Without it that part is skipped. The overall deadline test requires schema 13 or later and fails on older engines.
+
+With SDK 0.5.0 the whole suite passed with rotation and no skips on an engine built from the `v0.5.0` tag, PostgreSQL 18.7 and RabbitMQ 4.4.1 with a three-hour acknowledgement timeout.
 
 With SDK 0.4.0 the whole suite, 12 tests with rotation, passed twice in a row on the released v0.3.0 linux/arm64 binary, PostgreSQL 18.7 and RabbitMQ 4.4.1 with a three-hour acknowledgement timeout. The first capacity case fails on SDK 0.3.0, so it does detect the former prefetching.
 

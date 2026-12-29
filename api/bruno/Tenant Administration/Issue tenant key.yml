@@ -1,0 +1,42 @@
+info:
+  name: Issue tenant key
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/{{provisionedTenantId}}/api-keys"
+  headers:
+    - name: Authorization
+      value: "Bearer {{operatorApiKey}}"
+    - name: Content-Type
+      value: "application/json"
+  body:
+    type: json
+    data: |-
+      {
+        "label": "Bruno replacement key"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("replacementKeyId", res.getBody().id);
+          bru.setVar("replacementTenantKey", res.getBody().api_key);
+        }
+    - type: tests
+      code: |-
+        test("The one-time key is returned", function () {
+          expect(res.getStatus()).to.equal(201);
+          // Compare a boolean so a failure never prints the key.
+          expect(/^avk_[A-Za-z0-9_-]{43}$/.test(res.getBody().api_key)).to.equal(true);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

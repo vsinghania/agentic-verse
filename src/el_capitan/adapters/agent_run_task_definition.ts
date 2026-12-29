@@ -1,4 +1,4 @@
-import { RequestCancelledError } from 'el-capitan-sdk';
+import { APIError, RequestCancelledError } from 'el-capitan-sdk';
 import type {
   DefinitionReference, JsonSchema, RegisterTaskDefinitionRequest, TaskDefinitionPolicy, TaskDefinitionVersion,
   TaskDefinitionClientInterface, WorkerTask,
@@ -25,12 +25,30 @@ export class AgentRunTaskDefinition {
     retry_cap_ms: 2000,
   });
 
-  static async provision(client: TaskDefinitionClientInterface, version: 1n | 2n = 1n): Promise<TaskDefinitionVersion> {
-    const registered = await client.register(this.registration(version));
-    if (registered.version.version !== version) {
-      throw new Error('El Capitan execute definition registration returned an unexpected version');
+  /** Registers the exact contract, or finds the version an earlier call registered. Never changes an existing version. */
+  static async provision(
+    client: TaskDefinitionClientInterface,
+    version: 1n | 2n = 1n,
+    signal?: AbortSignal,
+  ): Promise<TaskDefinitionVersion> {
+    const registered = await this.register(client, version, signal);
+    return this.verify(client, registered.id, registered.content_hash, signal, version);
+  }
+
+  private static async register(client: TaskDefinitionClientInterface, version: 1n | 2n, signal: AbortSignal | undefined) {
+    try {
+      const registered = await client.register(this.registration(version), signal ? { signal } : undefined);
+      if (registered.version.version === version) {
+        return registered.version;
+      }
+    } catch (error) {
+      // The tenant already used this key for another contract, which no retry can replace.
+      if (error instanceof APIError && error.status === 409) {
+        throw new MappingUnavailableError('definition_mismatch', { cause: error });
+      }
+      throw error;
     }
-    return this.verify(client, registered.version.id, registered.version.content_hash, undefined, version);
+    throw new MappingUnavailableError('definition_mismatch');
   }
 
   /** Verifies v1, and v2 when the mapping configures sessions. */

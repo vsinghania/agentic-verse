@@ -1,13 +1,20 @@
+import { Transactional } from '../lib/decorators/transaction_decorators.js';
 import { Pagination } from '../lib/pagination.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/app_error.js';
+import type { TransactionManagerInterface } from '../platform/transaction/transaction_interface.js';
 import type { TenantContext, TenantIdentity } from '../tenant/tenant.types.js';
+import type { TenantLockInterface } from '../tenant/tenant_lock_interface.js';
 import type { ToolRepositoryInterface } from './repositories/tool_repository_interface.js';
 import type { ExecutableTool, ToolDetail, ToolListQuery, ToolPatch, ToolWithServerStatus } from './tool.types.js';
 import { ToolInputSchema } from './tool_input_schema.js';
 import type { ExecutableToolLookup, ToolServiceInterface } from './tool_service_interface.js';
 
 export class ToolService implements ToolServiceInterface, ExecutableToolLookup {
-  constructor(private readonly repository: ToolRepositoryInterface) {}
+  constructor(
+    private readonly repository: ToolRepositoryInterface,
+    private readonly tenant_lock: TenantLockInterface,
+    private readonly transactions: TransactionManagerInterface,
+  ) {}
 
   async listTools(context: TenantContext, page: ToolListQuery) {
     const rows = await this.repository.listTools(context.tenant_id, page);
@@ -41,7 +48,9 @@ export class ToolService implements ToolServiceInterface, ExecutableToolLookup {
     };
   }
 
+  @Transactional((service: ToolService) => service.transactions)
   async updateTool(context: TenantContext, id: string, patch: ToolPatch) {
+    await this.tenant_lock.acquireActive(context.tenant_id);
     if (patch.idempotency_key_supported) {
       return this.attestIdempotencySupport(context, id, patch);
     }

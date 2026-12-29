@@ -14,14 +14,21 @@ never a shared or production deployment.
    also need `CREDENTIAL_ENCRYPTION_KEY`. The
    [control plane guide](../../docs/m1_control_plane.md#credential-and-mcp-deployment)
    shows how to generate one.
-2. From the repository root, provision a customer tenant. Its key is printed once.
+2. From the repository root, create a customer tenant without El Capitan. Its key is
+   printed once.
 
    ```sh
    npm --silent run tenant:provision -- customer 'Bruno development'
    ```
 
+   Tenant Administration and MCP Egress Origins need an operator key:
+
+   ```sh
+   npm --silent run operator-key -- create --label 'Bruno'
+   ```
+
    Two optional tenants enable more folders: a second `customer` for tenant
-   isolation, and the `platform` tenant for global agents and MCP origins. A database
+   isolation, and the `platform` tenant for global agents. A database
    has only one platform tenant.
 3. Copy the private environment file and fill in the values you need.
 
@@ -32,9 +39,11 @@ never a shared or production deployment.
    | Variable | Value |
    | --- | --- |
    | `TENANT_API_KEY` | Customer key. Required by every folder except Service. |
-   | `PLATFORM_API_KEY` | Platform key for Global Agents, Platform Tenant and MCP Egress Origins. |
+   | `PLATFORM_API_KEY` | Platform tenant key for Global Agents and Platform Tenant. |
+   | `OPERATOR_API_KEY` | Operator key for Tenant Administration and MCP Egress Origins. |
    | `SECOND_TENANT_API_KEY` | Key of a different customer for Tenant Isolation. |
    | `MCP_SECRET`, `ROTATED_MCP_SECRET` | Any two throwaway strings without spaces. |
+   | `EL_CAPITAN_TENANT_ID`, `EL_CAPITAN_API_KEY`, `EL_CAPITAN_BROKER_URL` | An unused El Capitan tenant for Tenant Administration. |
 
 4. Open `api/bruno` in Bruno and select **Local**. If the API is not on port 3000,
    change `baseUrl`.
@@ -61,7 +70,8 @@ earlier ones. IDs that have not been captured are placeholders that the API reje
 | Runs | Agents. |
 | Sessions | Agents. |
 | Validation | Customer key. **Tenant Isolation** also needs Agents and the second customer key. **Platform Tenant** needs the platform key. |
-| MCP Egress Origins | Platform key. Its **Manual** subfolder also needs the customer key. |
+| MCP Egress Origins | Operator key. Its **Manual** subfolder also needs the customer key. |
+| Tenant Administration | Operator key and an [El Capitan tenant](#tenant-administration). |
 
 Subfolders hold requests that need extra fixtures or change state you may still be
 using, such as revoking a credential or disabling an agent. Run these on purpose,
@@ -79,7 +89,7 @@ repository and run it from `api/bruno`. This baseline needs only the customer ke
 credential encryption and the MCP secrets:
 
 ```sh
-bru run -r --env Local --exclude-tags manual,mcp,platform,isolation
+bru run -r --env Local --exclude-tags manual,mcp,platform,operator,isolation
 ```
 
 Captured IDs last for one command, so name dependent folders together:
@@ -129,6 +139,28 @@ The fixture lists a plain tool and one that requires an idempotency key, which t
 **Tools/Manual** opt-in needs. It accepts any credential, so it shows that a
 binding resolves, not that a server enforces authentication. For **Credential
 Bindings**, run Credentials in the same command with the same `mcpOrigin`.
+
+## Tenant administration
+
+**Provision tenant** contacts a real El Capitan engine, v0.5.0 or newer, and needs a
+tenant there that is not connected yet. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant)
+shows how to create one. Set `elCapitanEndpoint` to the engine and start the API with
+credential encryption and the same endpoint:
+
+```sh
+EL_CAPITAN_ALLOWED_ENDPOINTS=http://127.0.0.1:8080 npm run dev
+```
+
+The folder ends with a replacement tenant key and the initial one revoked. Its
+**Manual** subfolder changes the mapping and suspends the tenant. It uses captured IDs
+and the replacement key, so run both folders in one command:
+
+```sh
+bru run "Tenant Administration" "Tenant Administration/Manual" --env Local
+```
+
+See [tenant administration](../../docs/tenant_administration.md) for errors, recovery
+and the effects of suspension.
 
 ## Execution and streaming
 

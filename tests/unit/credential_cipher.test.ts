@@ -4,6 +4,22 @@ import { test } from 'node:test';
 
 import { CredentialCipher } from '../../src/credential/credential_cipher.js';
 
+test('a fingerprint depends on the value, its purpose and the key', () => {
+  const key = randomBytes(32).toString('base64url');
+  const cipher = new CredentialCipher(key, 'test');
+  const { digest, key_id } = cipher.fingerprint('value', 'purpose');
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.equal(key_id, 'test');
+  assert.equal(new CredentialCipher(key, 'other').fingerprint('value', 'purpose').digest, digest);
+  for (const other of [
+    cipher.fingerprint('other', 'purpose'),
+    cipher.fingerprint('value', 'other'),
+    new CredentialCipher(randomBytes(32).toString('base64url'), 'test').fingerprint('value', 'purpose'),
+  ]) {
+    assert.notEqual(other.digest, digest);
+  }
+});
+
 test('credential encryption authenticates the ciphertext, key and credential identity', () => {
   const cipher = new CredentialCipher(randomBytes(32).toString('base64url'), 'test');
   const secret = 'generated-test-credential';

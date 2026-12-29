@@ -6,7 +6,7 @@ Planning decisions through 19 Dec 2026. This is a design baseline, not an assert
 
 The API role runs independently on Node 22 with Express 5, PostgreSQL 18.7, Drizzle, Zod and Pino. The API startup and migration CLI load local configuration with dotenv. The API validates configuration at startup and creates an instance-owned database pool. The [local development guide](local_development.md) describes setup and configuration.
 
-- The initial `tenants` migration establishes UUID identity, a nonempty name, active or disabled status, JSON object policy defaults and timestamps. Tenant names can repeat. Apply migrations explicitly before serving workloads that need the schema.
+- The initial `tenants` migration establishes UUID identity, a nonempty name, a status, JSON object policy defaults and timestamps. Tenant names can repeat. Apply migrations explicitly before serving workloads that need the schema.
 - `GET /healthz` reports process liveness. `GET /readyz` checks database reachability with a bounded `SELECT 1` and returns HTTP 503 when PostgreSQL is unavailable. Concurrent readiness requests share the pending probe. The API can listen while PostgreSQL is unavailable.
 - HTTP completion logs include the generated request ID, method, status and elapsed time. Responses use fixed error messages and stable codes. The request logger omits URLs, headers and payloads, and error logs retain only safe type and code fields.
 - SIGINT and SIGTERM stop admission, drain active HTTP requests and close the database pool. The process forces exit if shutdown exceeds its deadline.
@@ -18,8 +18,8 @@ The tenant-authenticated `/v1` API adds API keys, subjects, encrypted static cre
 - Bootstrap assembles capability dependencies, App composes HTTP routes, HttpListener owns the listener and ProcessLifecycle owns shutdown. The protected router authenticates once. Typed Express locals carry tenant identity and parsed validation output. Transport-independent named errors map to the stable HTTP envelope at one boundary.
 - One process Pino logger adds active OpenTelemetry trace and span IDs to request logs. The HTTP boundary emits a small set of safe span attributes and extracts W3C Trace Context. Export is optional and bounded by shutdown. MCP connections carry only their configured connection credentials.
 - New entity IDs are UUIDv7, using PostgreSQL 18 defaults or the shared generator for preallocated IDs. Existing UUIDs and agent version ordinals remain valid. Lists use bounded, tenant-scoped keyset queries.
-- Operator-only provisioning creates the initial key atomically. The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
-- A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses a platform-managed origin registry, connection-time address checks, bounded requests and redirect rejection.
+- Provisioning creates the initial key atomically and is reserved for [operators](#tenant-administration). The reserved platform tenant shares the same tenant and agent schema as customers. Tenant-scoped application queries and composite foreign keys enforce owned relationships.
+- A configured AES-256-GCM key protects static credential secrets and authenticates their binding identity. MCP discovery scopes credentials to the endpoint origin and designated tenant or subject binding. Discovery uses an operator-managed origin registry, connection-time address checks, bounded requests and redirect rejection.
 - Catalogue snapshots reconcile by server revision and native tool name. Tools retain stable IDs and administrator-managed retry classification and enabled state. Idempotency support survives only an unchanged input schema and connection.
 - Graph resolution validates complete configuration and pins distinct placements, instructions and tool IDs. Graph pinning, version publication and global imports share a tenant row lock. The lock covers ownership and allocation, including the first import before any local agent exists. Revisit lock granularity if measured session admission throughput warrants it. A deferred pointer constraint allows atomic record creation, and database triggers protect immutable versions and provenance. Imports support portable graphs and preserve dependency defaults.
 
@@ -70,11 +70,22 @@ These amendments apply to the M2–M4 behavior described above.
 
 Migration 0011 adds the nineteenth business table and replaces two environment lists. Mutable trust decisions live in PostgreSQL. Process configuration keeps only infrastructure limits and the development loopback switch.
 
-- `mcp_egress_origins` is a global registry of exact origins, managed only by the platform tenant. Tenants cannot grant themselves egress. An empty, disabled or unreadable registry denies the connection.
+- `mcp_egress_origins` is a global registry of exact origins, managed only by [operators](#tenant-administration). Tenants cannot grant themselves egress. An empty, disabled or unreadable registry denies the connection.
 - The API and workers read approval at the point of use, with no snapshot or cache. A worker checks the origin and the tool contract and resolves the credential again after the durable intent and before connecting. This adds a few indexed reads per call and lets revocation reach every replica. A revocation does not recall a call in flight.
 - `tools.idempotency_key_supported` records the owning tenant's attestation about one remote contract. It is independent of `retry_safety` and is never derived from remote metadata. It is part of the tool definition hash, so a change invalidates definitions a worker already loaded.
 - Reconciliation resets the attestation in the same transaction that changes the schema or connection. Enabling validates the stored contract, then locks the server row at the validated revision. Either order of a concurrent refresh leaves no consent for a different contract.
 - One schema policy decides both whether support can be enabled and whether a worker can execute the tool.
+
+### Tenant administration
+
+Migration 0014 adds the twenty-first and twenty-second business tables and an operator plane under `/v1/admin`. The [tenant administration guide](tenant_administration.md) covers the routes, errors and rollout.
+
+- **Two separate identities.** Operator keys live in `operator_api_keys`, belong to no tenant and authenticate only `/v1/admin`. Tenant keys authenticate everything else. `AdminPlane` is mounted first and answers every path below it, so a request never falls through to the other authentication. The platform tenant owns shared agents and is not an operator. Operator keys are created with database access only, so an operator key cannot create another one.
+- **Existing El Capitan tenants.** The operator supplies the credentials of a tenant that El Capitan has already created. AgenticVerse holds no El Capitan operator or broker administrator credentials.
+- **Three steps.** `TenantProvisioningService` commits a reservation, talks to El Capitan outside any transaction, then commits the active tenant, its first key and its mapping together. The El Capitan requests are idempotent, so the same request resumes after any failure and concurrent requests converge on one commit. A reserved tenant has no key and admits nothing.
+- **Checks before writes.** The API key's tenant is confirmed before any definition is registered, so a wrong key changes nothing in another El Capitan tenant. The deployment lists the endpoints that may receive a supplied key. The request does not choose freely.
+- **No stored request.** The reservation keeps an HMAC of the request under a purpose-bound key derived from the encryption key. A plain hash of a body with credentials could be tested against guesses.
+- **Suspension is an admission rule.** A tenant is `provisioning`, `active` or `suspended`. Every operation that accepts or changes something checks the status under the tenant row lock, so nothing is accepted once a suspension has committed. Runs accepted earlier are dispatched, executed and reconciled as usual. A new external task is refused permanently, because a retry would only use up its attempts. The mapping does not change, and El Capitan is not told.
 
 ## Execution path
 
@@ -100,7 +111,7 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 - PostgreSQL is the source of truth. Both roles reread the mappings on an interval. `WorkerSupervisor` replaces a worker when its revision changes and starts the next one only after the previous one has drained. `TaskGatewayDirectory` keeps one verified gateway per revision for the coordinator.
 - A write verifies with the engine first, outside any transaction. It then takes a lock for the product, checks the rules against every stored mapping and updates the row only if its revision is unchanged.
 - The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment, to stop intake as soon as it changed.
-- Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A disabled tenant is refused permanently.
+- Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A [suspended tenant](#tenant-administration) keeps its workers, and only tasks that would create a new run are refused.
 - Retiring a worker gives its running attempts the SDK's longest drain. Only process shutdown applies the shorter shutdown limit.
 - `MappingSubscriptions` lists the definitions a mapping subscribes to. The worker registers exactly that list, and `MappingSetPolicy` counts slots from it. Each subscription has its own `concurrency_per_subscription` slots, and the active mappings can use [32 in total](tenant_mappings.md#capacity). This limits configuration per process. It is not a shared semaphore, a cluster quota or session admission.
 - If the mappings cannot be read, no process assumes that the last known set is still allowed. Workers drain and the coordinator dispatches nothing.
@@ -110,6 +121,8 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 | Class | Owns |
 | --- | --- |
 | `ElCapitanMappingService` | Changes to El Capitan mappings, and the decrypted mappings for both roles |
+| `TenantProvisioningService` | One provisioning request, from its reservation to the final commit |
+| `ElCapitanProvisioningService` | Which El Capitan connections are acceptable, and preparing one for a mapping |
 | `WorkerSupervisor` | Which tenant workers run, and when each is retried or replaced |
 | `ElCapitanTenantWorker` | One mapping revision: its El Capitan credentials, task definitions and one SDK worker |
 | `AgentRunTaskHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
@@ -205,13 +218,13 @@ Credential binding at MCP server/connection level; tenant service credentials or
 
 Tool retry_safety: read_only, idempotent, non_idempotent, unknown default. Built-ins classified by implementation; trusted tenant admin config for MCP; don't blindly trust external annotations. Snapshot effective classification on invocation. Recovery includes completed and uncertain effects. A trusted per-tool contract, attested by the owning tenant, and matching original arguments and binding are required for key reuse. Runtime native tools require SDK/sandbox controls; reject unsupported permissions, track actual visibility.
 
-## 4. Data model — 20 business tables
+## 4. Data model — 22 business tables
 
 PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/policies/payload/usage; relational keys for ownership, identity, state and order. Logical separation of event plane, same DB initially; minimal event indexes. Partition/archive or add event storage only when measured. Explicit schema migrations. Target inventory, not all M0 DDL.
 
 | # | Table | Responsibility / fields |
 |---|---|---|
-| 1 | tenants | Tenant state, identity, limits and retention config. |
+| 1 | tenants | Tenant state (provisioning, active, suspended), identity, limits and retention config. |
 | 2 | tenant_api_keys | Hashed/revocable tenant keys, metadata; no plaintext storage. |
 | 3 | subjects | Tenant-owned execution identities, stable references. |
 | 4 | agents | Definition metadata, state, latest version, source provenance. |
@@ -229,8 +242,10 @@ PostgreSQL primary V1, separate owned DB. JSONB for variable graph/config/polici
 | 16 | dispatch_outbox | API-originated eligibility/dispatch, run/tenant, status/attempts/due time, reservation expiry/identity, last error/times. |
 | 17 | tools | Stable tenant tool ID, MCP/built-in, server ref, name/description/schema, availability/retry safety/idempotency attestation/timestamps. |
 | 18 | model_invocations | Attempt, owning agent invocation, model and response reference, bounded input/output, nullable usage, status/error/times. |
-| 19 | mcp_egress_origins | Platform-managed exact MCP origins, enabled state/timestamps. No tenant ownership. |
+| 19 | mcp_egress_origins | Operator-managed exact MCP origins, enabled state/timestamps. No tenant ownership. |
 | 20 | tenant_mappings | Customer tenant to external product tenant, status, non-secret configuration, encrypted credentials, revision/timestamps. |
+| 21 | operator_api_keys | Hashed/revocable deployment operator keys, label/expiry. No tenant ownership. |
+| 22 | tenant_provisionings | Idempotency key of one provisioning request, reserved tenant, keyed request hash, initial key ID, completion time. |
 
 Enforce tenant-aware FKs, uniqueness for session sequence, external task identity, request idempotency, version, tool identity, import provenance. Entry node can be unset before queued run admission, fixed before first execution and across retries. Use actual runtime/provider correlation IDs scoped appropriately. Usage includes failed attempts; don't double-count inclusive parent totals and children. Individual model calls only when observable; else aggregate attempt usage. Cost estimates not billing.
 

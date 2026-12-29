@@ -2,7 +2,7 @@
 
 A tenant mapping links one AgenticVerse customer tenant to its own El Capitan tenant. It holds what the coordinator and worker need to reach that tenant: the engine endpoint and API key, the RabbitMQ worker account, the pinned execute definitions and the number of execution slots for each definition.
 
-Mappings live in the `tenant_mappings` table and are managed with the `tenant-mapping` command. Running coordinators and workers pick up changes without a restart. There is no HTTP API for them.
+Mappings live in the `tenant_mappings` table. New customers get theirs when an operator [provisions the tenant over HTTP](tenant_administration.md#provision-a-tenant), and the same API rotates, changes, enables and disables it. The [`tenant-mapping` command](#commands) works directly on the database and remains for adoption, import and repair. Running coordinators and workers pick up changes without a restart.
 
 ## What is stored
 
@@ -24,8 +24,23 @@ The two tenant IDs, the endpoint and an existing definition version cannot be ch
 
 - Apply the migrations with `npm run db:migrate`. A database that already has mappings needs the [coordinated upgrade](#upgrade-to-per-subscription-capacity).
 - Raise the [RabbitMQ acknowledgement timeout](#rabbitmq-acknowledgement-timeout) before any worker connects.
-- Give the command, the coordinator and the worker the same `CREDENTIAL_ENCRYPTION_KEY` and `CREDENTIAL_ENCRYPTION_KEY_ID` as the API. The coordinator did not need them before.
+- Give the API, the coordinator, the worker and the command the same `CREDENTIAL_ENCRYPTION_KEY` and `CREDENTIAL_ENCRYPTION_KEY_ID`.
 - `TENANT_MAPPING_REFRESH_MS` sets how often the coordinator and worker reread the mappings. The default is 5000 ms and the range is 100 to 60000 ms.
+
+## Change a mapping over HTTP
+
+An operator changes the mapping of a tenant with its AgenticVerse tenant ID. `admin` and `base` are defined in [tenant administration](tenant_administration.md#recover-from-a-lost-response).
+
+```sh
+mapping="$base/tenants/<tenant_id>/el-capitan-mapping"
+admin "$mapping"
+admin -X PATCH "$mapping" -d '{"concurrency_per_subscription":2,"expected_revision":"1"}'
+admin -X POST "$mapping/disable"
+admin -X POST "$mapping/enable"
+admin "$mapping/rotate" --data-binary @- < /secure/path/credentials.json
+```
+
+`rotate` takes `api_key`, `broker_url` and an optional `expected_revision`. Reading a file keeps the secrets out of the process list. The rules, verification and limits are the same as for the command.
 
 ## Commands
 
@@ -74,18 +89,18 @@ Secrets are never accepted as arguments. Pipe the JSON to standard input, or use
 
 ### What is verified
 
-Before a change is stored, the command reads the execute definitions from El Capitan with the supplied API key and compares version, hash, schema and policy. `disable` skips this.
+Before a change is stored, the command reads the execute definitions from El Capitan with the supplied API key and compares version, hash, schema and policy. `disable` skips this. Provisioning over HTTP also asks the engine which tenant the API key belongs to, which needs El Capitan v0.5.0.
 
-Two values are not verified:
+Two things are not verified:
 
-- **The El Capitan tenant ID.** The SDK cannot tell which tenant an API key belongs to. Record the ID and the key together when you provision them.
-- **The broker URL.** A wrong one is stored, and the worker then logs connection warnings and receives no tasks. Check the worker after `create` or `rotate`.
+- **The El Capitan tenant ID in `create` and `import`.** Record the ID and the key together when you create them.
+- **The broker password.** A wrong one is stored, and the worker then logs connection warnings and receives no tasks. Check the worker after every new or rotated credential. If the user has the engine's own name format, `wfe-tenant-<tenant ID>.<suffix>`, its tenant ID must match.
 
 ### Limits
 
 - 16 active mappings.
 - `concurrency_per_subscription` from 1 to 8, and 32 [execution slots](#capacity) in total across the active mappings.
-- 256 mappings in total, including disabled ones. Mappings are not deleted. `create` and `import` are refused beyond that.
+- 256 mappings in total, including disabled ones. Mappings are not deleted. New ones are refused beyond that.
 - No two mappings share an API key, a broker user or a definition version. Disabled mappings count, because their tasks may still be running.
 
 ### Capacity
@@ -120,27 +135,33 @@ When all slots of a subscription are in use, further tasks stay in RabbitMQ, whe
 
 A worker acknowledges a task's notification when the attempt ends. RabbitMQ closes the subscription of a worker that takes longer than its acknowledgement timeout, which is 30 minutes by default. The attempt goes on and the worker reconnects, but the tenant's intake is interrupted.
 
-Set the timeout above twice the longest attempt the engine accepts, plus a margin. With El Capitan's default `MAX_ATTEMPT_TIMEOUT` of one hour, use three hours. A broker administrator applies it as a policy with El Capitan's [`worker-ack-timeout.sh`](https://github.com/vsinghania/el-capitan/blob/v0.4.0/scripts/worker-ack-timeout.sh), where `rabbitmqctl` is available:
+Set the timeout above twice the longest attempt the engine accepts, plus a margin. With El Capitan's default `MAX_ATTEMPT_TIMEOUT` of one hour, use three hours. A broker administrator applies it as a policy with El Capitan's [`worker-ack-timeout.sh`](https://github.com/vsinghania/el-capitan/blob/v0.5.0/scripts/worker-ack-timeout.sh), where `rabbitmqctl` is available:
 
 ```sh
 sh worker-ack-timeout.sh / 10800000
 ```
 
-**Apply it before the workers connect.** A connected worker keeps the old timeout until it reconnects, even though the queue already shows the new policy. AgenticVerse does not set or check this policy. See the [El Capitan operations guide](https://github.com/vsinghania/el-capitan/blob/v0.4.0/docs/operations.md#rabbitmq-acknowledgement-timeout).
+**Apply it before the workers connect.** A connected worker keeps the old timeout until it reconnects, even though the queue already shows the new policy. AgenticVerse does not set or check this policy. See the [El Capitan operations guide](https://github.com/vsinghania/el-capitan/blob/v0.5.0/docs/operations.md#rabbitmq-acknowledgement-timeout).
 
 If a worker loses its broker connection, running attempts continue under their engine lease. After it reconnects, it can briefly hold up to one more notification per slot. Those tasks are not claimed until a slot is free. Late or repeated notifications never start a second attempt, because the engine decides who owns a task.
 
 ## Add a tenant to running roles
 
-The coordinator and worker can already be running, even with no mappings.
+The coordinator and worker can already be running, even with no mappings. [Provision the tenant over HTTP](tenant_administration.md#provision-a-tenant). Within the refresh interval the coordinator logs `Tenant mapping loaded` and each worker logs `Tenant worker started`, both with the `mapping_id` and `revision`.
 
-1. Provision the AgenticVerse tenant and store its key safely.
+The [quickstart](quickstart.md) shows this for one local tenant.
+
+### Adopt or repair with the command
+
+Use the commands below when HTTP provisioning does not fit: the engine is older than v0.5.0, the AgenticVerse tenant exists but was never connected, or existing definitions have to be adopted with their IDs. Runs that were already queued for the tenant are dispatched once it is mapped.
+
+1. If there is no AgenticVerse tenant yet, create one and store its key safely.
 
    ```sh
    npm --silent run tenant:provision -- customer "Example"
    ```
 
-2. Create the El Capitan tenant, its API key and its restricted RabbitMQ user with the [El Capitan administration guide](https://github.com/vsinghania/el-capitan/blob/v0.4.0/api/administration-v1.md).
+2. Create the El Capitan tenant, its API key and its restricted RabbitMQ user with the [El Capitan administration guide](https://github.com/vsinghania/el-capitan/blob/v0.5.0/api/administration-v1.md).
 3. Set `EL_CAPITAN_ENDPOINT` and `EL_CAPITAN_API_KEY` from your secret store and register the definitions. Keep both outputs.
 
    ```sh
@@ -154,10 +175,6 @@ The coordinator and worker can already be running, even with no mappings.
    npm --silent run tenant-mapping -- create --file /secure/path/mapping.json
    ```
 
-5. Within the refresh interval the coordinator logs `Tenant mapping loaded` and each worker logs `Tenant worker started`, both with the `mapping_id` and `revision`. Runs that were already queued for the tenant are dispatched.
-
-The [quickstart](quickstart.md) shows the same steps for one local tenant.
-
 ## How changes take effect
 
 Every process rereads the mappings on its own timer. A change is eventual, bounded by the refresh interval plus the drain. Nothing recalls work that is already running.
@@ -166,9 +183,9 @@ Every process rereads the mappings on its own timer. A change is eventual, bound
 
 A worker can still claim a task between the change and its next refresh. That task runs normally, and the worker then stops taking more. It is not refused, because El Capitan counts every returned task as a used attempt and offers no way to hand one back. Disabling a mapping therefore never fails a task, even with `max_attempts` of 1.
 
-Disabling the AgenticVerse *tenant* is different, because the tenant has lost its access. Workers stop in the same way, but a task claimed in that window fails permanently and does not run.
+[Suspending the AgenticVerse tenant](tenant_administration.md#suspend-and-reactivate) is different. It closes the tenant's API and refuses new work, but accepted work keeps being dispatched and executed, and the mapping does not change.
 
-**Rotate.** Each worker drains and then starts again with the new credentials. The coordinator switches at its next refresh. Keep the old API key and broker user valid until every worker has logged `Tenant worker started` with the new revision, then revoke them. A submission with an unknown result is repeated with the new key and the same idempotency key, so it does not create a second run.
+**Rotate.** Each worker drains and then starts again with the new credentials. The coordinator switches at its next refresh. Keep the old API key valid until every worker has logged `Tenant worker started` with the new revision, then revoke it. The broker user is different if El Capitan manages it: its [rotation](https://github.com/vsinghania/el-capitan/blob/v0.5.0/api/administration-v1.md#rotate-broker-credentials) deletes the old user at once, so new tasks wait in the queue until the workers have the new URL. A submission with an unknown result is repeated with the new key and the same idempotency key, so it does not create a second run.
 
 **Update.** Works like a rotation. A task assigned to the previous worker still runs.
 
@@ -239,7 +256,7 @@ Restoring the backup would lose every run and session change made since. Rename 
    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/subscription_concurrency_rollback.sql
    ```
 
-   It keeps later settings, credentials and work, and raises each converted revision by one. It also removes the migration from Drizzle's ledger, so a later upgrade applies it again. It refuses to run if a newer migration was applied.
+   It keeps later settings, credentials and work, and raises each converted revision by one. It also removes the migration from Drizzle's ledger, so a later upgrade applies it again. It refuses to run if a newer migration was applied, which includes `0014_tenant_provisioning` of the current release.
 3. Start the previous release. It reads the number as the total of a mapping again. The acknowledgement timeout can stay.
 
 ## Move from `EL_CAPITAN_TENANTS`

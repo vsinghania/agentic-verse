@@ -10,6 +10,7 @@ import { validateRequest } from '../../lib/decorators/validation_decorators.js';
 import { run_create } from '../../run/run.schemas.js';
 import type { InvocationKind } from '../../runtime/invocation.types.js';
 import type { RunServiceInterface } from '../../run/run_service_interface.js';
+import { idempotency_headers } from '../header.schemas.js';
 import { page_query } from '../page.schemas.js';
 import { id_params } from '../path.schemas.js';
 import type { TenantResponse } from '../response.types.js';
@@ -20,7 +21,6 @@ const event_headers = z.object({
   'last-event-id': z.string().regex(/^(0|[1-9][0-9]{0,18})$/).transform(BigInt)
     .refine((value) => value <= 9_223_372_036_854_775_807n).prefault('0'),
 });
-const run_headers = z.object({ 'idempotency-key': z.string().trim().min(1).max(128).regex(/^[!-~]+$/) });
 const attempt_page = page_query.omit({ after: true }).extend({
   after: z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(version_number).optional(),
 });
@@ -41,10 +41,10 @@ export class RunController {
     return router;
   }
 
-  @validateRequest({ body: run_create, headers: run_headers })
+  @validateRequest({ body: run_create, headers: idempotency_headers })
   private async createRun(
     _request: Request,
-    response: TenantResponse<{ body: z.output<typeof run_create>; headers: z.output<typeof run_headers> }>,
+    response: TenantResponse<{ body: z.output<typeof run_create>; headers: z.output<typeof idempotency_headers> }>,
   ): Promise<void> {
     const { body, headers } = response.locals.validated;
     const result = await this.runs.createRun(response.locals.tenant_context, body, headers['idempotency-key']);

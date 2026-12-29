@@ -22,7 +22,9 @@ const ENGINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_FENCING_TOKEN = 9_223_372_036_854_775_807n;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_INPUT_DEPTH = 64;
-const PERMANENT_ADMISSION_ERRORS = new Set(['invalid_input', 'forbidden', 'not_found', 'conflict']);
+const PERMANENT_ADMISSION_ERRORS = new Set([
+  'invalid_input', 'forbidden', 'tenant_suspended', 'not_found', 'conflict',
+]);
 
 type AgentInput = Extract<RunTaskInput, { kind: 'agent' }>;
 type SessionInput = Extract<RunTaskInput, { kind: 'session' }>;
@@ -56,6 +58,7 @@ export class AgentRunTaskHandler {
           task_id: ENGINE_ID.test(task.task_id) ? task.task_id : undefined,
           attempt_id: ENGINE_ID.test(task.attempt_id) ? task.attempt_id : undefined,
           outcome: error instanceof PermanentTaskError ? 'permanent_failure' : 'retryable_failure',
+          reason: error instanceof PermanentTaskError && error.cause instanceof AppError ? error.cause.code : undefined,
           err: error,
         }, 'Worker execution failed');
       }
@@ -68,7 +71,7 @@ export class AgentRunTaskHandler {
   private async executeTask(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
     this.validateAssignment(task);
     const input = this.decodeInput(task);
-    const tenant = await this.requireActiveTenant(execution_signal);
+    const tenant = await this.requireMappedTenant(execution_signal);
 
     switch (input.kind) {
       case 'existing_run':
@@ -184,9 +187,9 @@ export class AgentRunTaskHandler {
   /**
    * Reads current authority before admission. The engine has already started this attempt and counts every returned
    * assignment as a failed one. A mapping that was changed or disabled therefore only stops further intake, and this
-   * assignment still runs. A disabled tenant has lost its access, so its assignment is refused.
+   * assignment still runs. So does one of a suspended tenant, if its run was accepted before. Admission refuses the rest.
    */
-  private async requireActiveTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
+  private async requireMappedTenant(execution_signal: AbortSignal): Promise<TenantIdentity> {
     execution_signal.throwIfAborted();
     const authority = await this.mapping_lookup.findAuthority(this.mapping.id);
     const tenant = authority?.tenant;

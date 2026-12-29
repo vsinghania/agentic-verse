@@ -36,6 +36,7 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_CONNECT_TIMEOUT_MS` | `1000` | Pool wait and connection establishment limit from 1 to 10000 ms. |
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
 | `TENANT_MAPPING_REFRESH_MS` | `5000` | How often the coordinator and worker reread the [tenant mappings](tenant_mappings.md), from 100 to 60000 ms. |
+| `EL_CAPITAN_ALLOWED_ENDPOINTS` | Empty | API only. Up to 16 El Capitan base URLs, separated by commas, that [tenants can be provisioned](tenant_administration.md#provision-a-tenant) with. Provisioning over HTTP is off while empty. |
 | `MCP_ALLOW_LOOPBACK` | `false` | Permits approved literal loopback MCP origins. Always off in production. |
 | `MCP_DISCOVERY_TIMEOUT_MS` | `5000` | MCP discovery deadline from 100 to 10000 ms. |
 | `MCP_TOOL_TIMEOUT_MS` | `10000` | Worker deadline for one MCP tool call from 100 to 60000 ms. |
@@ -51,11 +52,11 @@ Use `docker compose stop` to stop the local database while retaining data and `d
 
 ## Control plane
 
-The [M1 control-plane guide](m1_control_plane.md) covers tenant bootstrap, the versioned API, encryption, MCP origin approval and tool idempotency. MCP origins and per-tool settings live in PostgreSQL. A new database denies all MCP connections until the platform tenant approves an origin. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
+The [M1 control-plane guide](m1_control_plane.md) covers the versioned tenant API, encryption, MCP origin approval and tool idempotency. MCP origins and per-tool settings live in PostgreSQL. A new database denies all MCP connections until an operator approves an origin. [Tenant administration](tenant_administration.md) covers operator keys and customer tenants. Test credentials are generated in memory. Integration tests use a local protocol fixture and never require a hosted MCP server.
 
 ## Execution
 
-The API can register standalone runs and session turns with only PostgreSQL. See the [M4 guide](m4_sessions.md) for session routes and execute v2 setup. The coordinator and worker start without El Capitan mappings and pick them up once you [add them](tenant_mappings.md). See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
+The API can register standalone runs and session turns with only PostgreSQL. See the [M4 guide](m4_sessions.md) for session routes and execute v2 setup. The coordinator and worker start without El Capitan mappings and pick them up once you [provision a tenant](tenant_administration.md#provision-a-tenant). See the [M2 execution guide](m2_execution.md) for role startup and security settings and the [M3 guide](m3_execution.md) for the current SDK, engine and timeout verification.
 
 ## HTTP tracing
 

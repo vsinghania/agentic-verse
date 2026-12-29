@@ -1,14 +1,8 @@
 # M1 control plane
 
-## Tenant provisioning
+## Tenants and keys
 
-Run explicit migrations before serving control-plane requests. Operators with AgenticVerse database access can provision customer tenants or the single reserved platform tenant. A successful command creates the tenant and its initial key in one transaction. Its stdout contains one JSON line with `tenant_id`, `key_id` and the new `api_key`. Capture it directly into a secrets workflow. The command takes the tenant kind and display name as arguments.
-
-```sh
-npm run db:migrate
-npm --silent run tenant:provision -- customer 'Development tenant'
-npm --silent run tenant:provision -- platform 'Global registry'
-```
+Operators create customer tenants over HTTP, as described in [tenant administration](tenant_administration.md). That guide also covers operator keys, suspension and the `/v1/admin` routes. This guide covers the API that a tenant uses with its own key.
 
 Business requests use exactly one `Authorization: Bearer <key>` header over TLS. Active keys have full authority for their tenant. Keep them on a trusted backend. The authenticated tenant comes from the key. A subject's external reference is a caller-assigned execution identity within that tenant. Subject credential creation resolves it to a stable ID.
 
@@ -21,6 +15,18 @@ printf 'header = "Authorization: Bearer %s"\n' "$AGENTICVERSE_API_KEY" |
 
 Key issuance returns the new key once. Rotate by creating a replacement, switching the caller, and revoking the old ID. Issuance accepts `label` and an optional future `expires_at` in UTC ISO 8601. Key list and revocation return key metadata.
 
+A suspended tenant gets HTTP 403 `tenant_suspended` from every route.
+
+### Platform tenant
+
+The single platform tenant owns the [global agents](#agents-policies-and-version-selection). Its key is an ordinary tenant key with no operator rights. Create it once with database access:
+
+```sh
+npm --silent run tenant:provision -- platform 'Global registry'
+```
+
+The command prints one JSON line with `tenant_id`, `key_id` and the new `api_key`. Capture it directly into a secrets workflow. `tenant:provision -- customer <name>` creates a customer tenant without an El Capitan mapping. It is meant for local control-plane work, for [adopting existing definitions](tenant_mappings.md#adopt-or-repair-with-the-command) and for engines older than v0.5.0.
+
 ## Credential and MCP deployment
 
 Set `CREDENTIAL_ENCRYPTION_KEY` to a random 32-byte base64url value from your secret manager and choose a `CREDENTIAL_ENCRYPTION_KEY_ID` for it. To generate key material for a local secret store, use `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))"`. Maintain the key separately from database backups. Existing encrypted credentials require the same key and identifier. Static credential rotation changes the secret in its current row. Migrating the deployment encryption key requires re-provisioning or an explicit re-encryption procedure. Missing encryption configuration disables credential creation and secret resolution.
@@ -29,9 +35,9 @@ Credential creation accepts `binding_key`, `mechanism`, `allowed_origin`, `secre
 
 ### Approved MCP origins
 
-AgenticVerse contacts an MCP server only when its exact origin is enabled in the platform-managed registry. The registry starts empty and denies every MCP connection. The API and workers read it from PostgreSQL before each discovery, when preparing a tool call and again immediately before connecting. Approvals and revocations therefore apply to every replica without a restart. An unavailable registry also denies the connection.
+AgenticVerse contacts an MCP server only when its exact origin is enabled in the operator-managed registry. The registry starts empty and denies every MCP connection. The API and workers read it from PostgreSQL before each discovery, when preparing a tool call and again immediately before connecting. Approvals and revocations therefore apply to every replica without a restart. An unavailable registry also denies the connection.
 
-Only the platform tenant's key can create, list or change approvals. Other tenants receive HTTP 403. Approval is global and says which operators the deployment trusts. It grants no access to another tenant's servers, tools or credentials.
+Only an [operator key](tenant_administration.md#operator-keys) can create, list or change approvals. Tenant keys, including the platform tenant's, receive HTTP 401. Approval is global and says which operators the deployment trusts. It grants no access to another tenant's servers, tools or credentials.
 
 An origin is a scheme, host and optional non-default port, such as `https://mcp.example.com` or `https://mcp.example.com:8443`. It must be in canonical form, up to 512 characters. Wildcards, paths, trailing slashes, query strings, fragments and user information are rejected. An origin cannot be edited or deleted. Disable it with `{"enabled":false}` and approve a different origin as a new entry. Creating an origin that already exists returns HTTP 409, even when it is disabled.
 
@@ -43,7 +49,7 @@ Approval never bypasses the other egress rules. HTTPS endpoints use certificate 
 
 ### Configure a server and its tools
 
-These examples read a platform key from `PLATFORM_API_KEY` and the owning tenant's key from `TENANT_API_KEY`. Load both through your secrets workflow. The helper supplies the header through stdin.
+These examples read an operator key from `OPERATOR_API_KEY` and the owning tenant's key from `TENANT_API_KEY`. Load both through your secrets workflow. The helper supplies the header through stdin.
 
 ```sh
 base=http://127.0.0.1:3000/v1
@@ -53,8 +59,8 @@ call() {
     curl -fsS --config - -H 'Content-Type: application/json' "$@"
 }
 
-# Platform tenant: approve the operator's exact origin.
-call "$PLATFORM_API_KEY" "$base/mcp-egress-origins" -d '{"origin":"https://mcp.example.com"}'
+# Operator: approve the server's exact origin.
+call "$OPERATOR_API_KEY" "$base/admin/mcp-egress-origins" -d '{"origin":"https://mcp.example.com"}'
 
 # Owning tenant: register the server and list its tools.
 call "$TENANT_API_KEY" "$base/mcp-servers" -d '{"name":"Example","endpoint_url":"https://mcp.example.com/mcp"}'
@@ -63,8 +69,8 @@ call "$TENANT_API_KEY" "$base/mcp-servers/<server-id>/tools"
 # Owning tenant: attest that this tool deduplicates by idempotency key.
 call "$TENANT_API_KEY" -X PATCH "$base/tools/<tool-id>" -d '{"idempotency_key_supported":true}'
 
-# Platform tenant: revoke the origin.
-call "$PLATFORM_API_KEY" -X PATCH "$base/mcp-egress-origins/<origin-id>" -d '{"enabled":false}'
+# Operator: revoke the origin.
+call "$OPERATOR_API_KEY" -X PATCH "$base/admin/mcp-egress-origins/<origin-id>" -d '{"enabled":false}'
 ```
 
 ### Server registration
@@ -125,13 +131,14 @@ All paths below use the `/v1` base. Collection responses return `items` and a nu
 | Credentials | `GET /credentials`, `POST /credentials`, `GET /credentials/:id`, `PATCH /credentials/:id`, `POST /credentials/:id/revoke` |
 | Instruction policies | `GET /instruction-policies`, `POST /instruction-policies`, `GET /instruction-policies/:id`, `PATCH /instruction-policies/:id` |
 | MCP servers | `GET /mcp-servers`, `POST /mcp-servers`, `GET /mcp-servers/:id`, `PATCH /mcp-servers/:id`, `GET /mcp-servers/:id/tools`, `POST /mcp-servers/:id/refresh` |
-| MCP origins (platform tenant) | `GET /mcp-egress-origins`, `POST /mcp-egress-origins`, `PATCH /mcp-egress-origins/:id` |
 | Tools | `GET /tools` (optional `mcp_server_id`), `GET /tools/:id`, `PATCH /tools/:id` |
 | Agents | `GET /agents`, `POST /agents`, `GET /agents/:id`, `PATCH /agents/:id`, `POST /agents/:id/disable`, `POST /agents/:id/upgrade` |
 | Agent versions | `GET /agents/:id/versions`, `POST /agents/:id/versions`, `GET /agents/:id/versions/:version` |
 | Global registry | `GET /global-agents`, `GET /global-agents/:id` |
 
-Creation and version publication return HTTP 201. Reads, updates, revocations and upgrade return HTTP 200. Errors use `{"error":{"code":"invalid_input","message":"Invalid request"}}` with HTTP 400 for invalid input, 401 for invalid tenant credentials, 403 for a forbidden operation, 404 for missing or inaccessible resources, 409 for state conflicts, and 502 or 503 for discovery or upstream availability errors. Operational `/healthz` and `/readyz` retain their M0 behavior.
+Operator routes are listed in [tenant administration](tenant_administration.md#routes).
+
+Creation and version publication return HTTP 201. Reads, updates, revocations and upgrade return HTTP 200. Errors use `{"error":{"code":"invalid_input","message":"Invalid request"}}` with HTTP 400 for invalid input, 401 for invalid tenant credentials, 403 for a forbidden operation or a suspended tenant, 404 for missing or inaccessible resources, 409 for state conflicts, and 502 or 503 for discovery or upstream availability errors. Operational `/healthz` and `/readyz` retain their M0 behavior.
 
 ## Upgrade from environment-based MCP settings
 
@@ -140,8 +147,8 @@ Migration `0011_mcp_registry_config` adds the origin registry and the `idempoten
 This is a coordinated upgrade. Do not run old and new replicas together, because old workers would keep enforcing their environment lists.
 
 1. Record the current origin list and the opted-in tool UUIDs with the tenant that owns each one. Back up PostgreSQL. Stop every API, coordinator and worker replica.
-2. Run `npm run db:migrate`. Remove both retired settings from every role. Start only the new API. Use the existing platform tenant key, or [provision the platform tenant](#tenant-provisioning) if there is none.
-3. Approve each origin you still trust with the platform key. An existing server registration is not a reason to approve its origin. Then verify each tool's current remote contract and enable `idempotency_key_supported` with its owning tenant's key.
+2. Run `npm run db:migrate`. Remove both retired settings from every role. Start only the new API. Create an [operator key](tenant_administration.md#operator-keys) if there is none.
+3. Approve each origin you still trust with the operator key. An existing server registration is not a reason to approve its origin. Then verify each tool's current remote contract and enable `idempotency_key_supported` with its owning tenant's key.
 4. List the approvals and tools to confirm them. Start the new coordinators and workers. Check discovery and one invocation against a safe test MCP server.
 
 Until step 3 is complete, MCP calls are denied and tools that require a key cannot run. Existing servers, tools, IDs, invocations and recovery facts are preserved. A recovering run can reuse an earlier operation once the same tool contract is enabled again.

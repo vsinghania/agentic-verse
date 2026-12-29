@@ -14,6 +14,8 @@ import type {
 } from './el_capitan.types.js';
 import type { ElCapitanMappingLookup } from './el_capitan_mapping_lookup_interface.js';
 import type { ElCapitanMappingServiceInterface } from './el_capitan_mapping_service_interface.js';
+import type { ElCapitanMappingStorage } from './el_capitan_provisioning_interface.js';
+import { MappingBroker } from './mapping_broker.js';
 import { MappingSetPolicy } from './mapping_set_policy.js';
 import type { MappingSetMember } from './mapping_set_policy.js';
 import type { MappingVerifierInterface } from './mapping_verifier_interface.js';
@@ -33,7 +35,8 @@ interface MappingChange {
  * Owns El Capitan mappings for operators and for the execution roles. The engine confirms a change before its
  * transaction starts. The transaction then checks the whole set and the revision again, under the product lock.
  */
-export class ElCapitanMappingService implements ElCapitanMappingServiceInterface, ElCapitanMappingLookup {
+export class ElCapitanMappingService implements
+  ElCapitanMappingServiceInterface, ElCapitanMappingLookup, ElCapitanMappingStorage {
   constructor(
     private readonly transactions: TransactionManagerInterface,
     private readonly tenant_mapping_service: TenantMappingServiceInterface,
@@ -53,6 +56,19 @@ export class ElCapitanMappingService implements ElCapitanMappingServiceInterface
   async listMappings() {
     const records = await this.tenant_mapping_service.listMappings(PRODUCT);
     return records.map((record) => this.toView(record));
+  }
+
+  async findTenantMapping(tenant_id: string) {
+    return (await this.listMappings()).find((mapping) => mapping.tenant_id === tenant_id);
+  }
+
+  @Transactional((service: ElCapitanMappingService) => service.transactions)
+  async storeVerified(settings: ElCapitanMappingSettings) {
+    const [record] = await this.commitImport([settings]);
+    if (!record) {
+      throw new Error('Tenant mapping creation returned no mapping');
+    }
+    return this.toView(record);
   }
 
   async importMappings(settings: ElCapitanMappingSettings[], signal: AbortSignal) {
@@ -90,6 +106,7 @@ export class ElCapitanMappingService implements ElCapitanMappingServiceInterface
     expected_revision?: bigint,
   ) {
     const record = await this.requireRecord(id, expected_revision);
+    MappingBroker.requireTenant(credentials.broker_url, record.target_tenant_id);
     // The previous credentials may be unreadable, so only the configuration is needed here.
     return this.applyVerified({ record, settings: this.combine(record, credentials), status: record.status }, signal);
   }
@@ -281,7 +298,7 @@ export class ElCapitanMappingService implements ElCapitanMappingServiceInterface
 
   private toEntry(record: TenantMappingRecord): ElCapitanMappingEntry {
     const { id, tenant_id, revision } = record;
-    const state = { id, tenant_id, revision, enabled: record.status === 'active' && record.tenant_active };
+    const state = { id, tenant_id, revision, enabled: record.status === 'active' && record.tenant_ready };
     const decoded = this.decode(record);
     return 'failure' in decoded
       ? { ...state, failure: decoded.failure }

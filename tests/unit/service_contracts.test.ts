@@ -9,6 +9,8 @@ import { ToolService } from '../../src/tool/tool_service.js';
 
 const tenant = { tenant_id: 'tenant', kind: 'customer' as const };
 
+const transactions = { execute: unexpected, requireTransaction: unexpected };
+
 function unexpected(): never {
   throw new Error('Unexpected repository call');
 }
@@ -17,6 +19,12 @@ test('the tenant service reports current identity and preserves lookup failures'
   const failure = new Error('connection lost');
   const repository: TenantRepositoryInterface = {
     provisionTenant: unexpected,
+    reserveTenant: unexpected,
+    activateTenant: unexpected,
+    findTenant: unexpected,
+    listTenants: unexpected,
+    lockTenant: unexpected,
+    updateTenant: unexpected,
     findActiveKey: unexpected,
     listKeys: unexpected,
     issueKey: unexpected,
@@ -28,10 +36,10 @@ test('the tenant service reports current identity and preserves lookup failures'
       return tenant_id === tenant.tenant_id ? tenant : undefined;
     },
   };
-  const service = new TenantService(repository);
+  const service = new TenantService(repository, transactions);
 
   assert.deepEqual(await service.findActiveTenant('tenant'), tenant);
-  assert.equal(await service.findActiveTenant('disabled'), undefined);
+  assert.equal(await service.findActiveTenant('suspended'), undefined);
   await assert.rejects(service.findActiveTenant('broken'), (error) => error === failure);
 });
 
@@ -74,7 +82,7 @@ test('only an enabled, available tool with an executable schema and active serve
       return row;
     },
   };
-  const service = new ToolService(repository);
+  const service = new ToolService(repository, { acquire: unexpected, acquireActive: unexpected }, transactions);
 
   assert.deepEqual(await service.findExecutableTool(tenant, 'tool'), {
     id: 'tool',

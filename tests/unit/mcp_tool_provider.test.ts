@@ -88,7 +88,7 @@ function setup() {
   const failures: { tool?: Error; server?: Error; credential?: Error } = {};
   const approval = { check: async (origin: string) => origin === 'https://tools.example' };
   const managed = new McpToolProvider(
-    new ToolService(tools),
+    new ToolService(tools, { acquire: unexpected, acquireActive: unexpected }, { execute: unexpected }),
     servers,
     {
       async resolveCredential() {

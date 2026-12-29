@@ -83,7 +83,7 @@ export class TaskGatewayDirectory {
   private createSlot(entry: ElCapitanMappingEntry, previous: GatewaySlot | undefined): GatewaySlot {
     const is_unchanged = previous?.entry.id === entry.id && previous.entry.revision === entry.revision;
     if (is_unchanged) {
-      // Disabling the local tenant changes the entry without a new revision.
+      // The entry can change without a new revision, because it also reflects the local tenant.
       return { ...previous, entry };
     }
     const fields = { mapping_id: entry.id, tenant_id: entry.tenant_id, revision: entry.revision.toString() };

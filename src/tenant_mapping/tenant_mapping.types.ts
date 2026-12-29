@@ -16,8 +16,8 @@ export interface TenantMappingIdentity {
 
 export interface TenantMappingRecord extends TenantMappingIdentity {
   status: TenantMappingStatus;
-  /** False while the local tenant is disabled, whatever the mapping status is. */
-  tenant_active: boolean;
+  /** False until the local customer tenant is provisioned. Suspending it later changes nothing here. */
+  tenant_ready: boolean;
   /** Decoded by the capability that owns the target product. */
   configuration: unknown;
   encrypted_credentials: string;
@@ -40,13 +40,13 @@ export interface TenantMappingChange {
 }
 
 /**
- * What one mapping allows now. An operator disabling the mapping is not the same as the tenant losing its access, so
- * the two are reported separately.
+ * What one mapping allows now. Suspending the tenant is not part of it: that stops admission, while work the tenant
+ * already had accepted still needs its mapping.
  */
 export interface TenantMappingAuthority {
   /** Whether the mapping itself is enabled. */
   mapping_active: boolean;
-  /** Absent while the local tenant is disabled or is not a customer. */
+  /** Absent until the local tenant is provisioned, and for a tenant that is not a customer. */
   tenant: TenantIdentity | undefined;
   revision: bigint;
 }

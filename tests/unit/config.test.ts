@@ -58,6 +58,7 @@ test('reports invalid field names without exposing their values', () => {
     DB_QUERY_TIMEOUT_MS: '0',
     SHUTDOWN_TIMEOUT_MS: '60001',
     TENANT_MAPPING_REFRESH_MS: '99',
+    EL_CAPITAN_ALLOWED_ENDPOINTS: 'https://engine.example,https://operator:secret@engine.example,ftp://engine.example',
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://test-secret@localhost/v1/traces',
   })) {
     assert.throws(
@@ -93,6 +94,15 @@ test('bounds MCP timeouts and never enables loopback in production', () => {
   ] as const) {
     assert.throws(() => Config.parse({ DATABASE_URL, [key]: value }), { fields: [key] });
   }
+});
+
+test('lists the engines that tenants may be connected to', () => {
+  assert.deepEqual(Config.parse({ DATABASE_URL }).el_capitan.allowed_endpoints, []);
+  const parse = (value: string) => Config.parse({ DATABASE_URL, EL_CAPITAN_ALLOWED_ENDPOINTS: value }).el_capitan.allowed_endpoints;
+  assert.deepEqual(parse(' https://one.example , http://127.0.0.1:8080/, '), ['https://one.example', 'http://127.0.0.1:8080/']);
+  const endpoints = Array.from({ length: 17 }, (_value, index) => `https://engine-${index}.example`);
+  assert.equal(parse(endpoints.slice(1).join(',')).length, 16);
+  assert.throws(() => parse(endpoints.join(',')), { fields: ['EL_CAPITAN_ALLOWED_ENDPOINTS'] });
 });
 
 test('retired settings stop startup by name and point to their replacement', () => {

@@ -50,7 +50,7 @@ curl -fsS http://127.0.0.1:3000/healthz
 curl -fsS http://127.0.0.1:3000/readyz
 ```
 
-This starts the control plane with local PostgreSQL. It does not start agent execution or require a model key. For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant, starts the coordinator and worker with El Capitan v0.3.0 (schema 14) and its TypeScript SDK 0.4.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
+This starts the control plane with local PostgreSQL. It does not start agent execution or require a model key. For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant over HTTP, starts the coordinator and worker with El Capitan v0.5.0 (schema 15) and its TypeScript SDK 0.5.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
 
 ## Documentation
 
@@ -59,8 +59,9 @@ This starts the control plane with local PostgreSQL. It does not start agent exe
 | [Quickstart](docs/quickstart.md) | Local setup, standalone run and session turns |
 | [Architecture](docs/architecture.md) | Ownership, process roles, execution and storage contracts |
 | [Local development](docs/local_development.md) | Configuration, migrations, testing and shutdown |
-| [Control plane](docs/m1_control_plane.md) | Agents, versions, tenants, credentials, MCP origins, tools and API routes |
-| [Tenant mappings](docs/tenant_mappings.md) | Connecting tenants to El Capitan, rotation, disabling and the move from `EL_CAPITAN_TENANTS` |
+| [Control plane](docs/m1_control_plane.md) | Agents, versions, credentials, MCP origins, tools and API routes |
+| [Tenant administration](docs/tenant_administration.md) | Operator keys, provisioning, suspending and recovering tenants, and the `/v1/admin` routes |
+| [Tenant mappings](docs/tenant_mappings.md) | How tenants are connected to El Capitan, capacity, rotation, disabling and the `tenant-mapping` command |
 | [Execution foundation](docs/m2_execution.md) | El Capitan provisioning, task identity, reconciliation and inspection |
 | [OpenAI runtime](docs/m3_execution.md) | Managed model/tool calls, delegation, recovery and run limits |
 | [Sessions](docs/m4_sessions.md) | FIFO admission, continuation, pause/resume and suspension |
@@ -68,7 +69,7 @@ This starts the control plane with local PostgreSQL. It does not start agent exe
 
 ## Project status
 
-Early-stage engineering preview, checkpointed through M4: control plane, standalone execution, OpenAI Agents runtime and sessions are implemented. Codex, cross-runtime handoffs, shared artifact and context integrations, dynamic tenant onboarding, user-requested cancellation and production retention/scale hardening are deferred.
+Early-stage engineering preview, checkpointed through M4: control plane, standalone execution, OpenAI Agents runtime and sessions are implemented. Codex, cross-runtime handoffs, shared artifact and context integrations, user-requested cancellation and production retention/scale hardening are deferred.
 
 The repository is verified with deterministic model fixtures, PostgreSQL integration tests and an opt-in test suite using the real El Capitan engine and RabbitMQ. Live model smoke tests are opt-in. See the [M4 verification notes](docs/m4_sessions.md#verification). Do not assume exactly-once external model or tool effects: a failed or interrupted invocation may have taken effect, and retry safety depends on the tool and its idempotency contract.
 
