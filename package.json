@@ -30,10 +30,10 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
     "@openai/agents": "0.25.0",
-    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/api": "1.10.0",
     "@opentelemetry/context-async-hooks": "2.12.2",
     "@opentelemetry/core": "2.12.2",
-    "@opentelemetry/exporter-trace-otlp-http": "0.223.3",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
     "@opentelemetry/resources": "2.12.2",
     "@opentelemetry/sdk-trace": "2.12.2",
     "ajv": "8.20.0",
@@ -53,7 +53,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.15.6",
-    "amqplib": "2.4.4",
+    "amqplib": "2.4.5",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3"
