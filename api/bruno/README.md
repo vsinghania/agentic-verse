@@ -46,7 +46,8 @@ never a shared or production deployment.
    | `EL_CAPITAN_TENANT_ID`, `EL_CAPITAN_API_KEY`, `EL_CAPITAN_BROKER_URL` | An unused El Capitan tenant for Tenant Administration. |
 
 4. Open `api/bruno` in Bruno and select **Local**. If the API is not on port 3000,
-   change `baseUrl`.
+   change `baseUrl`. With the [containers](../../docs/local_deployment.md), change
+   `elCapitanEndpoint` to `http://el-capitan:8080`, the address the API uses.
 
 Bruno reads `.env` from the collection directory and Git ignores it.
 `environments/Local.yml` is tracked, so never type a key into it. Issued keys and
@@ -144,7 +145,8 @@ Bindings**, run Credentials in the same command with the same `mcpOrigin`.
 
 **Provision tenant** contacts a real El Capitan engine, v0.5.0 or newer, and needs a
 tenant there that is not connected yet. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant)
-shows how to create one. Set `elCapitanEndpoint` to the engine and start the API with
+shows how to create one. Set `elCapitanEndpoint` to the engine as the API reaches it.
+For an API on the host, start it with
 credential encryption and the same endpoint:
 
 ```sh

@@ -36,6 +36,7 @@ async function setup(context: TestContext) {
     source.set(mapping);
     return new ElCapitanTenantWorker(
       mapping,
+      mapping.credentials,
       source,
       { async admitExternalRun() { assert.fail('Unexpected admission'); } },
       {

@@ -6,7 +6,7 @@ import { logger } from '../../platform/logging/logger.js';
 import type { RunExecutorInterface } from '../../run/run_executor_interface.js';
 import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
 import type { WorkerRunner } from '../../worker/worker_runner_interface.js';
-import type { ElCapitanMapping } from '../el_capitan.types.js';
+import type { ElCapitanMapping, EngineAccess } from '../el_capitan.types.js';
 import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interface.js';
 import { MappingSubscriptions } from '../mapping_subscriptions.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
@@ -27,6 +27,7 @@ export class ElCapitanTenantWorker implements WorkerRunner {
 
   constructor(
     private readonly mapping: ElCapitanMapping,
+    private readonly engine_access: EngineAccess,
     private readonly mapping_lookup: ElCapitanMappingLookup,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
@@ -42,7 +43,7 @@ export class ElCapitanTenantWorker implements WorkerRunner {
     };
     shutdown_signal.addEventListener('abort', limitDrain, { once: true });
     try {
-      const client = ElCapitanClient.create(this.mapping.credentials);
+      const client = ElCapitanClient.create(this.engine_access);
       await AgentRunTaskDefinition.verifyMapping(client.task_definitions, this.mapping, intake_signal);
       intake_signal.throwIfAborted();
       await this.createWorker(client).run(intake_signal);
@@ -61,7 +62,7 @@ export class ElCapitanTenantWorker implements WorkerRunner {
   private createWorker(client: WorkflowClient): WorkflowWorker {
     const worker_id = `av-${Id.generate()}`;
     return WorkflowWorker.create({
-      ...this.mapping.credentials,
+      ...this.engine_access,
       broker_url: this.mapping.broker_url,
       worker_id,
       concurrency_per_subscription: this.mapping.concurrency_per_subscription,

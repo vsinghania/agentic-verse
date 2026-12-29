@@ -87,6 +87,10 @@ Migration 0014 adds the twenty-first and twenty-second business tables and an op
 - **No stored request.** The reservation keeps an HMAC of the request under a purpose-bound key derived from the encryption key. A plain hash of a body with credentials could be tested against guesses.
 - **Suspension is an admission rule.** A tenant is `provisioning`, `active` or `suspended`. Every operation that accepts or changes something checks the status under the tenant row lock, so nothing is accepted once a suspension has committed. Runs accepted earlier are dispatched, executed and reconciled as usual. A new external task is refused permanently, because a retry would only use up its attempts. The mapping does not change, and El Capitan is not told.
 
+### Local Compose transport
+
+[Local containers](local_deployment.md) reach El Capitan over a shared Docker network without TLS. `MappingTransport` owns this exception. The decoders recognize two exact addresses besides loopback, `http://el-capitan:8080` and `el-capitan-rabbitmq:5672`, and never a host pattern or an address range. The deployment's opt-in then decides whether they may be used. It is checked before a change reaches El Capitan and again whenever a stored mapping is read, so withdrawing it stops existing mappings. Production configuration refuses the opt-in. The SDK applies its own rule after this one. `MappingTransport.resolveAccess` builds the options of every SDK client and worker, and names the one HTTP origin that the SDK may use only when the opt-in is on and the endpoint is that origin. The exception is never stored with a mapping.
+
 ## Execution path
 
 This section follows one run from delivery to its committed result. The code uses the same names. It describes structure only. The milestone guides define the guarantees.

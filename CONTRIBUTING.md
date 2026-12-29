@@ -30,9 +30,12 @@ Run PostgreSQL integration tests with an isolated test server and a role
 allowed to create databases:
 
 ```sh
-docker compose up -d --wait
+make env infra-up
 TEST_DATABASE_URL=postgresql://agenticverse:local-development@127.0.0.1:55439/postgres npm run test:integration
 ```
+
+After changing the Dockerfile, a Compose file or the Makefile, run
+`npm run test:compose`. It uses an isolated project and is not part of CI.
 
 For execution, fencing, dispatch, recovery or session changes, run the
 [real El Capitan suite](docs/m4_sessions.md#verification) on isolated

@@ -18,6 +18,7 @@ import type { ElCapitanMappingStorage } from './el_capitan_provisioning_interfac
 import { MappingBroker } from './mapping_broker.js';
 import { MappingSetPolicy } from './mapping_set_policy.js';
 import type { MappingSetMember } from './mapping_set_policy.js';
+import type { MappingTransport } from './mapping_transport.js';
 import type { MappingVerifierInterface } from './mapping_verifier_interface.js';
 
 const PRODUCT = 'el_capitan';
@@ -42,6 +43,7 @@ export class ElCapitanMappingService implements
     private readonly tenant_mapping_service: TenantMappingServiceInterface,
     private readonly tenant_identity_lookup: TenantIdentityLookup,
     private readonly mapping_verifier: MappingVerifierInterface,
+    private readonly mapping_transport: MappingTransport,
   ) {}
 
   async loadMappings(): Promise<ElCapitanMappingEntry[]> {
@@ -73,6 +75,7 @@ export class ElCapitanMappingService implements
 
   async importMappings(settings: ElCapitanMappingSettings[], signal: AbortSignal) {
     for (const entry of settings) {
+      this.requireTransport(entry);
       await this.requireCustomerTenant(entry.tenant_id);
     }
     for (const entry of settings) {
@@ -127,6 +130,7 @@ export class ElCapitanMappingService implements
   }
 
   private async applyVerified(change: MappingChange, signal: AbortSignal): Promise<ElCapitanMappingView> {
+    this.requireTransport(change.settings);
     await this.mapping_verifier.verifyMapping(change.settings, signal);
     return this.toView(await this.commitChange(change));
   }
@@ -263,6 +267,7 @@ export class ElCapitanMappingService implements
     };
   }
 
+  /** Reads what is stored, for the rules of the whole set. It does not decide whether the mapping may connect. */
   private decode(record: TenantMappingRecord): DecodedMapping {
     const configuration = ElCapitanMappingCodec.decodeConfiguration(record.configuration);
     if (!configuration) {
@@ -270,6 +275,22 @@ export class ElCapitanMappingService implements
     }
     const credentials = this.openCredentials(record, configuration.endpoint);
     return credentials ? { settings: this.combine(record, credentials) } : { failure: 'credentials_unavailable' };
+  }
+
+  /** A mapping stored under the opt-in must not keep sending credentials after the deployment withdraws it. */
+  private decodeForUse(record: TenantMappingRecord): DecodedMapping {
+    const decoded = this.decode(record);
+    if ('failure' in decoded) {
+      return decoded;
+    }
+    const { credentials, broker_url } = decoded.settings;
+    return this.mapping_transport.isAllowed({ endpoint: credentials.endpoint, broker_url })
+      ? decoded
+      : { failure: 'transport_not_allowed' };
+  }
+
+  private requireTransport({ credentials, broker_url }: ElCapitanMappingSettings): void {
+    this.mapping_transport.requireAllowed({ endpoint: credentials.endpoint, broker_url });
   }
 
   private openCredentials(record: TenantMappingRecord, endpoint: string): MappingCredentialsInput | undefined {
@@ -299,7 +320,7 @@ export class ElCapitanMappingService implements
   private toEntry(record: TenantMappingRecord): ElCapitanMappingEntry {
     const { id, tenant_id, revision } = record;
     const state = { id, tenant_id, revision, enabled: record.status === 'active' && record.tenant_ready };
-    const decoded = this.decode(record);
+    const decoded = this.decodeForUse(record);
     return 'failure' in decoded
       ? { ...state, failure: decoded.failure }
       : { ...state, mapping: { ...decoded.settings, id, revision } };

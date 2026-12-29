@@ -1,0 +1,6 @@
+# Development override, used by `make infra-up`. It publishes PostgreSQL on loopback, so that npm scripts and the
+# integration tests work from the host.
+services:
+  postgres:
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-55439}:5432'

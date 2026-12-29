@@ -3,15 +3,18 @@ import {
 } from 'el-capitan-sdk';
 
 import type { ElCapitanMappingSettings } from '../el_capitan.types.js';
+import type { MappingTransport } from '../mapping_transport.js';
 import { MappingUnavailableError } from '../mapping_unavailable_error.js';
 import type { MappingVerifierInterface } from '../mapping_verifier_interface.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
 import { ElCapitanClient } from './el_capitan_client.js';
 
 export class ElCapitanMappingVerifier implements MappingVerifierInterface {
+  constructor(private readonly mapping_transport: MappingTransport) {}
+
   async verifyMapping(settings: ElCapitanMappingSettings, signal: AbortSignal): Promise<void> {
     try {
-      const client = ElCapitanClient.create(settings.credentials);
+      const client = ElCapitanClient.create(this.mapping_transport.resolveAccess(settings.credentials));
       await AgentRunTaskDefinition.verifyMapping(client.task_definitions, settings, signal);
     } catch (error) {
       throw ElCapitanMappingVerifier.translateError(error);

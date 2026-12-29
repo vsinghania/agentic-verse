@@ -105,6 +105,20 @@ test('lists the engines that tenants may be connected to', () => {
   assert.throws(() => parse(endpoints.join(',')), { fields: ['EL_CAPITAN_ALLOWED_ENDPOINTS'] });
 });
 
+test('the local Compose transport is off by default and refused in production', () => {
+  const parse = (env: NodeJS.ProcessEnv) => Config.parse({ DATABASE_URL, ...env }).el_capitan.allow_local_compose_transport;
+  assert.equal(parse({}), false);
+  assert.equal(parse({ NODE_ENV: 'production' }), false);
+  assert.equal(parse({ ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: 'false' }), false);
+  assert.equal(parse({ ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: 'true' }), true);
+
+  const fields = ['ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT'];
+  assert.throws(() => parse({ ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: '1' }), { fields });
+  assert.throws(() => parse({ ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: 'true', NODE_ENV: 'production' }), {
+    fields, message: /cannot be used with NODE_ENV=production/,
+  });
+});
+
 test('retired settings stop startup by name and point to their replacement', () => {
   const retired = { MCP_ALLOWED_ORIGINS: 'https://private.example', MCP_IDEMPOTENT_TOOL_IDS: 'private-tool' };
   assert.throws(() => Config.parse({ DATABASE_URL, ...retired }), (error: unknown) => {

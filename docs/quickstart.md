@@ -1,6 +1,7 @@
 # Quickstart: standalone run and session
 
-This guide runs the API, coordinator and worker on a local workstation.
+This guide runs the API, coordinator and worker as host processes on a local
+workstation. [Local deployment](local_deployment.md) runs them in containers.
 Use a fresh development database and non-production credentials. The
 control plane alone needs no model credentials; the execution examples call
 OpenAI and can incur provider charges. Never copy production keys into
@@ -12,17 +13,15 @@ Use Node.js 22.24.0, npm 10+, Docker with Compose v2, curl and jq. In Bash,
 from a checkout of AgenticVerse:
 
 ```sh
-cp .env.example .env # On a fresh checkout only; preserve an existing .env.
-docker compose up -d --wait
+make env infra-up # Keeps an existing .env.
 npm ci
 npm run db:migrate
 npm run build
 ```
 
-El Capitan credentials are stored encrypted. Use the encryption key from your
-existing `.env` if it has one. Otherwise generate one for this shell and keep
-it in your local secret store, because the stored credentials cannot be read
-without it:
+El Capitan credentials are stored encrypted with the key that `make env` wrote to
+`.env`. Back it up, because they cannot be read without it. If your `.env` is
+older and has no key, generate one for this shell and keep it:
 
 ```sh
 export CREDENTIAL_ENCRYPTION_KEY="$(node -p \
@@ -34,7 +33,7 @@ export CREDENTIAL_ENCRYPTION_KEY="$(node -p \
 AgenticVerse works with the independently deployed El Capitan engine. This guide
 needs [v0.5.0](https://github.com/vsinghania/el-capitan/tree/v0.5.0) or newer,
 which creates a tenant with its API key and RabbitMQ user in one request. The El
-Capitan TypeScript SDK 0.5.0 is already in our lockfile.
+Capitan TypeScript SDK 0.6.0 is already in our lockfile.
 
 Use a running compatible engine, or start a development engine from a checkout of
 the `v0.5.0` tag. Its

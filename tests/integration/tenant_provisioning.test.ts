@@ -152,6 +152,43 @@ test('provisioning is unavailable until the deployment allows an engine and has 
   });
 });
 
+test('a local Compose address is refused before anything is reserved unless the deployment opts in', { timeout: 30_000 }, async (context) => {
+  const { createRequest, provisionOverHttp, database } = await setupProvisioning(context, {
+    EL_CAPITAN_ALLOWED_ENDPOINTS: 'http://el-capitan:8080',
+  });
+  const body = createRequest('Acme');
+  const { error } = await provisionOverHttp({
+    ...body,
+    el_capitan: {
+      ...body.el_capitan,
+      endpoint: 'http://el-capitan:8080',
+      broker_url: 'amqp://wfe-tenant-engine-acme.a1:private-broker@el-capitan-rabbitmq:5672/',
+    },
+  }, 'acme', 400);
+  assert.match(error.message, /ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT/);
+  assert.doesNotMatch(JSON.stringify(error), PRIVATE_VALUES);
+  assert.equal(await database.db.$count(tenants), 0);
+});
+
+test('a tenant is provisioned at the local Compose address when the deployment opts in', { timeout: 30_000 }, async (context) => {
+  const endpoint = 'http://el-capitan:8080';
+  const { createRequest, provisionOverHttp, database, engine, env, output } = await setupProvisioning(context, {
+    EL_CAPITAN_ALLOWED_ENDPOINTS: endpoint,
+    ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT: 'true',
+  });
+  const requested = engine.routeOrigin(context, endpoint);
+  const body = createRequest('Acme');
+  const broker_url = 'amqp://wfe-tenant-engine-acme.a1:private-broker@el-capitan-rabbitmq:5672/';
+  const created = await provisionOverHttp({ ...body, el_capitan: { ...body.el_capitan, endpoint, broker_url } }, 'acme', 201);
+  assert.equal(created.tenant_mapping.status, 'active');
+  assert.ok(requested.length > 0);
+
+  // The exception belongs to the deployment, so it is not stored with the mapping.
+  const [entry] = await createMappingService(database, env).loadMappings();
+  assert.deepEqual(entry?.mapping?.credentials, { endpoint, api_key: 'private-key-Acme' });
+  assert.doesNotMatch(output(), PRIVATE_VALUES);
+});
+
 test('an engine failure leaves the tenant incomplete and the same request resumes it', { timeout: 30_000 }, async (context) => {
   const fixture = await setupProvisioning(context);
   const { administer, createRequest, engine, output, provisionOverHttp } = fixture;

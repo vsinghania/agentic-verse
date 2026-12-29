@@ -13,7 +13,7 @@ The [platform tenant](m1_control_plane.md#platform-tenant) is not an operator. I
 
 ## Operator keys
 
-An operator key has full authority over the deployment, so there is no HTTP route that creates one. The command needs `DATABASE_URL`:
+An operator key has full authority over the deployment, so there is no HTTP route that creates one. The command needs `DATABASE_URL`. With the containers, [run it in `tools`](local_deployment.md#operator-commands):
 
 ```sh
 npm --silent run operator-key -- create --label 'Onboarding service'
@@ -71,7 +71,7 @@ Content-Type: application/json
 | `name` | 1 to 120 characters. Names can repeat |
 | `initial_api_key.label` | Optional. The default is `Initial key` |
 | `el_capitan.endpoint` | One of `EL_CAPITAN_ALLOWED_ENDPOINTS` |
-| `el_capitan.broker_url` | The broker user must belong to `tenant_id`. Use AMQPS except at loopback |
+| `el_capitan.broker_url` | The broker user must belong to `tenant_id`. Use AMQPS except at loopback or in a [local Compose deployment](local_deployment.md#plain-http-and-amqp) |
 | `el_capitan.concurrency_per_subscription` | Optional, 1 to 8. The default is 1. Both definitions are registered, so the tenant uses twice this number of [slots](tenant_mappings.md#capacity) |
 
 ### Response
