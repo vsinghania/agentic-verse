@@ -36,15 +36,15 @@ which creates a tenant with its API key and RabbitMQ user in one request. The El
 Capitan TypeScript SDK 0.6.0 is already in our lockfile.
 
 Use a running compatible engine, or start a development engine from a checkout of
-the `v0.5.0` tag. Its
-[Compose setup](https://github.com/vsinghania/el-capitan/blob/v0.5.0/docs/configuration.md#run-the-server-in-docker-compose)
+current El Capitan main. Its
+[Compose setup](https://github.com/vsinghania/el-capitan/blob/main/docs/configuration.md#run-the-server-in-docker-compose)
 starts PostgreSQL and RabbitMQ and sets the
 [acknowledgement timeout](tenant_mappings.md#rabbitmq-acknowledgement-timeout)
 that long runs need. In the El Capitan checkout:
 
 ```sh
-make env infra-up
-docker compose up -d --build --wait
+make env
+docker compose -f compose.yaml -f compose.host.yaml up -d --build --wait
 ```
 
 Still in the El Capitan checkout, create an El Capitan operator key and use it to
@@ -52,8 +52,8 @@ create a tenant. The response shows the tenant's credentials once:
 
 ```sh
 export EL_CAPITAN_ENDPOINT=http://127.0.0.1:8080 # Adjust it to your engine's port.
-ec_operator_key="$(docker compose exec -T workflow-engine \
-  /usr/local/bin/workflow-engine operator-key create --name quickstart | jq -er .api_key)"
+ec_operator_key="$(docker compose exec -T el-capitan \
+  el-capitan operator-key create --name quickstart | jq -er .api_key)"
 
 ec_tenant="$(printf 'header = "Authorization: Bearer %s"\n' "$ec_operator_key" |
   curl -fsS --config - -H 'Content-Type: application/json' \
@@ -61,6 +61,11 @@ ec_tenant="$(printf 'header = "Authorization: Bearer %s"\n' "$ec_operator_key" |
     -d '{"name":"agenticverse-quickstart"}' "$EL_CAPITAN_ENDPOINT/v1/admin/tenants")"
 unset ec_operator_key
 ```
+
+For the El Capitan v0.6.0 tag, use the service name `workflow-engine`
+instead of `el-capitan` in the `docker compose exec` command. The executable is
+still `el-capitan`. If using v0.5.0, both the service and executable retain the
+old name; use that release's linked setup guide for host development.
 
 Return to the AgenticVerse checkout in the same shell. AgenticVerse never needs
 the El Capitan operator key.

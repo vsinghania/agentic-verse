@@ -82,7 +82,7 @@ Containers and host tools use different addresses for the same service:
 | The host, for operator requests | `http://127.0.0.1:8080` | Not published |
 | AgenticVerse containers, **and so every stored mapping** | `http://el-capitan:8080` | `amqp://<user>:<password>@el-capitan-rabbitmq:5672/<vhost>` |
 
-1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant). From v0.6.0 the El Capitan executable is called `el-capitan`, so create the operator key with `docker compose exec -T workflow-engine el-capitan operator-key create --name local`.
+1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant). On current El Capitan main, create the operator key with `docker compose exec -T el-capitan el-capitan operator-key create --name local`. The v0.6.0 tag still names the Compose service `workflow-engine`; use that service name instead if running that release.
 2. [Provision the AgenticVerse tenant](tenant_administration.md#provision-a-tenant) at `http://127.0.0.1:3000` with `endpoint` set to `http://el-capitan:8080` and the `broker_url` that El Capitan returned. Percent-encode special characters in its password and virtual host.
 
 Running roles pick the tenant up without a restart. They also reconnect by themselves after El Capitan or RabbitMQ restarts.
