@@ -267,19 +267,25 @@ export class ElCapitanMappingService implements
     };
   }
 
+  /** Reads what is stored, for the rules of the whole set. It does not decide whether the mapping may connect. */
   private decode(record: TenantMappingRecord): DecodedMapping {
     const configuration = ElCapitanMappingCodec.decodeConfiguration(record.configuration);
     if (!configuration) {
       return { failure: 'configuration_invalid' };
     }
     const credentials = this.openCredentials(record, configuration.endpoint);
-    if (!credentials) {
-      return { failure: 'credentials_unavailable' };
+    return credentials ? { settings: this.combine(record, credentials) } : { failure: 'credentials_unavailable' };
+  }
+
+  /** A mapping stored under the opt-in must not keep sending credentials after the deployment withdraws it. */
+  private decodeForUse(record: TenantMappingRecord): DecodedMapping {
+    const decoded = this.decode(record);
+    if ('failure' in decoded) {
+      return decoded;
     }
-    const { endpoint } = configuration;
-    // A mapping stored under the opt-in must not keep sending credentials after the deployment withdraws it.
-    return this.mapping_transport.isAllowed({ endpoint, broker_url: credentials.broker_url })
-      ? { settings: this.combine(record, credentials) }
+    const { credentials, broker_url } = decoded.settings;
+    return this.mapping_transport.isAllowed({ endpoint: credentials.endpoint, broker_url })
+      ? decoded
       : { failure: 'transport_not_allowed' };
   }
 
@@ -314,7 +320,7 @@ export class ElCapitanMappingService implements
   private toEntry(record: TenantMappingRecord): ElCapitanMappingEntry {
     const { id, tenant_id, revision } = record;
     const state = { id, tenant_id, revision, enabled: record.status === 'active' && record.tenant_ready };
-    const decoded = this.decode(record);
+    const decoded = this.decodeForUse(record);
     return 'failure' in decoded
       ? { ...state, failure: decoded.failure }
       : { ...state, mapping: { ...decoded.settings, id, revision } };

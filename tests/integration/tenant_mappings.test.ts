@@ -209,12 +209,45 @@ test('a local Compose mapping works only while the deployment opts in', async (c
   const verified_count = verified.length;
   await assert.rejects(closed.rotateCredentials(created.id, { api_key, broker_url: compose_broker }, signal), not_allowed);
   await closed.disableMapping(created.id);
-  await assert.rejects(closed.enableMapping(created.id, signal), /transport_not_allowed/);
+  await assert.rejects(closed.enableMapping(created.id, signal), not_allowed);
+  await assert.rejects(closed.updateMapping(created.id, { concurrency_per_subscription: 2 }, signal), not_allowed);
   assert.equal(verified.length, verified_count);
   assert.equal((await open.enableMapping(created.id, signal)).status, 'active');
 
   const secure = createSettings(beta);
   await assert.rejects(closed.importMappings([{ ...secure, broker_url: compose_broker }], signal), not_allowed);
+});
+
+test('a Compose mapping without its opt-in does not block changes to other mappings', async (context) => {
+  const { createService, env, provisionTenants, service: closed } = await setup(context);
+  const open = createService(env.CREDENTIAL_ENCRYPTION_KEY, undefined, true);
+  const [alpha, beta, gamma] = await provisionTenants(3);
+  assert.ok(alpha && beta && gamma);
+  const compose_settings = createSettings(alpha, {
+    credentials: { endpoint: 'http://el-capitan:8080', api_key: 'private-compose-key' },
+    broker_url: 'amqp://compose-worker:private-broker@el-capitan-rabbitmq:5672/',
+  });
+  const [compose_mapping] = await open.importMappings([compose_settings], signal);
+  assert.ok(compose_mapping);
+
+  // The mapping is unusable while it is active, and stays part of the set after it is disabled.
+  const [secure] = await closed.importMappings([createSettings(beta)], signal);
+  assert.ok(secure);
+  await closed.disableMapping(compose_mapping.id);
+  const updated = await closed.updateMapping(secure.id, { concurrency_per_subscription: 2 }, signal);
+  assert.equal(updated.configuration?.concurrency_per_subscription, 2);
+  await closed.disableMapping(secure.id);
+  assert.equal((await closed.enableMapping(secure.id, signal)).status, 'active');
+
+  // Its identities still count, because its tasks may still be running.
+  const { api_key } = compose_settings.credentials;
+  const duplicate = createSettings(gamma, { credentials: { endpoint: 'https://engine.example', api_key } });
+  await assert.rejects(closed.importMappings([duplicate], signal), { ...conflict, message: /same API key/ });
+  await closed.importMappings([createSettings(gamma)], signal);
+
+  const entries = new Map((await closed.loadMappings()).map((entry) => [entry.tenant_id, entry]));
+  assert.equal(entries.get(alpha)?.failure, 'transport_not_allowed');
+  assert.ok(entries.get(beta)?.mapping && entries.get(gamma)?.mapping);
 });
 
 test('only an active customer tenant is mapped and nothing is stored before verification', async (context) => {

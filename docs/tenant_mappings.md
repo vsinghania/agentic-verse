@@ -199,7 +199,7 @@ Stopping the process is limited separately. Running attempts then have `SHUTDOWN
 | --- | --- |
 | No mappings | Both roles stay up and idle. The coordinator warns `Pending runs have no El Capitan tenant mapping` |
 | Missing or wrong encryption key, or an altered row | `Tenant mapping could not be read`. That tenant is skipped |
-| Local Compose address without its opt-in | `Tenant mapping could not be read` with the reason `transport_not_allowed`. That tenant is skipped |
+| Local Compose address without its opt-in | `Tenant mapping could not be read` with the reason `transport_not_allowed`. That tenant is skipped, and the mapping can only be disabled. Other mappings can still be changed |
 | Rejected API key, wrong definition or unreachable engine | `Tenant worker was unavailable` or `Tenant mapping could not be verified`, with a reason. That tenant is retried with a delay that grows to 60 seconds |
 | AgenticVerse database unavailable | Every worker stops taking tasks and drains. Work resumes after the next successful read |
 
