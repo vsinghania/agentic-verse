@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { WorkflowWorker } from 'el-capitan-sdk';
+import { ElCapitanWorker } from 'el-capitan-sdk';
 
 import { RunExecutor } from '../../src/run/run_executor.js';
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
@@ -11,9 +11,10 @@ import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_depe
 import { RunDependencies } from '../../src/bootstrap/run_dependencies.js';
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { ElCapitanDispatch } from '../../src/el_capitan/adapters/el_capitan_dispatch.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
+import { MappingSubscriptions } from '../../src/el_capitan/mapping_subscriptions.js';
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { createMappingService } from '../support/mappings.js';
@@ -50,8 +51,8 @@ async function setup(context: TestContext, suspension_timeout_ms?: number, concu
   const other_mapping = stored.find((entry) => entry.tenant_id === beta.tenant_id)?.mapping;
   assert.ok(mapping?.session_definition && other_mapping?.session_definition);
   const auth = { api_key: alpha.api_key };
-  const client = ElCapitanClient.create(first.credentials);
-  const other = ElCapitanClient.create(second.credentials);
+  const client = ElCapitanClientFactory.create(first.credentials);
+  const other = ElCapitanClientFactory.create(second.credentials);
   const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '2000', TENANT_MAPPING_REFRESH_MS });
   const coordinators = new CoordinatorBootstrap(database, app_config);
   const worker_bootstrap = new WorkerBootstrap(database, app_config);
@@ -228,25 +229,29 @@ test('a coordinator waits for committed suspension when the previous owner finis
       await release.promise;
     }
   });
+  const [, subscription] = MappingSubscriptions.list(mapping);
+  assert.ok(subscription);
   const handler = new AgentRunTaskHandler(
     mapping,
+    subscription,
     worker_id,
     mapping_service,
     client.tasks,
     local.run_service,
     new RunExecutor(local.run_attempt_service, fixture.registry),
+    new AbortController().signal,
     () => assert.fail('Unexpected retirement'),
   );
-  const worker = WorkflowWorker.create({
+  const worker = ElCapitanWorker.create({
     ...mapping.credentials,
     worker_id,
     broker_url: mapping.broker_url,
     concurrency_per_subscription: 2,
     handlers: [{
-      definition,
-      expected_content_hash: mapping.session_definition.content_hash,
-      handler: async (task, execution_signal) => {
-        const outcome = await handler.handle(task, execution_signal);
+      definition: handler.definition,
+      expected_content_hash: handler.expected_content_hash,
+      async execute(task, execution_signal) {
+        const outcome = await handler.execute(task, execution_signal);
         if (outcome.kind === 'suspension') {
           intending.resolve();
           await suspend.promise;

@@ -1,7 +1,9 @@
 import { SpanStatusCode, trace } from '@opentelemetry/api';
 import type { Span } from '@opentelemetry/api';
 import { PermanentTaskError, WorkerOutcome } from 'el-capitan-sdk';
-import type { HandlerOutcome, TaskClientInterface, TaskExecution, WorkerTask } from 'el-capitan-sdk';
+import type {
+  DefinitionReference, HandlerOutcome, TaskClientInterface, TaskExecution, TaskHandler, WorkerTask,
+} from 'el-capitan-sdk';
 
 import { AppError } from '../../lib/app_error.js';
 import type { JsonValue } from '../../lib/json.types.js';
@@ -15,7 +17,9 @@ import type { ExternalRunAdmission } from '../../run/run_service_interface.js';
 import type { TenantIdentity } from '../../tenant/tenant.types.js';
 import type { ElCapitanMapping } from '../el_capitan.types.js';
 import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interface.js';
+import type { MappingSubscription } from '../mapping_subscriptions.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
+import type { AssignedDefinition } from './agent_run_task_definition.js';
 import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
 const ENGINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -29,20 +33,33 @@ const PERMANENT_ADMISSION_ERRORS = new Set([
 type AgentInput = Extract<RunTaskInput, { kind: 'agent' }>;
 type SessionInput = Extract<RunTaskInput, { kind: 'session' }>;
 
-/** Translates one SDK assignment into local run admission and execution, and domain errors into task outcomes. */
-export class AgentRunTaskHandler {
+/**
+ * Translates one SDK assignment into local run admission and execution, and domain errors into task outcomes.
+ * Each instance serves one pinned subscription. The SDK overlaps calls on it, so it holds no state of a single task.
+ */
+export class AgentRunTaskHandler implements TaskHandler {
+  readonly definition: DefinitionReference;
+  readonly expected_content_hash: string;
+
   constructor(
     private readonly mapping: ElCapitanMapping,
+    private readonly subscription: MappingSubscription,
     private readonly worker_id: string,
     private readonly mapping_lookup: ElCapitanMappingLookup,
     private readonly task_client: TaskClientInterface,
     private readonly external_run_admission: ExternalRunAdmission,
     private readonly run_executor: RunExecutorInterface,
+    /** Aborts assigned work when process shutdown reaches its limit, which is shorter than the SDK's fixed drain. */
+    private readonly drain_limit_signal: AbortSignal,
     /** Stops the worker from taking more assignments. It does not cancel assigned work. */
     private readonly retireWorker: () => void,
-  ) {}
+  ) {
+    this.definition = { ...AgentRunTaskDefinition.reference, version: subscription.version };
+    this.expected_content_hash = subscription.content_hash;
+  }
 
-  async handle(task: WorkerTask, execution_signal: AbortSignal): Promise<HandlerOutcome> {
+  async execute(task: WorkerTask, signal: AbortSignal): Promise<HandlerOutcome> {
+    const execution_signal = AbortSignal.any([signal, this.drain_limit_signal]);
     const tracer = trace.getTracer('agenticverse.worker');
     return tracer.startActiveSpan('worker.execute', (span) => this.executeInSpan(task, execution_signal, span));
   }
@@ -150,13 +167,16 @@ export class AgentRunTaskHandler {
 
   private validateAssignment(task: WorkerTask): void {
     const has_safe_ids = ENGINE_ID.test(task.task_id) && ENGINE_ID.test(task.attempt_id);
-    const has_known_definition = AgentRunTaskDefinition.matchesVersion(task, this.mapping.definition_version_id, 1n) ||
-      AgentRunTaskDefinition.matchesVersion(task, this.mapping.session_definition?.definition_version_id, 2n);
     const has_valid_fence = typeof task.fencing_token === 'bigint' &&
       task.fencing_token >= 1n && task.fencing_token <= MAX_FENCING_TOKEN;
-    if (!has_safe_ids || !has_known_definition || !has_valid_fence) {
+    if (!has_safe_ids || !this.isPinnedDefinition(task) || !has_valid_fence) {
       throw new PermanentTaskError('Invalid execute assignment');
     }
+  }
+
+  private isPinnedDefinition(assigned: AssignedDefinition): boolean {
+    const { definition_version_id, version } = this.subscription;
+    return AgentRunTaskDefinition.matchesVersion(assigned, definition_version_id, version);
   }
 
   private decodeInput(task: WorkerTask): RunTaskInput {
@@ -205,9 +225,8 @@ export class AgentRunTaskHandler {
   /** Confirms with the engine, under the mapped tenant's credentials, that this is the task it assigned. */
   private async readExternalTaskMetadata(task: WorkerTask, execution_signal: AbortSignal): Promise<TaskExecution> {
     const metadata = await this.task_client.get(task.task_id, { signal: execution_signal });
-    const ordinal = task.definition.version === 2n ? 2n : 1n;
     const is_assigned_task = metadata.id === task.task_id && metadata.status === 'running' &&
-      AgentRunTaskDefinition.matchesVersion(metadata, task.definition_version_id, ordinal);
+      this.isPinnedDefinition(metadata);
     const has_assigned_input = this.isBoundedInput(task.input) && this.isBoundedInput(metadata.input) &&
       JsonData.canonical(metadata.input) === JsonData.canonical(task.input);
     const has_safe_origin = metadata.workflow_run_id === undefined || ENGINE_ID.test(metadata.workflow_run_id);

@@ -1,13 +1,13 @@
 import dotenv from 'dotenv';
 
-import { ElCapitanClient } from '../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { AgentRunTaskDefinition } from '../src/el_capitan/adapters/agent_run_task_definition.js';
 import { ElCapitanInput } from '../src/el_capitan/el_capitan.schemas.js';
 import { InvalidConfigurationError } from '../src/platform/config/config.js';
 
 try {
   dotenv.config({ quiet: true });
-  const client = ElCapitanClient.create(ElCapitanInput.parseSetup(process.env));
+  const client = ElCapitanClientFactory.create(ElCapitanInput.parseSetup(process.env));
   const session = process.argv[2] === '--sessions';
   if (process.argv.length > 2 && (!session || process.argv.length > 3)) {
     throw new Error('Expected --sessions or no arguments');

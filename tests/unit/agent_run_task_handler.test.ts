@@ -10,6 +10,8 @@ import type { TaskClientInterface, TaskExecution, WorkerTask } from 'el-capitan-
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
+import { MappingSubscriptions } from '../../src/el_capitan/mapping_subscriptions.js';
+import type { MappingSubscription } from '../../src/el_capitan/mapping_subscriptions.js';
 import { ConflictError, ForbiddenError, NotFoundError, TenantSuspendedError } from '../../src/lib/app_error.js';
 import { Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
@@ -17,6 +19,7 @@ import { RunDeliveryRejected, RunOwnershipLost } from '../../src/run/run_executi
 import { run_create } from '../../src/run/run.schemas.js';
 import type { RunView } from '../../src/run/run.types.js';
 import type { TenantIdentity } from '../../src/tenant/tenant.types.js';
+import { createGate } from '../support/gate.js';
 import { createMapping } from '../support/mappings.js';
 
 const V1 = 'definition-v1';
@@ -51,6 +54,7 @@ function setup(context: TestContext) {
     metadata: Partial<TaskExecution>;
     admission_error?: Error;
     execution_error?: Error;
+    onExecute?: (run_id: string, signal: AbortSignal) => Promise<void>;
   } = {
     tenant: { tenant_id: randomUUID(), kind: 'customer' },
     mapping_active: true,
@@ -82,8 +86,10 @@ function setup(context: TestContext) {
     definition_version_id: V1,
     session_definition: { definition_version_id: V2, content_hash: 'b'.repeat(64), suspension_timeout_ms: 1500 },
   });
-  const handler = new AgentRunTaskHandler(
+  const drain_limit = new AbortController();
+  const createHandler = (subscription: MappingSubscription) => new AgentRunTaskHandler(
     mapping,
+    subscription,
     'test-worker',
     {
       async loadMappings() { assert.fail('Unexpected mapping refresh'); },
@@ -108,20 +114,21 @@ function setup(context: TestContext) {
       async executeRun(...args) {
         calls.push('execute');
         executions.push(args);
+        await behavior.onExecute?.(args[1], args[4]);
         if (behavior.execution_error) {
           throw behavior.execution_error;
         }
-        return { run_id, output: 'done' };
+        return { run_id: args[1], output: 'done' };
       },
     },
+    drain_limit.signal,
     () => { calls.push('retire'); },
   );
+  const [v1_handler, v2_handler] = MappingSubscriptions.list(mapping).map(createHandler);
+  assert.ok(v1_handler && v2_handler);
 
-  async function handle(overrides: Partial<WorkerTask>, signal = new AbortController().signal) {
-    calls.length = 0;
-    executions.length = 0;
-    admissions.length = 0;
-    current = {
+  function createTask(overrides: Partial<WorkerTask>): WorkerTask {
+    return {
       ...v1,
       task_id: 'task',
       attempt_id: 'attempt',
@@ -141,11 +148,29 @@ function setup(context: TestContext) {
       },
       ...overrides,
     };
-    return handler.handle(current, signal);
   }
 
-  async function rejectPermanently(overrides: Partial<WorkerTask>, expected_calls: string[], cause?: Error) {
-    await assert.rejects(handle(overrides), (error) => {
+  /** Delivers to the instance registered for the task's version, as the SDK does. */
+  async function handle(
+    overrides: Partial<WorkerTask>,
+    signal = new AbortController().signal,
+    handler = overrides.definition?.version === 2n ? v2_handler : v1_handler,
+  ) {
+    calls.length = 0;
+    executions.length = 0;
+    admissions.length = 0;
+    current = createTask(overrides);
+    assert.ok(handler);
+    return handler.execute(current, signal);
+  }
+
+  async function rejectPermanently(
+    overrides: Partial<WorkerTask>,
+    expected_calls: string[],
+    cause?: Error,
+    handler?: AgentRunTaskHandler,
+  ) {
+    await assert.rejects(handle(overrides, undefined, handler), (error) => {
       assert.ok(error instanceof PermanentTaskError);
       if (cause) {
         assert.equal(error.cause, cause);
@@ -155,21 +180,76 @@ function setup(context: TestContext) {
     assert.deepEqual(calls, expected_calls);
   }
 
-  return { exporter, behavior, calls, executions, admissions, handle, rejectPermanently };
+  return {
+    exporter, behavior, calls, executions, admissions, drain_limit, v1_handler, v2_handler, createTask, handle, rejectPermanently,
+  };
 }
 
 test('an API run executes without an engine round trip or external admission', async (context) => {
   const { behavior, calls, executions, handle } = setup(context);
-  const signal = new AbortController().signal;
-  assert.deepEqual(await handle({}, signal), { kind: 'success', output: { run_id, output: 'done' } });
+  assert.deepEqual(await handle({}), { kind: 'success', output: { run_id, output: 'done' } });
   assert.deepEqual(calls, ['tenant', 'execute']);
-  assert.deepEqual(executions, [[
+  assert.deepEqual(executions.map((args) => args.slice(0, 4)), [[
     behavior.tenant,
     run_id,
     'api',
     { el_capitan_task_id: 'task', el_capitan_attempt_id: 'attempt', fencing_token: 7n, worker_id: 'test-worker' },
-    signal,
   ]]);
+});
+
+test('each instance exposes one pinned subscription and refuses the other version', async (context) => {
+  const { v1_handler, v2_handler, rejectPermanently } = setup(context);
+  assert.deepEqual(v1_handler.definition, { scope: 'tenant', name: 'agenticverse.execute', version: 1n });
+  assert.deepEqual(v2_handler.definition, { scope: 'tenant', name: 'agenticverse.execute', version: 2n });
+  assert.equal(v1_handler.expected_content_hash, 'a'.repeat(64));
+  assert.equal(v2_handler.expected_content_hash, 'b'.repeat(64));
+  // Both versions are mapped and accept this input, so only the instance's own pin refuses it.
+  await rejectPermanently({ ...v2, input: agent }, [], undefined, v1_handler);
+  await rejectPermanently({ ...v1, input: agent }, [], undefined, v2_handler);
+});
+
+test('overlapping calls on one instance stay separate until the drain limit aborts them all', async (context) => {
+  const { behavior, drain_limit, v1_handler, createTask } = setup(context);
+  const signals = new Map<string, AbortSignal>();
+  const all_started = createGate();
+  const finish = createGate();
+  const finishing_run_id = randomUUID();
+  behavior.onExecute = async (id, signal) => {
+    signals.set(id, signal);
+    if (signals.size === 3) {
+      all_started.resolve();
+    }
+    const aborted = createGate();
+    signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+    await Promise.race([aborted.promise, ...(id === finishing_run_id ? [finish.promise] : [])]);
+    signal.throwIfAborted();
+  };
+  function start(id: string) {
+    const assignment = new AbortController();
+    const task = createTask({ task_id: `task-${id}`, input: { kind: 'existing_run', run_id: id } });
+    const outcome = v1_handler.execute(task, assignment.signal);
+    // Each rejection is asserted below, possibly after it happened.
+    outcome.catch(() => undefined);
+    return { id, assignment, outcome };
+  }
+  const lost = start(randomUUID());
+  const finishing = start(finishing_run_id);
+  const draining = start(randomUUID());
+  await all_started.promise;
+
+  const lease_lost = new Error('lease lost');
+  lost.assignment.abort(lease_lost);
+  await assert.rejects(lost.outcome, (error) => error === lease_lost);
+  assert.equal(signals.get(finishing.id)?.aborted, false);
+  assert.equal(signals.get(draining.id)?.aborted, false);
+
+  finish.resolve();
+  assert.deepEqual(await finishing.outcome, { kind: 'success', output: { run_id: finishing.id, output: 'done' } });
+
+  const drained = new Error('drain limit reached');
+  drain_limit.abort(drained);
+  await assert.rejects(draining.outcome, (error) => error === drained);
+  assert.equal(draining.assignment.signal.aborted, false);
 });
 
 test('an external agent is admitted with its origin under either definition', async (context) => {

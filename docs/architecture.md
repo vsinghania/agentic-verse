@@ -117,7 +117,7 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 - The refresh interval limits staleness and is not the authority for new work. The coordinator reads the mapping again before each submission and resume. The worker reads it again for each assignment, to stop intake as soon as it changed.
 - Identities, endpoint and definitions of a mapping never change, so a task assigned under an older revision still runs. A disabled mapping also only stops intake, because the engine counts a returned task as a failed attempt. A [suspended tenant](#tenant-administration) keeps its workers, and only tasks that would create a new run are refused.
 - Retiring a worker gives its running attempts the SDK's longest drain. Only process shutdown applies the shorter shutdown limit.
-- `MappingSubscriptions` lists the definitions a mapping subscribes to. The worker registers exactly that list, and `MappingSetPolicy` counts slots from it. Each subscription has its own `concurrency_per_subscription` slots, and the active mappings can use [32 in total](tenant_mappings.md#capacity). This limits configuration per process. It is not a shared semaphore, a cluster quota or session admission.
+- `MappingSubscriptions` lists the definitions a mapping subscribes to. The worker registers one `AgentRunTaskHandler` instance for each entry, which accepts only that entry's version, definition ID and content hash, and `MappingSetPolicy` counts slots from it. Each subscription has its own `concurrency_per_subscription` slots, and the active mappings can use [32 in total](tenant_mappings.md#capacity). This limits configuration per process. It is not a shared semaphore, a cluster quota or session admission.
 - If the mappings cannot be read, no process assumes that the last known set is still allowed. Workers drain and the coordinator dispatches nothing.
 
 ### Responsibilities
@@ -129,7 +129,7 @@ A tenant mapping gives the coordinator and worker access to one tenant's El Capi
 | `ElCapitanProvisioningService` | Which El Capitan connections are acceptable, and preparing one for a mapping |
 | `WorkerSupervisor` | Which tenant workers run, and when each is retried or replaced |
 | `ElCapitanTenantWorker` | One mapping revision: its El Capitan credentials, task definitions and one SDK worker |
-| `AgentRunTaskHandler` | Checking an assignment, choosing the scenario, and turning domain errors into task outcomes |
+| `AgentRunTaskHandler` | One pinned subscription as an SDK `TaskHandler`: checking an assignment, choosing the scenario, and turning domain errors into task outcomes. It keeps no state of a single task, because the SDK overlaps calls on one instance |
 | `RunService` | Registering runs, pinning graphs and allocating session turns |
 | `RunExecutor` | One attempt: admit, resolve the runtime, execute, commit |
 | `RuntimeRegistry` | The adapters this process can run, keyed by runtime kind |
