@@ -1,0 +1,17 @@
+info:
+  name: MCP Servers
+  type: folder
+  seq: 7
+
+request:
+  auth: inherit
+  variables:
+    - name: mcpEndpointUrl
+      value: https://mcp.example.com/mcp
+
+docs:
+  content: |-
+    Set the folder variable `mcpEndpointUrl` to your MCP server. An operator must approve its origin first with **MCP Egress Origins**.
+    Registration, refresh, reactivation and changes of the endpoint or authentication contact the server.
+    The credential variants need **Credentials** with the same `allowed_origin`.
+  type: text/markdown

@@ -1,0 +1,44 @@
+info:
+  name: Reject old revision
+  type: http
+  seq: 18
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/el-capitan-mapping/disable"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "expected_revision": "{{tenantLifecycleOldRevision}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A change needs the current revision", function () {
+          expect(body.error.code).to.equal("conflict");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

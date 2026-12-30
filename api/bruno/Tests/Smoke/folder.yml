@@ -1,0 +1,20 @@
+info:
+  name: Smoke
+  type: folder
+  seq: 1
+
+request:
+  auth: inherit
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("This scenario needs the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: The API is up and accepts a run. Execution is not checked.
+  type: text/markdown

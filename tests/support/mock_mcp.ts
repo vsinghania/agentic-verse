@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { ServerResponse } from 'node:http';
-import type { TestContext } from 'node:test';
+
+import type { CleanupScope } from './cleanup.js';
 
 export function mockTool(name: string, description = name) {
   return { name, description, inputSchema: { type: 'object', properties: { input: { type: 'string' } } } };
@@ -16,7 +17,7 @@ interface MockListRequest {
 
 type MockPage = { tools: unknown[]; nextCursor?: string };
 
-export async function startMockMcp(context: TestContext) {
+export async function startMockMcp(context: CleanupScope, port = 0) {
   let list: (request: MockListRequest) => MockPage | null | Promise<MockPage | null> = () => ({ tools: [mockTool('one')] });
   let call: (args: Record<string, unknown>, headers: NodeJS.Dict<string | string[]>) => unknown = () => ({
     content: [{ type: 'text', text: 'ok' }],
@@ -70,7 +71,7 @@ export async function startMockMcp(context: TestContext) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');

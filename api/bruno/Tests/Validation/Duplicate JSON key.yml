@@ -1,0 +1,37 @@
+info:
+  name: Duplicate JSON key
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/instruction-policies"
+  headers:
+    - name: Content-Type
+      value: Application/json
+  body:
+    type: text
+    data: '{"name": "Validation", "instructions": "Validation", "name": ""}'
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The last value of a repeated key counts", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

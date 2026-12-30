@@ -1,0 +1,30 @@
+info:
+  name: Revoke key
+  type: http
+  seq: 3
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/api-keys/:id/revoke"
+  params:
+    - name: id
+      value: "{{apiKeyId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Never revoke the key you authenticate with.

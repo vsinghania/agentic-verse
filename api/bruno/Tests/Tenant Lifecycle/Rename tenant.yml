@@ -1,0 +1,43 @@
+info:
+  name: Rename tenant
+  type: http
+  seq: 7
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Tenant lifecycle renamed"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The name is changed", function () {
+          expect(body.name).to.equal("Tenant lifecycle renamed");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

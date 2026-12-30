@@ -1,0 +1,51 @@
+info:
+  name: Submit run
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{isolationFixture}}-run"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{isolationAgentId}}"
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("isolationRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The run is queued", function () {
+          expect(body.status).to.equal("QUEUED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

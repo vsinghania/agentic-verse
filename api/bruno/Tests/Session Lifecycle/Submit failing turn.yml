@@ -1,0 +1,48 @@
+info:
+  name: Submit failing turn
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{sessionLifecycleFixture}}-3"
+  body:
+    type: json
+    data: |-
+      {
+        "session_id": "{{sessionLifecycleId}}",
+        "input": "Fail this turn"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("sessionLifecycleFailedRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The turn is next in the session", function () {
+          expect(body.session_id).to.equal(bru.getVar("sessionLifecycleId"));
+          expect(body.session_sequence).to.equal("3");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

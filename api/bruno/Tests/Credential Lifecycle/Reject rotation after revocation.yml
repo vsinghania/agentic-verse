@@ -1,0 +1,44 @@
+info:
+  name: Reject rotation after revocation
+  type: http
+  seq: 7
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/credentials/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{credentialLifecycleId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "secret": "{{process.env.TEST_ROTATED_MCP_SECRET}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A revoked credential stays revoked", function () {
+          expect(body.error.code).to.equal("conflict");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

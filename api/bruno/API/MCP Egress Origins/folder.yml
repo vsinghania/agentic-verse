@@ -1,0 +1,13 @@
+info:
+  name: MCP Egress Origins
+  type: folder
+  seq: 3
+
+request:
+  auth:
+    type: bearer
+    token: "{{operatorApiKey}}"
+
+docs:
+  content: Needs `OPERATOR_API_KEY`. An approval applies to every tenant, so approve only origins that you trust.
+  type: text/markdown

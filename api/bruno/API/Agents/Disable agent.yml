@@ -1,0 +1,30 @@
+info:
+  name: Disable agent
+  type: http
+  seq: 11
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/disable"
+  params:
+    - name: id
+      value: "{{agentId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Permanent. A disabled agent cannot start new runs or sessions.

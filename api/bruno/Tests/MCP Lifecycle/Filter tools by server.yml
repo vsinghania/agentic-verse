@@ -1,0 +1,40 @@
+info:
+  name: Filter tools by server
+  type: http
+  seq: 16
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/tools?limit=100&mcp_server_id={{mcpLifecycleServerId}}"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: mcp_server_id
+      value: "{{mcpLifecycleServerId}}"
+      type: query
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Only the tools of the server are returned", function () {
+          expect(body.items).to.have.length(2);
+          body.items.forEach(function (tool) {
+            expect(tool.mcp_server_id).to.equal(bru.getVar("mcpLifecycleServerId"));
+          });
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

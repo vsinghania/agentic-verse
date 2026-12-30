@@ -1,0 +1,48 @@
+info:
+  name: Submit first turn
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{sessionLifecycleFixture}}-1"
+  body:
+    type: json
+    data: |-
+      {
+        "session_id": "{{sessionLifecycleId}}",
+        "input": "First turn"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("sessionLifecycleFirstRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The turn is next in the session", function () {
+          expect(body.session_id).to.equal(bru.getVar("sessionLifecycleId"));
+          expect(body.session_sequence).to.equal("1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

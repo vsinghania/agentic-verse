@@ -1,0 +1,63 @@
+info:
+  name: Create agent
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Isolation agent",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Respond briefly to the input."
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "isolationAgentId",
+          "isolationPolicyId",
+          "isolationSessionId",
+          "isolationRunId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("isolationFixture", bru.interpolate("{{$guid}}"));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("isolationAgentId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The agent is active", function () {
+          expect(body.status).to.equal("active");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

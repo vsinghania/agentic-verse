@@ -1,0 +1,44 @@
+info:
+  name: Suspend tenant
+  type: http
+  seq: 25
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/admin/tenants/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "status": "suspended"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The mapping is unchanged", function () {
+          expect(body.status).to.equal("suspended");
+          expect(body.tenant_mapping.status).to.equal("active");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

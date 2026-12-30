@@ -1,0 +1,20 @@
+info:
+  name: Idempotency
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("This scenario needs the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: A repeated submission returns the first run. This is also how a client recovers from a lost response.
+  type: text/markdown

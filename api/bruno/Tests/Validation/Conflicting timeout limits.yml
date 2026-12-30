@@ -1,0 +1,51 @@
+info:
+  name: Conflicting timeout limits
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Validation",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Respond briefly to the input.",
+          "limits": {
+            "timeout_ms": 30000,
+            "attempt_timeout_ms": 30000
+          }
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The old and new timeout names cannot be combined", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

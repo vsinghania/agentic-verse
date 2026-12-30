@@ -1,0 +1,49 @@
+info:
+  name: Publish second version
+  type: http
+  seq: 17
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/versions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{paginationAgentId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Respond in one sentence."
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The version is the second one", function () {
+          expect(body.version).to.equal(2);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

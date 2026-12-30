@@ -1,0 +1,49 @@
+info:
+  name: Import through session
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "global",
+          "id": "{{globalLifecycleAgentId}}"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("globalLifecycleCopyId", res.getBody().entry_agent_id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The session uses a local copy", function () {
+          expect(body.entry_agent_id).to.be.a("string");
+          expect(body.entry_agent_id).to.not.equal(bru.getVar("globalLifecycleAgentId"));
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

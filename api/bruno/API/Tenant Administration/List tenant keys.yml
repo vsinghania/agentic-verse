@@ -1,0 +1,34 @@
+info:
+  name: List tenant keys
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys?limit=25"
+  params:
+    - name: limit
+      value: "25"
+      type: query
+    - name: after
+      value: ""
+      type: query
+      description: UUID. The next_cursor of the previous page.
+      disabled: true
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

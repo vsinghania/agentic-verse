@@ -1,0 +1,37 @@
+info:
+  name: Disable tool
+  type: http
+  seq: 6
+  tags:
+    - destructive
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/tools/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{toolId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "enabled": false
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

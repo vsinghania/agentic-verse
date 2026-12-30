@@ -1,0 +1,46 @@
+info:
+  name: Publish version
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/versions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{agentId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-fixture-model"
+          },
+          "instructions": "Respond in one sentence.",
+          "limits": {
+            "max_turns": 4
+          }
+        }
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: The new version becomes the default.

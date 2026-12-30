@@ -1,0 +1,81 @@
+info:
+  name: Submit streamed run
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{executionFixture}}-echo"
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-echo"
+            },
+            "instructions": "Respond briefly to the input."
+          }
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "executionRunId",
+          "executionLastEventId",
+          "executionStructuredRunId",
+          "executionInvalidRunId",
+          "executionRetriedRunId",
+          "executionAttemptCursor",
+          "executionModelCursor",
+          "executionExhaustedRunId",
+          "executionOriginId",
+          "executionServerId",
+          "executionToolId",
+          "executionToolRunId",
+          "executionToolCursor",
+          "executionSpecialistId",
+          "executionDelegatingRunId",
+          "executionAgentCursor",
+          "executionHandoffRunId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("executionFixture", bru.interpolate("{{$guid}}"));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("executionRunId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The run is queued", function () {
+          expect(body.status).to.equal("QUEUED");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

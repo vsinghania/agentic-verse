@@ -1,0 +1,38 @@
+info:
+  name: Invalid event ID
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/events"
+  headers:
+    - name: Last-Event-ID
+      value: first
+  params:
+    - name: id
+      value: 00000000-0000-4000-8000-000000000000
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Last-Event-ID must be an integer", function () {
+          expect(body.error.code).to.equal("invalid_input");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "400"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

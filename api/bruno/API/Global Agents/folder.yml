@@ -1,0 +1,13 @@
+info:
+  name: Global Agents
+  type: folder
+  seq: 10
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    The platform tenant publishes shared agents through the regular agent routes, so the two publish requests use `PLATFORM_API_KEY`.
+    Customers browse, import and upgrade them with `TENANT_API_KEY`.
+  type: text/markdown

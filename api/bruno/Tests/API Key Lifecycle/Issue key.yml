@@ -1,0 +1,60 @@
+info:
+  name: Issue key
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/api-keys"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "label": "API key lifecycle"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "apiKeyLifecycleId",
+          "apiKeySecret",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("apiKeyLifecycleId", res.getBody().id);
+          bru.setVar("apiKeySecret", res.getBody().api_key);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The key is shown once and its digest never", function () {
+          expect(/^avk_[A-Za-z0-9_-]{43}$/.test(body.api_key)).to.equal(true);
+          expect(body).to.not.have.property("key_digest");
+        });
+
+        test("The key is active", function () {
+          expect(body.revoked_at).to.equal(null);
+          expect(body.expires_at).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

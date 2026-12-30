@@ -1,0 +1,41 @@
+info:
+  name: Get mapping
+  type: http
+  seq: 13
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/admin/tenants/:id/el-capitan-mapping"
+  params:
+    - name: id
+      value: "{{tenantLifecycleId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("tenantLifecycleRevision", res.getBody().revision);
+          bru.setVar("tenantLifecycleOldRevision", res.getBody().revision);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Credentials are not returned", function () {
+          expect(body.tenant_id).to.equal(bru.getVar("tenantLifecycleId"));
+          expect(body).to.not.have.any.keys("encrypted_credentials", "credentials", "api_key", "broker_url");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

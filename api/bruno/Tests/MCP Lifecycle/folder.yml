@@ -1,0 +1,18 @@
+info:
+  name: MCP Lifecycle
+  type: folder
+  seq: 7
+
+request:
+  auth: inherit
+  scripts:
+    - type: before-request
+      code: |-
+        // Folder and CLI runs need an explicit opt-in in .env, because this scenario changes shared state or needs a fixture.
+        if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: Needs `OPERATOR_API_KEY` and the MCP fixture at `MCP_FIXTURE_ORIGIN`. Origins are shared by all tenants.
+  type: text/markdown

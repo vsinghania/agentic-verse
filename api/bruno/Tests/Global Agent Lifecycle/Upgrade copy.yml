@@ -1,0 +1,45 @@
+info:
+  name: Upgrade copy
+  type: http
+  seq: 9
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/upgrade"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{globalLifecycleCopyId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "source_version": 2
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The newer version is copied", function () {
+          expect(body.agent_id).to.equal(bru.getVar("globalLifecycleCopyId"));
+          expect(body.source_agent_version_id).to.be.a("string");
+          expect(body.config.instructions).to.equal("Global version 2.");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,43 @@
+info:
+  name: Replay turn
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{idempotencyFixture}}-turn"
+  body:
+    type: json
+    data: |-
+      {
+        "session_id": "{{idempotencySessionId}}",
+        "input": "First turn"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The turn keeps its place", function () {
+          expect(body.id).to.equal(bru.getVar("idempotencyTurnId"));
+          expect(body.session_sequence).to.equal("1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

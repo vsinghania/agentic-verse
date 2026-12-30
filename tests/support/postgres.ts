@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TestContext } from 'node:test';
 import { promisify } from 'node:util';
 
 import 'dotenv/config';
@@ -13,9 +12,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate as applyMigrations } from 'drizzle-orm/node-postgres/migrator';
 import { z } from 'zod';
 
+import type { CleanupScope } from './cleanup.js';
+
 const execFileAsync = promisify(execFile);
 
-export async function createTestDatabase(context: TestContext) {
+export async function createTestDatabase(context: CleanupScope) {
   const admin_url = process.env.TEST_DATABASE_URL;
   assert.ok(admin_url, 'Set TEST_DATABASE_URL to a PostgreSQL role that can create test databases');
 

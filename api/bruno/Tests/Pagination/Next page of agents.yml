@@ -1,0 +1,38 @@
+info:
+  name: Next page of agents
+  type: http
+  seq: 16
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/agents?limit=1&after={{paginationAgentCursor}}"
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: after
+      value: "{{paginationAgentCursor}}"
+      type: query
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The next record follows the cursor", function () {
+          expect(body.items).to.have.length(1);
+          expect(body.items[0].id > bru.getVar("paginationAgentCursor")).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

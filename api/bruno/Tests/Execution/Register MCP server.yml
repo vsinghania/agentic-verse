@@ -1,0 +1,48 @@
+info:
+  name: Register MCP server
+  type: http
+  seq: 31
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/mcp-servers"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Execution MCP server",
+        "endpoint_url": "{{process.env.MCP_FIXTURE_ORIGIN}}/mcp",
+        "auth": {
+          "scope": "none"
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("executionServerId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The server is active", function () {
+          expect(body.status).to.equal("active");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

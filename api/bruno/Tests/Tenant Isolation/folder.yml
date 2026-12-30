@@ -1,0 +1,24 @@
+info:
+  name: Tenant Isolation
+  type: folder
+  seq: 9
+
+request:
+  auth: inherit
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("This scenario needs the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+        // Folder and CLI runs also require the shared-state opt-in.
+        else if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: Needs `SECOND_TENANT_API_KEY`, `PLATFORM_API_KEY` and `OPERATOR_API_KEY`. The second tenant must be another customer.
+  type: text/markdown

@@ -1,0 +1,46 @@
+info:
+  name: Create second agent
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Pagination second agent",
+        "config": {
+          "runtime": {
+            "kind": "openai_agents",
+            "model": "bruno-echo"
+          },
+          "instructions": "Respond briefly to the input."
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The record is created", function () {
+          expect(body.id).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

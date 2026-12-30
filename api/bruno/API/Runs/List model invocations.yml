@@ -1,0 +1,34 @@
+info:
+  name: List model invocations
+  type: http
+  seq: 8
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/model-invocations?limit=25"
+  params:
+    - name: limit
+      value: "25"
+      type: query
+    - name: after
+      value: ""
+      type: query
+      description: UUID. The next_cursor of the previous page.
+      disabled: true
+    - name: id
+      value: "{{runId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

@@ -1,0 +1,43 @@
+info:
+  name: Opt out of idempotency keys
+  type: http
+  seq: 28
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/tools/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{mcpLifecycleKeyedToolId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "idempotency_key_supported": false
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Key support is removed", function () {
+          expect(body.idempotency_key_supported).to.equal(false);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

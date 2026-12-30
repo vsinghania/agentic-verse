@@ -1,0 +1,14 @@
+info:
+  name: Agents
+  type: folder
+  seq: 9
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Choose the model in the body of each request. Creating an agent or version does not call it.
+
+    The API accepts two configurations that no worker can execute yet: the `codex` runtime and `handoff` edges. Their runs fail with `runtime_unavailable` or `unsupported_graph`, so this folder has no examples of them.
+  type: text/markdown

@@ -1,0 +1,81 @@
+info:
+  name: Provision tenant
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{tenantLifecycleFixture}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Tenant lifecycle",
+        "initial_api_key": {
+          "label": "Initial key"
+        },
+        "el_capitan": {
+          "tenant_id": "{{process.env.TEST_EL_CAPITAN_TENANT_ID}}",
+          "endpoint": "{{process.env.TEST_EL_CAPITAN_ENDPOINT}}",
+          "api_key": "{{process.env.TEST_EL_CAPITAN_API_KEY}}",
+          "broker_url": "{{process.env.TEST_EL_CAPITAN_BROKER_URL}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "tenantLifecycleId",
+          "tenantLifecycleKeyId",
+          "tenantLifecycleCursor",
+          "tenantLifecycleKey",
+          "tenantLifecycleKeyCursor",
+          "tenantLifecycleRevision",
+          "tenantLifecycleOldRevision",
+          "tenantLifecycleFirstRunId",
+          "tenantLifecycleSecondRunId",
+          "tenantLifecycleThirdRunId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("tenantLifecycleFixture", bru.interpolate("{{$guid}}"));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("tenantLifecycleId", res.getBody().tenant.id);
+          bru.setVar("tenantLifecycleKeyId", res.getBody().api_key.id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The tenant and its mapping are active", function () {
+          expect(body.tenant.status).to.equal("active");
+          expect(body.tenant_mapping.status).to.equal("active");
+        });
+
+        test("The key is shown once and never cached", function () {
+          expect(/^avk_[A-Za-z0-9_-]{43}$/.test(body.api_key.key)).to.equal(true);
+          expect(res.getHeader("cache-control")).to.equal("no-store");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

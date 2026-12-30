@@ -1,0 +1,42 @@
+info:
+  name: List server tools
+  type: http
+  seq: 11
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/mcp-servers/:id/tools?limit=25"
+  params:
+    - name: limit
+      value: "25"
+      type: query
+    - name: after
+      value: ""
+      type: query
+      description: UUID. The next_cursor of the previous page.
+      disabled: true
+    - name: id
+      value: "{{mcpServerId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("toolId", res.getBody().items[0]?.id);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Captures the first tool as `toolId`. For another tool, type its ID into the request in **Tools**.

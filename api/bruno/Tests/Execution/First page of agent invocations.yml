@@ -1,0 +1,43 @@
+info:
+  name: First page of agent invocations
+  type: http
+  seq: 42
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/agent-invocations?limit=1"
+  params:
+    - name: limit
+      value: "1"
+      type: query
+    - name: id
+      value: "{{executionDelegatingRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("executionAgentCursor", res.getBody().next_cursor);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("One record and its cursor are returned", function () {
+          expect(body.items).to.have.length(1);
+          expect(body.next_cursor).to.equal(body.items[0].id);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

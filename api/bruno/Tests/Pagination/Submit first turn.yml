@@ -1,0 +1,42 @@
+info:
+  name: Submit first turn
+  type: http
+  seq: 24
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{paginationFixture}}-first"
+  body:
+    type: json
+    data: |-
+      {
+        "session_id": "{{paginationSessionId}}",
+        "input": "The first turn"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Turns are numbered in order", function () {
+          expect(body.session_sequence).to.equal("1");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "202"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

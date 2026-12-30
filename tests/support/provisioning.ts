@@ -1,10 +1,9 @@
-import type { TestContext } from 'node:test';
-
+import type { CleanupScope } from './cleanup.js';
 import { setupControlPlane } from './control_plane.js';
 import { EngineApi } from './engine_api.js';
 
 /** An API whose operators may connect tenants to a fixture engine. */
-export async function setupProvisioning(context: TestContext, config: NodeJS.ProcessEnv = {}) {
+export async function setupProvisioning(context: CleanupScope, config: NodeJS.ProcessEnv = {}) {
   const engine = await EngineApi.start(context);
   const plane = await setupControlPlane(context, { EL_CAPITAN_ALLOWED_ENDPOINTS: engine.endpoint, ...config });
 
@@ -12,6 +11,8 @@ export async function setupProvisioning(context: TestContext, config: NodeJS.Pro
   function createRequest(name: string) {
     const engine_tenant_id = `engine-${name.toLowerCase()}`;
     const api_key = `private-key-${name}`;
+    const broker_url = `amqps://wfe-tenant-${engine_tenant_id}.a1:private-broker-${name}@broker.example/`;
+    engine.brokerUrls.set(api_key, broker_url);
     engine.tenants.set(api_key, { id: engine_tenant_id, status: 'active' });
     return {
       name,
@@ -19,7 +20,7 @@ export async function setupProvisioning(context: TestContext, config: NodeJS.Pro
         endpoint: engine.endpoint,
         tenant_id: engine_tenant_id,
         api_key,
-        broker_url: `amqps://wfe-tenant-${engine_tenant_id}.a1:private-broker-${name}@broker.example/`,
+        broker_url,
         concurrency_per_subscription: 1,
       },
     };

@@ -1,0 +1,46 @@
+info:
+  name: Approve second origin
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/mcp-egress-origins"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "origin": "https://{{mcpLifecycleFixture}}.example.com"
+      }
+  auth:
+    type: bearer
+    token: "{{operatorApiKey}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("mcpLifecycleSecondOriginId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The origin is enabled", function () {
+          expect(body.enabled).to.equal(true);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

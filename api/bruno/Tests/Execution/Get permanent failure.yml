@@ -1,0 +1,36 @@
+info:
+  name: Get permanent failure
+  type: http
+  seq: 14
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id"
+  params:
+    - name: id
+      value: "{{executionInvalidRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Invalid output fails the run", function () {
+          expect(body.status).to.equal("FAILED");
+          expect(body.error.code).to.equal("invalid_runtime_result");
+          expect(body.output).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

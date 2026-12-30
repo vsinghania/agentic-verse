@@ -1,0 +1,72 @@
+info:
+  name: Create session
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-session"
+            },
+            "instructions": "Respond briefly to the input.",
+            "limits": {
+              "max_attempts": 1
+            }
+          }
+        },
+        "continuation_policy": "last_active"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "sessionLifecycleId",
+          "sessionLifecycleFirstRunId",
+          "sessionLifecycleSecondRunId",
+          "sessionLifecycleFailedRunId",
+          "sessionLifecycleQueuedRunId",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("sessionLifecycleFixture", bru.interpolate("{{$guid}}"));
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("sessionLifecycleId", res.getBody().id);
+        }
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The session is open", function () {
+          expect(body.status).to.equal("OPEN");
+          expect(body.continuation_policy).to.equal("last_active");
+          expect(body.active_run_id).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

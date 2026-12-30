@@ -1,0 +1,36 @@
+info:
+  name: Resume session
+  type: http
+  seq: 13
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions/:id/resume"
+  params:
+    - name: id
+      value: "{{sessionLifecycleId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The session is open", function () {
+          expect(body.id).to.equal(bru.getVar("sessionLifecycleId"));
+          expect(body.status).to.equal("OPEN");
+          expect(body.paused_by_run_id).to.equal(null);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

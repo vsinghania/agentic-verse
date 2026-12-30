@@ -1,0 +1,36 @@
+info:
+  name: Revoke key
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/api-keys/:id/revoke"
+  params:
+    - name: id
+      value: "{{apiKeyLifecycleId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The key is revoked", function () {
+          expect(body.id).to.equal(bru.getVar("apiKeyLifecycleId"));
+          expect(body.revoked_at).to.be.a("string");
+          expect(body).to.not.have.any.keys("api_key", "key_digest");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

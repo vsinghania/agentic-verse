@@ -7,6 +7,7 @@ import type { RegisterTaskDefinitionRequest } from 'el-capitan-sdk';
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import type { ElCapitanMapping } from '../../src/el_capitan/el_capitan.types.js';
+import type { CleanupScope } from './cleanup.js';
 import { createMapping } from './mappings.js';
 
 type Reply = { status: number; body?: unknown };
@@ -31,11 +32,13 @@ export class EngineApi {
   onDefinition: () => Promise<Reply | undefined> | Reply | undefined = () => undefined;
   /** The tenant that owns each API key. Every tenant has its own definition version IDs. */
   readonly tenants = new Map<string, EngineTenant>();
+  // Private transport expectations; never include broker credentials in the identity response.
+  readonly brokerUrls = new Map<string, string>();
   private readonly definitions = new Map<string, unknown>();
 
   private constructor(readonly endpoint: string) {}
 
-  static async start(context: TestContext): Promise<EngineApi> {
+  static async start(context: CleanupScope): Promise<EngineApi> {
     let api: EngineApi | undefined;
     const server = createServer((request, response) => {
       void api?.handle(request, response).catch(() => response.destroy());

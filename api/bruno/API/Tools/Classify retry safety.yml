@@ -1,0 +1,37 @@
+info:
+  name: Classify retry safety
+  type: http
+  seq: 3
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/tools/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{toolId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "retry_safety": "read_only"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Accepts `read_only`, `idempotent`, `non_idempotent` or `unknown`. Classify only what you have verified about the remote tool.

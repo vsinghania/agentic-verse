@@ -1,0 +1,52 @@
+info:
+  name: Create inline session
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/sessions"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "inline",
+          "config": {
+            "runtime": {
+              "kind": "openai_agents",
+              "model": "bruno-fixture-model"
+            },
+            "instructions": "Respond briefly to the input.",
+            "limits": {
+              "max_attempts": 1
+            }
+          }
+        },
+        "continuation_policy": "last_active"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 201) {
+          bru.setVar("sessionId", res.getBody().id);
+        }
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: "`last_active` continues from the agent that ended the previous turn. Delegation returns control to the entry agent, so today both policies continue from it."

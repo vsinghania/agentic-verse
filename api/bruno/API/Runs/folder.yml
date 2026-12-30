@@ -1,0 +1,16 @@
+info:
+  name: Runs
+  type: folder
+  seq: 11
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Submitting returns at once and never waits for execution.
+
+    **A run calls the model in its configuration if the tenant has an El Capitan mapping and a worker is running.** This can incur charges. Without a mapping the run stays `QUEUED`.
+
+    The requests below `:id` use the run captured by the last submission.
+  type: text/markdown

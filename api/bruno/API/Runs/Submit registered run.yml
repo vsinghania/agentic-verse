@@ -1,0 +1,50 @@
+info:
+  name: Submit registered run
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/runs"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: bruno-registered-run-1
+      description: Keep it to retry this request. Change it for a new operation.
+  body:
+    type: json
+    data: |-
+      {
+        "agent": {
+          "kind": "registered",
+          "scope": "local",
+          "id": "{{agentId}}"
+        },
+        "input": "What is durable execution?"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202 || res.getStatus() === 200) {
+          bru.setVar("runId", res.getBody().id);
+        }
+  assertions:
+    - expression: res.status
+      operator: in
+      value: 202, 200
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: |-
+  202 accepts a new run. 200 returns the run that already has this `Idempotency-Key`. 409 means that the key belongs to a different request.
+
+  Uses the default version of the agent. Add `version` for an exact one, and `subject_external_ref` for a subject.

@@ -1,0 +1,58 @@
+info:
+  name: Create first policy
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/instruction-policies"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Pagination first policy",
+        "instructions": "Keep answers short."
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Values of an earlier run must not hide a failed step.
+        [
+          "paginationPolicyCursor",
+          "paginationKeyCursor",
+          "paginationCredentialCursor",
+          "paginationAgentId",
+          "paginationAgentCursor",
+          "paginationVersionCursor",
+          "paginationSessionId",
+          "paginationSessionCursor",
+          "paginationTurnCursor",
+          "paginationRunCursor",
+        ].forEach(function (name) {
+          bru.deleteVar(name);
+        });
+        bru.setVar("paginationFixture", bru.interpolate("{{$guid}}"));
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("The record is created", function () {
+          expect(body.id).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "201"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

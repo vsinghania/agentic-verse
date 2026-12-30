@@ -110,4 +110,4 @@ A database that `npm run db:migrate` created on the host works unchanged. Both u
 
 ## Verify a change
 
-`npm run test:compose` builds the images and checks startup, networks, published ports, a second `postgres` on the shared network, persistence, a failing migration, a failing role and `make reset`. It takes one to two minutes, uses its own project, network and volume, and calls no provider. It is not part of CI.
+`npm run test:compose` builds the images and checks startup, networks, published ports, a second `postgres` on the shared network, persistence, a failing migration, a failing role, the [MCP fixture](../api/bruno/README.md#mcp-fixture) of the Bruno collection and `make reset`. It takes one to two minutes, uses its own project, network and volume, and calls no provider. It is not part of CI.

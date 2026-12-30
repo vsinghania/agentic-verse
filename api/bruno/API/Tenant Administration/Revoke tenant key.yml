@@ -1,0 +1,33 @@
+info:
+  name: Revoke tenant key
+  type: http
+  seq: 7
+  tags:
+    - destructive
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants/:id/api-keys/:key_id/revoke"
+  params:
+    - name: id
+      value: "{{tenantId}}"
+      type: path
+    - name: key_id
+      value: "{{tenantKeyId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: "`tenantKeyId` is the initial key from **Provision tenant**. Issue a replacement first."

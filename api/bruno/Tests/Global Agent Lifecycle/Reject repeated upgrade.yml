@@ -1,0 +1,44 @@
+info:
+  name: Reject repeated upgrade
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/agents/:id/upgrade"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{globalLifecycleCopyId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "source_version": 2
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("A version is imported once", function () {
+          expect(body.error.code).to.equal("conflict");
+          expect(body.error.message).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "409"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

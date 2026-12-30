@@ -1,0 +1,39 @@
+info:
+  name: Disable server
+  type: http
+  seq: 12
+  tags:
+    - destructive
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/v1/mcp-servers/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+  params:
+    - name: id
+      value: "{{mcpServerId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "status": "disabled"
+      }
+  auth: inherit
+
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false
+
+docs: Makes all tools of the server unavailable to agents.

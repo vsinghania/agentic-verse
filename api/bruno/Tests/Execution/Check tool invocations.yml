@@ -1,0 +1,41 @@
+info:
+  name: Check tool invocations
+  type: http
+  seq: 35
+
+http:
+  method: GET
+  url: "{{baseUrl}}/v1/runs/:id/tool-invocations?limit=100"
+  params:
+    - name: limit
+      value: "100"
+      type: query
+    - name: id
+      value: "{{executionToolRunId}}"
+      type: path
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Both calls are recorded", function () {
+          expect(body.items).to.have.length(2);
+          body.items.forEach(function (invocation) {
+            expect(invocation.status).to.equal("COMPLETED");
+            expect(invocation.tool_id).to.equal(bru.getVar("executionToolId"));
+          });
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 10000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

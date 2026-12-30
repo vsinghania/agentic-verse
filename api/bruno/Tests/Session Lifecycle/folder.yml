@@ -1,0 +1,26 @@
+info:
+  name: Session Lifecycle
+  type: folder
+  seq: 12
+
+request:
+  auth:
+    type: bearer
+    token: "{{process.env.EXECUTION_TENANT_API_KEY}}"
+  scripts:
+    - type: before-request
+      code: |-
+        if (bru.getProcessEnv("BRUNO_ADMISSION_FIXTURE") !== "true") {
+          if (req.getExecutionMode() === "standalone") {
+            throw new Error("This scenario needs the disposable Bruno fixture. Use npm run bruno:fixture.");
+          }
+          bru.runner.skipRequest();
+        }
+        // Folder and CLI runs also require the shared-state opt-in.
+        else if (req.getExecutionMode() !== "standalone" && bru.getProcessEnv("ALLOW_DESTRUCTIVE_RUNS") !== "true") {
+          bru.runner.skipRequest();
+        }
+
+docs:
+  content: Has the prerequisites of **Execution**. The scripted model answers with the number of user messages that it received, which shows the restored conversation.
+  type: text/markdown
