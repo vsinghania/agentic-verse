@@ -38,7 +38,7 @@ One request creates the AgenticVerse tenant, its first API key, both execute def
    | Setting | Value |
    | --- | --- |
    | `CREDENTIAL_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY_ID` | The same values as the coordinator and worker |
-   | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Up to 16 El Capitan base URLs, separated by commas. The API sends the supplied key only to one of these. Provisioning returns 503 while it is empty |
+   | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Up to 16 El Capitan base URLs, separated by commas. Provisioning and [`rotate`](tenant_mappings.md#rotate-or-refresh-credentials) over HTTP send an El Capitan key only to one of these, and return 503 while it is empty |
 
 3. Create the El Capitan tenant with its [administration API](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#provision-a-tenant) and set `initial_api_key_can_read_broker_credentials` to `true`. You need only `api_key.key` from the response. AgenticVerse never needs El Capitan operator or broker administrator credentials.
 

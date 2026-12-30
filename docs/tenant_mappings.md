@@ -51,7 +51,7 @@ The verification and limits are the same as for the command.
 | `api_key` | Replaces the stored El Capitan key. It must belong to the mapped El Capitan tenant. Without it, the stored key is used and kept |
 | `expected_revision` | Refuses the change with 409 if the mapping has another revision |
 
-The key in use needs `can_read_broker_credentials`. The El Capitan tenant and the endpoint never change. If the credentials are the same as before, the revision stays and no worker restarts.
+The key in use needs `can_read_broker_credentials`, and the stored endpoint must be in the API's `EL_CAPITAN_ALLOWED_ENDPOINTS`. Otherwise the request returns 400 before any key is sent. This also applies to mappings that were created with the command. The El Capitan tenant and the endpoint never change. If the credentials are the same as before, the revision stays and no worker restarts.
 
 AgenticVerse never rotates anything in El Capitan and does not look for changes by itself. After an operator [rotates the broker credentials there](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#rotate-broker-credentials), call `rotate` without a body. The old broker user stops working at once, so do it right away.
 

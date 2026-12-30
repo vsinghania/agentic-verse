@@ -8,8 +8,11 @@ import { promisify } from 'node:util';
 import { eq, sql } from 'drizzle-orm';
 
 import { operator_api_keys } from '../../src/operator/repositories/operator_api_key.schema.js';
+import { Config } from '../../src/platform/config/config.js';
 import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_mapping.schema.js';
+import { ApiBootstrap } from '../../src/web-server/api_bootstrap.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { listenOnLoopback } from '../support/http_listener.js';
 import { createMappingService } from '../support/mappings.js';
 import { setupProvisioning } from '../support/provisioning.js';
 
@@ -245,4 +248,58 @@ test('a mapping refresh follows an upstream rotation and never leaves its tenant
   assert.equal((await readMapping()).broker_url, rotated.replace('.b2:', '.c3:'));
 
   assert.doesNotMatch(JSON.stringify(repaired) + output(), /private-|amqps:|wfe-tenant-/);
+});
+
+test('a mapping refresh sends no key to an endpoint outside the allowlist', { timeout: 60_000 }, async (context) => {
+  const plane = await setupProvisioning(context);
+  const { createRequest, database, engine, env, operators, output, provisionOverHttp } = plane;
+  const { tenant, tenant_mapping } = await provisionOverHttp(createRequest('Acme'), 'acme', 201);
+  engine.tenants.set('private-key-rotated', { id: 'engine-acme', status: 'active' });
+  engine.brokerUrls.set('private-key-rotated', 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/');
+  const { api_key: operator_key } = await operators.issueKey({ label: 'Restarted deployment' });
+  const readRow = async () => (await database.db.select().from(tenant_mappings).where(eq(tenant_mappings.tenant_id, tenant.id)))[0];
+  const before = await readRow();
+
+  let request_count = 0;
+  const count = () => {
+    request_count += 1;
+    return undefined;
+  };
+  engine.onIdentity = count;
+  engine.onBrokerCredentials = count;
+  engine.onLookup = count;
+
+  // The same database behind an API whose deployment no longer lists the stored endpoint.
+  const deployments: [string, number, RegExp][] = [
+    ['https://other-engine.example', 400, /not in EL_CAPITAN_ALLOWED_ENDPOINTS/],
+    ['', 503, /EL_CAPITAN_ALLOWED_ENDPOINTS is not configured/],
+  ];
+  for (const [allowed_endpoints, status, message] of deployments) {
+    const config = Config.parse({ ...env, EL_CAPITAN_ALLOWED_ENDPOINTS: allowed_endpoints });
+    const base_url = await listenOnLoopback(context, new ApiBootstrap(database, config).createApp());
+    for (const body of [{}, { api_key: 'private-key-rotated' }]) {
+      const response = await fetch(`${base_url}/v1/admin/tenants/${tenant.id}/el-capitan-mapping/rotate`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${operator_key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8000),
+      });
+      const { error } = await response.json();
+      assert.equal(response.status, status);
+      assert.match(error.message, message);
+      assert.doesNotMatch(error.message, /private-|127\.0\.0\.1/);
+    }
+  }
+  assert.equal(request_count, 0);
+  assert.deepEqual(await readRow(), before);
+
+  // The list limits discovery over HTTP only. Roles still read the mapping, and the CLI path still changes it.
+  const service = createMappingService(database, { ...env, EL_CAPITAN_ALLOWED_ENDPOINTS: '' });
+  assert.ok((await service.loadMappings())[0]?.mapping);
+  const rotated = await service.rotateCredentials(tenant_mapping.id, {
+    api_key: 'private-key-rotated', broker_url: 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/',
+  }, AbortSignal.timeout(8000));
+  assert.equal(rotated.revision, '2');
+  assert.ok(request_count > 0);
+  assert.doesNotMatch(output(), /private-|amqps:/);
 });

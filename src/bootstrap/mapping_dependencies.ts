@@ -3,6 +3,7 @@ import { ElCapitanMappingVerifier } from '../el_capitan/adapters/el_capitan_mapp
 import { HttpElCapitanTenantGateway } from '../el_capitan/adapters/el_capitan_tenant_gateway.js';
 import { ElCapitanMappingService } from '../el_capitan/el_capitan_mapping_service.js';
 import { ElCapitanProvisioningService } from '../el_capitan/el_capitan_provisioning_service.js';
+import { EndpointPolicy } from '../el_capitan/endpoint_policy.js';
 import { MappingTransport } from '../el_capitan/mapping_transport.js';
 import type { AppConfig } from '../platform/config/config.js';
 import type { Database } from '../platform/database/database.js';
@@ -22,6 +23,7 @@ export class MappingDependencies {
     this.mapping_transport = new MappingTransport(app_config.el_capitan.allow_local_compose_transport);
     this.mapping_verifier = new ElCapitanMappingVerifier(this.mapping_transport);
     const tenant_gateway = new HttpElCapitanTenantGateway(this.mapping_transport);
+    const endpoint_policy = new EndpointPolicy(app_config.el_capitan.allowed_endpoints, this.mapping_transport);
     this.mapping_service = new ElCapitanMappingService(
       database.transactions,
       new TenantMappingService(
@@ -32,12 +34,12 @@ export class MappingDependencies {
       this.mapping_verifier,
       this.mapping_transport,
       tenant_gateway,
+      endpoint_policy,
     );
     this.el_capitan_provisioning_service = new ElCapitanProvisioningService(
       tenant_gateway,
       this.mapping_service,
-      this.mapping_transport,
-      app_config.el_capitan.allowed_endpoints,
+      endpoint_policy,
     );
   }
 }

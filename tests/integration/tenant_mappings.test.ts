@@ -17,6 +17,7 @@ import { CredentialCipher } from '../../src/credential/credential_cipher.js';
 import { ElCapitanMappingCodec } from '../../src/el_capitan/el_capitan.schemas.js';
 import { ElCapitanMappingService } from '../../src/el_capitan/el_capitan_mapping_service.js';
 import type { ElCapitanMappingSettings } from '../../src/el_capitan/el_capitan.types.js';
+import { EndpointPolicy } from '../../src/el_capitan/endpoint_policy.js';
 import { MappingTransport } from '../../src/el_capitan/mapping_transport.js';
 import { MappingUnavailableError } from '../../src/el_capitan/mapping_unavailable_error.js';
 import { Id } from '../../src/lib/id.js';
@@ -62,6 +63,7 @@ async function setup(context: TestContext) {
   }
 
   function createService(encoded_key?: string, key_id?: string, allow_local_compose = false) {
+    const mapping_transport = new MappingTransport(allow_local_compose);
     return new ElCapitanMappingService(
       database.transactions,
       createStorage(encoded_key, key_id),
@@ -72,11 +74,12 @@ async function setup(context: TestContext) {
           await verification.before?.();
         },
       },
-      new MappingTransport(allow_local_compose),
+      mapping_transport,
       {
         async discoverTenant() { assert.fail('An operator-supplied change read credentials from the engine'); },
         async registerDefinitions() { assert.fail('Unexpected registration'); },
       },
+      new EndpointPolicy([], mapping_transport),
     );
   }
 

@@ -16,6 +16,7 @@ import type {
 import type { ElCapitanMappingLookup } from './el_capitan_mapping_lookup_interface.js';
 import type { ElCapitanMappingServiceInterface } from './el_capitan_mapping_service_interface.js';
 import type { ElCapitanMappingStorage, ElCapitanTenantGateway } from './el_capitan_provisioning_interface.js';
+import type { EndpointPolicy } from './endpoint_policy.js';
 import { MappingBroker } from './mapping_broker.js';
 import { MappingSetPolicy } from './mapping_set_policy.js';
 import type { MappingSetMember } from './mapping_set_policy.js';
@@ -46,6 +47,7 @@ export class ElCapitanMappingService implements
     private readonly mapping_verifier: MappingVerifierInterface,
     private readonly mapping_transport: MappingTransport,
     private readonly tenant_gateway: ElCapitanTenantGateway,
+    private readonly endpoint_policy: EndpointPolicy,
   ) {}
 
   async loadMappings(): Promise<ElCapitanMappingEntry[]> {
@@ -111,13 +113,13 @@ export class ElCapitanMappingService implements
     expected_revision?: bigint,
   ) {
     const record = await this.requireRecord(id, expected_revision);
-    // With a replacement key the previous credentials may be unreadable, so only the configuration is needed.
-    const credentials = replacement_api_key === undefined
-      ? this.requireSettings(record).credentials
-      : { endpoint: this.requireConfiguration(record).endpoint, api_key: replacement_api_key };
-    this.mapping_transport.requireEndpointAllowed(credentials.endpoint);
-    const { broker_url } = await this.tenant_gateway.discoverTenant(credentials, signal, record.target_tenant_id);
-    const settings = this.combine(record, { api_key: credentials.api_key, broker_url });
+    // The endpoint can have left the allowlist since it was stored, or come from the CLI, which does not use the list.
+    const { endpoint } = this.requireConfiguration(record);
+    this.endpoint_policy.requireAllowed(endpoint);
+    // A replacement key also repairs a mapping whose stored credentials cannot be read.
+    const api_key = replacement_api_key ?? this.requireSettings(record).credentials.api_key;
+    const { broker_url } = await this.tenant_gateway.discoverTenant({ endpoint, api_key }, signal, record.target_tenant_id);
+    const settings = this.combine(record, { api_key, broker_url });
     return this.applyVerified({ record, settings, status: record.status }, signal);
   }
 
