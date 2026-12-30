@@ -70,7 +70,8 @@ the El Capitan operator key.
 ## 3. Start the API and provision the tenant
 
 The API sends credentials only to El Capitan endpoints that the deployment
-allows:
+allows. `EL_CAPITAN_ENDPOINT`, exported above, is also the default endpoint for
+provisioning:
 
 ```sh
 export EL_CAPITAN_ALLOWED_ENDPOINTS="$EL_CAPITAN_ENDPOINT"
@@ -95,10 +96,7 @@ call() {
   curl -fsS --config <(printf 'header = "Authorization: Bearer %s"\n' "$key") "$@"
 }
 
-tenant_json="$(jq -c --arg endpoint "$EL_CAPITAN_ENDPOINT" '{
-    name: "Quickstart",
-    el_capitan: {endpoint: $endpoint, api_key: .api_key.key}
-  }' <<< "$ec_tenant" |
+tenant_json="$(jq -c '{name: "Quickstart", el_capitan: {api_key: .api_key.key}}' <<< "$ec_tenant" |
   call "$OPERATOR_API_KEY" -H 'Content-Type: application/json' \
     -H 'Idempotency-Key: quickstart' --data-binary @- "$base/v1/admin/tenants")"
 AGENTICVERSE_API_KEY="$(jq -er .api_key.key <<< "$tenant_json")"

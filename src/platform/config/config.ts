@@ -54,6 +54,7 @@ const environment_schema = z.object({
   EL_CAPITAN_ALLOWED_ENDPOINTS: z.string().default('').transform((value) =>
     value.split(',').map((endpoint) => endpoint.trim()).filter((endpoint) => endpoint.length > 0)
   ).pipe(z.array(z.string().max(2048).refine(isPlainHttpUrl)).max(MAX_ALLOWED_ENDPOINTS)),
+  EL_CAPITAN_ENDPOINT: z.string().max(2048).refine(isPlainHttpUrl).optional(),
   TENANT_MAPPING_REFRESH_MS: integerSetting(100, 60_000).prefault('5000'),
   MCP_ALLOW_LOOPBACK: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   OPENAI_API_KEY: z.string().min(1).max(512).regex(/^[!-~]+$/).optional(),
@@ -102,6 +103,8 @@ export interface AppConfig {
   readonly el_capitan: Readonly<{
     /** The engines that operators may connect tenants to over HTTP. */
     allowed_endpoints: readonly string[];
+    /** The engine of a provisioning request that names none. It must be allowed like any other. */
+    default_endpoint: string | undefined;
     /** Permits plain HTTP and AMQP to El Capitan's two names on the local Compose network. */
     allow_local_compose_transport: boolean;
   }>;
@@ -144,6 +147,7 @@ export class Config {
       tenant_mappings: { refresh_ms: values.TENANT_MAPPING_REFRESH_MS },
       el_capitan: {
         allowed_endpoints: values.EL_CAPITAN_ALLOWED_ENDPOINTS,
+        default_endpoint: values.EL_CAPITAN_ENDPOINT,
         allow_local_compose_transport: values.ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT,
       },
       tracing: {

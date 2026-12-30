@@ -19,10 +19,15 @@ runtime:
         if (res.getStatus() === 200) {
           bru.setVar("tenantLifecycleRevision", res.getBody().revision);
           bru.setVar("tenantLifecycleOldRevision", res.getBody().revision);
+          bru.setVar("tenantLifecycleEndpoint", res.getBody().configuration.endpoint);
         }
     - type: tests
       code: |-
         const body = res.getBody();
+
+        test("The default endpoint is stored", function () {
+          expect(body.configuration.endpoint).to.match(/^https?:/);
+        });
 
         test("Credentials are not returned", function () {
           expect(body.tenant_id).to.equal(bru.getVar("tenantLifecycleId"));

@@ -1,4 +1,5 @@
-import type { ElCapitanConnection, ElCapitanMappingSettings } from './el_capitan.types.js';
+import { ValidationError } from '../lib/app_error.js';
+import type { ElCapitanConnection, ElCapitanConnectionInput, ElCapitanMappingSettings } from './el_capitan.types.js';
 import type {
   ElCapitanMappingStorage, ElCapitanProvisioningInterface, ElCapitanTenantGateway,
 } from './el_capitan_provisioning_interface.js';
@@ -9,7 +10,16 @@ export class ElCapitanProvisioningService implements ElCapitanProvisioningInterf
     private readonly tenant_gateway: ElCapitanTenantGateway,
     private readonly mapping_storage: ElCapitanMappingStorage,
     private readonly endpoint_policy: EndpointPolicy,
+    private readonly default_endpoint: string | undefined,
   ) {}
+
+  resolveConnection(input: ElCapitanConnectionInput): ElCapitanConnection {
+    const endpoint = input.endpoint ?? this.default_endpoint;
+    if (endpoint === undefined) {
+      throw new ValidationError('el_capitan.endpoint is required, because EL_CAPITAN_ENDPOINT is not configured');
+    }
+    return { ...input, endpoint };
+  }
 
   requireAcceptable(connection: ElCapitanConnection): void {
     this.endpoint_policy.requireAllowed(connection.endpoint);

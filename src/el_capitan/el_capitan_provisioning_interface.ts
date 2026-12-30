@@ -1,10 +1,12 @@
 import type {
-  DefinitionPins, DiscoveredTenant, ElCapitanConnection, ElCapitanCredentials, ElCapitanMappingSettings,
-  ElCapitanMappingView,
+  DefinitionPins, DiscoveredTenant, ElCapitanConnection, ElCapitanConnectionInput, ElCapitanCredentials,
+  ElCapitanMappingSettings, ElCapitanMappingView,
 } from './el_capitan.types.js';
 
 /** Connects a new local tenant to an existing El Capitan tenant. */
 export interface ElCapitanProvisioningInterface extends ElCapitanMappingStorage {
+  /** Fills in the deployment's default endpoint. Throws ValidationError if neither side names one. */
+  resolveConnection(input: ElCapitanConnectionInput): ElCapitanConnection;
   /** Checks what is known without a request, before anything is reserved. Throws ValidationError. */
   requireAcceptable(connection: ElCapitanConnection): void;
   /**

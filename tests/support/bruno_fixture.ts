@@ -64,13 +64,11 @@ export async function startBrunoFixture(context: CleanupScope) {
     };
     if (kind === 'api') {
       return {
-        FIXTURE_API_ENDPOINT: el_capitan.endpoint,
         PROVISION_EL_CAPITAN_API_KEY: el_capitan.api_key,
         ROTATE_EL_CAPITAN_API_KEY: new_api_key,
       };
     }
     return {
-      TEST_EL_CAPITAN_ENDPOINT: el_capitan.endpoint,
       TEST_EL_CAPITAN_API_KEY: el_capitan.api_key,
       TEST_NEW_EL_CAPITAN_API_KEY: new_api_key,
     };

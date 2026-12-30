@@ -176,6 +176,6 @@ async function executeBruno(directory: string, args: string[]): Promise<{ output
 }
 
 function findSecret(output: string, environment: BrunoEnvironment): string | undefined {
-  const is_public = /ORIGIN$|ENDPOINT$|_TENANT_ID$|^ALLOW_|^BRUNO_ADMISSION_FIXTURE$/;
+  const is_public = /ORIGIN$|_TENANT_ID$|^ALLOW_|^BRUNO_ADMISSION_FIXTURE$/;
   return Object.entries(environment).find(([name, value]) => value.length > 0 && !is_public.test(name) && output.includes(value))?.[0];
 }

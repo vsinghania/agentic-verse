@@ -51,6 +51,13 @@ export interface MappingCredentialsInput {
   broker_url: string;
 }
 
+/** A requested connection. Without an endpoint, it uses the default of the deployment. */
+export interface ElCapitanConnectionInput {
+  endpoint?: string | undefined;
+  api_key: string;
+  concurrency_per_subscription: number;
+}
+
 /** Connects a local tenant to the El Capitan tenant that owns the API key. The engine supplies everything else. */
 export interface ElCapitanConnection extends ElCapitanCredentials {
   concurrency_per_subscription: number;

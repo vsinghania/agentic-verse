@@ -6,11 +6,14 @@ import { test } from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { version as uuidVersion } from 'uuid';
 
+import { Config } from '../../src/platform/config/config.js';
 import { tenant_api_keys } from '../../src/tenant/repositories/tenant_api_key.schema.js';
 import { tenants } from '../../src/tenant/repositories/tenant.schema.js';
 import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_mapping.schema.js';
 import { tenant_provisionings } from '../../src/tenant_provisioning/repositories/tenant_provisioning.schema.js';
+import { ApiBootstrap } from '../../src/web-server/api_bootstrap.js';
 import { createGate } from '../support/gate.js';
+import { listenOnLoopback } from '../support/http_listener.js';
 import { createMappingService } from '../support/mappings.js';
 import { setupProvisioning } from '../support/provisioning.js';
 
@@ -109,6 +112,101 @@ test('an idempotency key belongs to one request, whichever operator sends it', {
   assert.equal(await database.db.$count(tenants), 1);
 });
 
+test('a request without an endpoint uses the default, and naming the default is the same request', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, engine, env, provisionOverHttp } = await setupProvisioning(context);
+  for (const [name, first_omits] of [['Omitted', true], ['Named', false]] as const) {
+    const named = createRequest(name);
+    const omitted = { name, el_capitan: { api_key: named.el_capitan.api_key } };
+    const [first, second] = first_omits ? [omitted, named] : [named, omitted];
+
+    const created = await provisionOverHttp(first, name, 201);
+    assert.deepEqual(await provisionOverHttp(second, name, 200), { ...created, api_key: { id: created.api_key.id } });
+    const entry = (await createMappingService(database, env).loadMappings()).find(({ tenant_id }) => tenant_id === created.tenant.id);
+    assert.equal(entry?.mapping?.credentials.endpoint, engine.endpoint);
+  }
+  assert.equal(await database.db.$count(tenants), 2);
+});
+
+test('an explicit endpoint replaces the default, and each must be allowed', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, engine, env, provisionOverHttp } = await setupProvisioning(context, {
+    EL_CAPITAN_ENDPOINT: 'https://private-default.example',
+  });
+  const body = createRequest('Acme');
+  const { api_key } = body.el_capitan;
+
+  for (const el_capitan of [{ api_key }, { api_key, endpoint: 'https://private-other.example' }]) {
+    const { error } = await provisionOverHttp({ ...body, el_capitan }, 'acme', 400);
+    assert.match(error.message, /not in EL_CAPITAN_ALLOWED_ENDPOINTS/);
+    assert.doesNotMatch(error.message, PRIVATE_VALUES);
+  }
+  assert.equal(await database.db.$count(tenants), 0);
+
+  await provisionOverHttp(body, 'acme', 201);
+  const [entry] = await createMappingService(database, env).loadMappings();
+  assert.equal(entry?.mapping?.credentials.endpoint, engine.endpoint);
+});
+
+test('a request without an endpoint is refused if there is no default', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, provisionOverHttp } = await setupProvisioning(context, { EL_CAPITAN_ENDPOINT: undefined });
+  const body = createRequest('Acme');
+  const { error } = await provisionOverHttp({ ...body, el_capitan: { api_key: body.el_capitan.api_key } }, 'acme', 400);
+  assert.equal(error.code, 'invalid_input');
+  assert.match(error.message, /el_capitan\.endpoint is required/);
+  assert.equal(await database.db.$count(tenants), 0);
+  await provisionOverHttp(body, 'acme', 201);
+});
+
+test('the default endpoint follows the transport rules even if it is allowed', { timeout: 30_000 }, async (context) => {
+  const refused: [string, RegExp][] = [
+    ['http://private-remote.example', /must use HTTPS/],
+    ['http://el-capitan:8080', /ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT/],
+  ];
+  for (const [endpoint, message] of refused) {
+    await context.test(endpoint, async (subtest) => {
+      const { createRequest, database, provisionOverHttp } = await setupProvisioning(subtest, {
+        EL_CAPITAN_ALLOWED_ENDPOINTS: endpoint, EL_CAPITAN_ENDPOINT: endpoint,
+      });
+      const { name, el_capitan: { api_key } } = createRequest('Acme');
+      const { error } = await provisionOverHttp({ name, el_capitan: { api_key } }, 'acme', 400);
+      assert.match(error.message, message);
+      assert.doesNotMatch(error.message, PRIVATE_VALUES);
+      assert.equal(await database.db.$count(tenants), 0);
+    });
+  }
+});
+
+test('a new default endpoint leaves existing mappings and their requests alone', { timeout: 30_000 }, async (context) => {
+  const { createRequest, database, engine, env, operators, provisionOverHttp } = await setupProvisioning(context);
+  const named = createRequest('Acme');
+  const omitted = { name: named.name, el_capitan: { api_key: named.el_capitan.api_key } };
+  const { tenant } = await provisionOverHttp(omitted, 'acme', 201);
+  const before = await database.db.select().from(tenant_mappings);
+
+  // The same database behind an API whose deployment moved its default to another allowed engine.
+  const next_endpoint = 'https://next-engine.example';
+  const config = Config.parse({
+    ...env, EL_CAPITAN_ALLOWED_ENDPOINTS: `${engine.endpoint},${next_endpoint}`, EL_CAPITAN_ENDPOINT: next_endpoint,
+  });
+  const base_url = await listenOnLoopback(context, new ApiBootstrap(database, config).createApp());
+  const { api_key } = await operators.issueKey({ label: 'Restarted deployment' });
+  async function send(path: string, body: unknown): Promise<number> {
+    const response = await fetch(`${base_url}/v1/admin/tenants${path}`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${api_key}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'acme' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    await response.arrayBuffer();
+    return response.status;
+  }
+
+  // A refresh still asks the stored engine, and the omitted endpoint now means a different request.
+  assert.equal(await send(`/${tenant.id}/el-capitan-mapping/rotate`, {}), 200);
+  assert.equal(await send('', omitted), 409);
+  assert.equal(await send('', named), 200);
+  assert.deepEqual(await database.db.select().from(tenant_mappings), before);
+});
+
 test('invalid input creates nothing and no error repeats a value', { timeout: 30_000 }, async (context) => {
   const { administer, createRequest, database, engine, output, provisionOverHttp } = await setupProvisioning(context);
   engine.onIdentity = () => assert.fail('An invalid request called the engine');
@@ -126,6 +224,8 @@ test('invalid input creates nothing and no error repeats a value', { timeout: 30
     { ...body, el_capitan: { ...el_capitan, endpoint: 'https://private-engine.example' } },
     { ...body, el_capitan: { ...el_capitan, endpoint: `${el_capitan.endpoint}/private-path` } },
     { ...body, el_capitan: { ...el_capitan, endpoint: 'http://private-remote.example' } },
+    { ...body, el_capitan: { ...el_capitan, endpoint: null } },
+    { ...body, el_capitan: { ...el_capitan, endpoint: '' } },
     { ...body, el_capitan: { ...el_capitan, concurrency_per_subscription: 9 } },
     { ...body, el_capitan: { ...el_capitan, definition_version_id: 'private-definition' } },
   ];
