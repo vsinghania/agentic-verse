@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
 
-import { concurrency_per_subscription, mapping_credentials } from '../../el_capitan/el_capitan.schemas.js';
+import { concurrency_per_subscription, supplied_api_key } from '../../el_capitan/el_capitan.schemas.js';
 import type { ElCapitanMappingView } from '../../el_capitan/el_capitan.types.js';
 import type { ElCapitanMappingServiceInterface } from '../../el_capitan/el_capitan_mapping_service_interface.js';
 import { NotFoundError } from '../../lib/app_error.js';
@@ -12,7 +12,8 @@ import type { OperatorResponse } from '../response.types.js';
 
 const expected_revision = z.string().regex(/^[1-9][0-9]{0,18}$/).transform(BigInt).optional();
 const revision_input = z.strictObject({ expected_revision }).prefault({});
-const rotation_input = mapping_credentials.extend({ expected_revision });
+// The broker URL is read from El Capitan. Without a replacement key, the stored one reads it.
+const rotation_input = z.strictObject({ api_key: supplied_api_key.optional(), expected_revision }).prefault({});
 // Tenant IDs, the endpoint and the definitions are fixed, so concurrency is the only setting.
 const settings_input = z.strictObject({ concurrency_per_subscription, expected_revision });
 
@@ -51,9 +52,8 @@ export class ElCapitanMappingController {
   @validateRequest({ params: id_params, body: rotation_input })
   private async rotateCredentials(_request: Request, response: MappingRequest<typeof rotation_input>): Promise<void> {
     const { params, body } = response.locals.validated;
-    const { expected_revision: revision, ...credentials } = body;
     const { id } = await this.requireMapping(params.id);
-    response.json(await this.mappings.rotateCredentials(id, credentials, this.requestSignal(), revision));
+    response.json(await this.mappings.refreshCredentials(id, body.api_key, this.requestSignal(), body.expected_revision));
   }
 
   @validateRequest({ params: id_params, body: revision_input })

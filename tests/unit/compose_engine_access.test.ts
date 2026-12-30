@@ -20,6 +20,7 @@ const TENANT_KEY = 'private-tenant-key';
 async function setup(context: TestContext, allow_local_compose: boolean) {
   const engine = await EngineApi.start(context);
   engine.tenants.set(TENANT_KEY, { id: 'engine', status: 'active' });
+  engine.brokerUrls.set(TENANT_KEY, 'amqp://worker:private-broker@el-capitan-rabbitmq:5672/');
   const requested = engine.routeOrigin(context, COMPOSE_ORIGIN);
   const credentials = { endpoint: COMPOSE_ORIGIN, api_key: TENANT_KEY };
   const mapping = engine.createMapping(randomUUID(), {
@@ -42,7 +43,7 @@ async function setup(context: TestContext, allow_local_compose: boolean) {
   const { signal } = new AbortController();
   const operations: Record<string, () => Promise<unknown>> = {
     'verify a mapping': () => verifier.verifyMapping(mapping, signal),
-    'identify a tenant': () => tenant_gateway.verifyTenant(credentials, 'engine', signal),
+    'discover a tenant': () => tenant_gateway.discoverTenant(credentials, signal),
     'register definitions': () => tenant_gateway.registerDefinitions(credentials, signal),
     'open a dispatch gateway': () => new ElCapitanGatewayFactory(verifier, transport).createGateway(mapping, signal),
     'run a worker': () => worker_factory.createWorker(mapping).run(signal, signal),

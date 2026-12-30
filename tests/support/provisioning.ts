@@ -18,9 +18,7 @@ export async function setupProvisioning(context: CleanupScope, config: NodeJS.Pr
       name,
       el_capitan: {
         endpoint: engine.endpoint,
-        tenant_id: engine_tenant_id,
         api_key,
-        broker_url,
         concurrency_per_subscription: 1,
       },
     };

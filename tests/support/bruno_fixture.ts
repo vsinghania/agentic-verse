@@ -46,10 +46,14 @@ export async function startBrunoFixture(context: CleanupScope) {
   /** An unconnected engine tenant. The engine retires its first API key once the replacement is presented. */
   function createEngineTenant(kind: 'test' | 'api' = 'test'): BrunoEnvironment {
     const { el_capitan } = createRequest(`bruno-${randomBytes(4).toString('hex')}`);
+    const engine_tenant = engine.tenants.get(el_capitan.api_key);
+    const broker_url = engine.brokerUrls.get(el_capitan.api_key);
+    if (!engine_tenant || !broker_url) {
+      throw new Error('The engine fixture has no tenant for the request');
+    }
     const new_api_key = createSecret();
-    const new_broker_url = el_capitan.broker_url.replace('private-broker', 'private-replacement');
-    engine.brokerUrls.set(new_api_key, new_broker_url);
-    engine.tenants.set(new_api_key, { id: el_capitan.tenant_id, status: 'active' });
+    engine.brokerUrls.set(new_api_key, broker_url.replace('private-broker', 'private-replacement'));
+    engine.tenants.set(new_api_key, { ...engine_tenant });
     const previous = engine.onIdentity;
     engine.onIdentity = (request) => {
       if (request.headers.authorization === `Bearer ${new_api_key}`) {
@@ -60,21 +64,15 @@ export async function startBrunoFixture(context: CleanupScope) {
     };
     if (kind === 'api') {
       return {
-        FIXTURE_API_TENANT_ID: el_capitan.tenant_id,
         FIXTURE_API_ENDPOINT: el_capitan.endpoint,
         PROVISION_EL_CAPITAN_API_KEY: el_capitan.api_key,
-        PROVISION_EL_CAPITAN_BROKER_URL: el_capitan.broker_url,
         ROTATE_EL_CAPITAN_API_KEY: new_api_key,
-        ROTATE_EL_CAPITAN_BROKER_URL: new_broker_url,
       };
     }
     return {
       TEST_EL_CAPITAN_ENDPOINT: el_capitan.endpoint,
-      TEST_EL_CAPITAN_TENANT_ID: el_capitan.tenant_id,
       TEST_EL_CAPITAN_API_KEY: el_capitan.api_key,
-      TEST_EL_CAPITAN_BROKER_URL: el_capitan.broker_url,
       TEST_NEW_EL_CAPITAN_API_KEY: new_api_key,
-      TEST_NEW_EL_CAPITAN_BROKER_URL: new_broker_url,
     };
   }
 

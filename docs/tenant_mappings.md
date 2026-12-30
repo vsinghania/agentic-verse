@@ -37,10 +37,31 @@ admin "$mapping"
 admin -X PATCH "$mapping" -d '{"concurrency_per_subscription":2,"expected_revision":"1"}'
 admin -X POST "$mapping/disable"
 admin -X POST "$mapping/enable"
-admin "$mapping/rotate" --data-binary @- < /secure/path/credentials.json
+admin -X POST "$mapping/rotate"
 ```
 
-`rotate` takes `api_key`, `broker_url` and an optional `expected_revision`. Reading a file keeps the secrets out of the process list. The rules, verification and limits are the same as for the command.
+The verification and limits are the same as for the command.
+
+### Rotate or refresh credentials
+
+`rotate` reads the tenant's current broker credentials from El Capitan v0.7.0 or newer and stores them. Both fields of its body are optional:
+
+| Field | Effect |
+| --- | --- |
+| `api_key` | Replaces the stored El Capitan key. It must belong to the mapped El Capitan tenant. Without it, the stored key is used and kept |
+| `expected_revision` | Refuses the change with 409 if the mapping has another revision |
+
+The key in use needs `can_read_broker_credentials`, and the stored endpoint must be in the API's `EL_CAPITAN_ALLOWED_ENDPOINTS`. Otherwise the request returns 400 before any key is sent. This also applies to mappings that were created with the command. The El Capitan tenant and the endpoint never change. If the credentials are the same as before, the revision stays and no worker restarts.
+
+AgenticVerse never rotates anything in El Capitan and does not look for changes by itself. After an operator [rotates the broker credentials there](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#rotate-broker-credentials), call `rotate` without a body. The old broker user stops working at once, so do it right away.
+
+To replace the API key, keep the secret out of the process list:
+
+```sh
+admin "$mapping/rotate" --data-binary @- < /secure/path/api_key.json # {"api_key":"..."}
+```
+
+For a broker user that El Capitan does not manage, or an older engine, use the [`rotate` command](#commands). It takes both credentials from you.
 
 ## Commands
 
@@ -62,7 +83,7 @@ Secrets are never accepted as arguments. Pipe the JSON to standard input, or use
 | --- | --- | --- |
 | `create` | One mapping | Verifies and stores it as active. Repeating the same input returns the stored mapping |
 | `import` | An array of 1 to 16 mappings | Stores all of them or none. An entry that differs from its stored mapping fails the import |
-| `rotate` | `{"api_key": "...", "broker_url": "..."}` | Replaces both credentials |
+| `rotate` | `{"api_key": "...", "broker_url": "..."}` | Replaces both credentials with the supplied ones. It does not read them from El Capitan |
 | `update` | `concurrency_per_subscription`, `session_definition` or both | Changes the slots of each definition, or adds the session definition if there is none |
 | `disable` | None | Stops new work for the tenant. Needs neither the engine nor the encryption key |
 | `enable` | None | Verifies the mapping again and resumes work |
@@ -89,12 +110,12 @@ Secrets are never accepted as arguments. Pipe the JSON to standard input, or use
 
 ### What is verified
 
-Before a change is stored, the command reads the execute definitions from El Capitan with the supplied API key and compares version, hash, schema and policy. `disable` skips this. Provisioning over HTTP also asks the engine which tenant the API key belongs to, which needs El Capitan v0.5.0.
+Before a change is stored, the command reads the execute definitions from El Capitan with the supplied API key and compares version, hash, schema and policy. `disable` skips this. Provisioning and `rotate` over HTTP also read the tenant and its broker credentials from the engine, which needs El Capitan v0.7.0.
 
 Two things are not verified:
 
 - **The El Capitan tenant ID in `create` and `import`.** Record the ID and the key together when you create them.
-- **The broker password.** A wrong one is stored, and the worker then logs connection warnings and receives no tasks. Check the worker after every new or rotated credential. If the user has the engine's own name format, `wfe-tenant-<tenant ID>.<suffix>`, its tenant ID must match.
+- **The broker password** that you supply to the command. A wrong one is stored, and the worker then logs connection warnings and receives no tasks. Check the worker after every new or rotated credential. If the user has the engine's own name format, `wfe-tenant-<tenant ID>.<suffix>`, its tenant ID must match.
 
 ### Limits
 
@@ -153,7 +174,7 @@ The [quickstart](quickstart.md) shows this for one local tenant.
 
 ### Adopt or repair with the command
 
-Use the commands below when HTTP provisioning does not fit: the engine is older than v0.5.0, the AgenticVerse tenant exists but was never connected, or existing definitions have to be adopted with their IDs. Runs that were already queued for the tenant are dispatched once it is mapped.
+Use the commands below when HTTP provisioning does not fit: the engine is older than v0.7.0, the AgenticVerse tenant exists but was never connected, or existing definitions have to be adopted with their IDs. Runs that were already queued for the tenant are dispatched once it is mapped.
 
 1. If there is no AgenticVerse tenant yet, create one and store its key safely.
 
@@ -185,7 +206,7 @@ A worker can still claim a task between the change and its next refresh. That ta
 
 [Suspending the AgenticVerse tenant](tenant_administration.md#suspend-and-reactivate) is different. It closes the tenant's API and refuses new work, but accepted work keeps being dispatched and executed, and the mapping does not change.
 
-**Rotate.** Each worker drains and then starts again with the new credentials. The coordinator switches at its next refresh. Keep the old API key valid until every worker has logged `Tenant worker started` with the new revision, then revoke it. The broker user is different if El Capitan manages it: its [rotation](https://github.com/vsinghania/el-capitan/blob/v0.5.0/api/administration-v1.md#rotate-broker-credentials) deletes the old user at once, so new tasks wait in the queue until the workers have the new URL. A submission with an unknown result is repeated with the new key and the same idempotency key, so it does not create a second run.
+**Rotate.** Each worker drains and then starts again with the new credentials. The coordinator switches at its next refresh. Keep the old API key valid until every worker has logged `Tenant worker started` with the new revision, then revoke it. The broker user is different if El Capitan manages it: its [rotation](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#rotate-broker-credentials) deletes the old user at once, so new tasks wait in the queue until you [refresh the mapping](#rotate-or-refresh-credentials) and the workers have the new URL. A submission with an unknown result is repeated with the new key and the same idempotency key, so it does not create a second run.
 
 **Update.** Works like a rotation. A task assigned to the previous worker still runs.
 

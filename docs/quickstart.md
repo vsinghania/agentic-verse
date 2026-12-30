@@ -31,8 +31,8 @@ export CREDENTIAL_ENCRYPTION_KEY="$(node -p \
 ## 2. Create an El Capitan tenant
 
 AgenticVerse works with the independently deployed El Capitan engine. This guide
-needs [v0.5.0](https://github.com/vsinghania/el-capitan/tree/v0.5.0) or newer,
-which creates a tenant with its API key and RabbitMQ user in one request. The El
+needs [v0.7.0](https://github.com/vsinghania/el-capitan/tree/v0.7.0) or newer,
+which lets a tenant's API key read its RabbitMQ credentials. The El
 Capitan TypeScript SDK 0.7.0 is already in our lockfile.
 
 Use a running compatible engine, or start a development engine from a checkout of
@@ -48,7 +48,8 @@ docker compose -f compose.yaml -f compose.host.yaml up -d --build --wait
 ```
 
 Still in the El Capitan checkout, create an El Capitan operator key and use it to
-create a tenant. The response shows the tenant's credentials once:
+create a tenant. Its first API key may read the tenant's broker credentials, which
+is how AgenticVerse gets them. The response shows the key once:
 
 ```sh
 export EL_CAPITAN_ENDPOINT=http://127.0.0.1:8080 # Adjust it to your engine's port.
@@ -58,14 +59,10 @@ ec_operator_key="$(docker compose exec -T el-capitan \
 ec_tenant="$(printf 'header = "Authorization: Bearer %s"\n' "$ec_operator_key" |
   curl -fsS --config - -H 'Content-Type: application/json' \
     -H 'Idempotency-Key: agenticverse-quickstart' \
-    -d '{"name":"agenticverse-quickstart"}' "$EL_CAPITAN_ENDPOINT/v1/admin/tenants")"
+    -d '{"name":"agenticverse-quickstart","initial_api_key_can_read_broker_credentials":true}' \
+    "$EL_CAPITAN_ENDPOINT/v1/admin/tenants")"
 unset ec_operator_key
 ```
-
-For the El Capitan v0.6.0 tag, use the service name `workflow-engine`
-instead of `el-capitan` in the `docker compose exec` command. The executable is
-still `el-capitan`. If using v0.5.0, both the service and executable retain the
-old name; use that release's linked setup guide for host development.
 
 Return to the AgenticVerse checkout in the same shell. AgenticVerse never needs
 the El Capitan operator key.
@@ -83,8 +80,9 @@ curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:3000/readyz
 ```
 
 Create an AgenticVerse operator key, then provision the customer tenant. One
-request creates the tenant and its first key, registers the execute definitions
-in El Capitan and stores the encrypted mapping. `call` passes a key and the body
+request creates the tenant and its first key, reads the tenant ID and broker
+credentials from El Capitan, registers the execute definitions there and stores
+the encrypted mapping. `call` passes a key and the body
 to curl without putting either in the process list:
 
 ```sh
@@ -99,12 +97,7 @@ call() {
 
 tenant_json="$(jq -c --arg endpoint "$EL_CAPITAN_ENDPOINT" '{
     name: "Quickstart",
-    el_capitan: {
-      tenant_id: .tenant.id,
-      endpoint: $endpoint,
-      api_key: .api_key.key,
-      broker_url: .broker_credentials.url
-    }
+    el_capitan: {endpoint: $endpoint, api_key: .api_key.key}
   }' <<< "$ec_tenant" |
   call "$OPERATOR_API_KEY" -H 'Content-Type: application/json' \
     -H 'Idempotency-Key: quickstart' --data-binary @- "$base/v1/admin/tenants")"

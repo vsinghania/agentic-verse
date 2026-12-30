@@ -1,7 +1,7 @@
 info:
   name: Disable mapping
   type: http
-  seq: 11
+  seq: 12
   tags:
     - destructive
 

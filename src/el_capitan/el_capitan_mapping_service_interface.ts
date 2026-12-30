@@ -11,6 +11,17 @@ export interface ElCapitanMappingServiceInterface {
   importMappings(settings: ElCapitanMappingSettings[], signal: AbortSignal): Promise<ElCapitanMappingView[]>;
   enableMapping(id: string, signal: AbortSignal, expected_revision?: bigint): Promise<ElCapitanMappingView>;
   disableMapping(id: string, expected_revision?: bigint): Promise<ElCapitanMappingView>;
+  /**
+   * Reads the current broker credentials from El Capitan, with the stored API key or its replacement, and stores both.
+   * It never rotates anything there. Unchanged credentials keep the revision, so no worker restarts.
+   */
+  refreshCredentials(
+    id: string,
+    replacement_api_key: string | undefined,
+    signal: AbortSignal,
+    expected_revision?: bigint,
+  ): Promise<ElCapitanMappingView>;
+  /** Stores credentials that the operator supplies, for engines or broker users that El Capitan cannot report. */
   rotateCredentials(
     id: string,
     credentials: MappingCredentialsInput,

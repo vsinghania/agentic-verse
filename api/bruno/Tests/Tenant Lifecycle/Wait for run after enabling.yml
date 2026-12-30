@@ -1,7 +1,7 @@
 info:
   name: Wait for run after enabling
   type: http
-  seq: 24
+  seq: 25
   tags:
     - execution
 

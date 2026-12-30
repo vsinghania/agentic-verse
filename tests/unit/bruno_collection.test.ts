@@ -285,9 +285,6 @@ function sampleValue(name: string): string {
   if (name.endsWith('_ENDPOINT')) {
     return 'http://el-capitan:8080';
   }
-  if (name.endsWith('_BROKER_URL')) {
-    return `amqps://wfe-tenant-${SAMPLE_UUID}.a1:password@broker.example/`;
-  }
   if (name.endsWith('_ORIGIN')) {
     return 'https://mcp.example.com';
   }

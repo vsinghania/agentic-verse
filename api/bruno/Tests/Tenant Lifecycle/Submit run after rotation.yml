@@ -1,7 +1,7 @@
 info:
   name: Submit run after rotation
   type: http
-  seq: 19
+  seq: 20
   tags:
     - execution
 
