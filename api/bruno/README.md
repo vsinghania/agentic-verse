@@ -47,16 +47,16 @@ The API accepts the `codex` runtime and `handoff` edges, but no worker can execu
 
 ### Provisioning a tenant
 
-The provisioning request body contains the tenant ID and endpoint; replace its example ID with an El Capitan tenant that is not connected yet. The two `PROVISION_EL_CAPITAN_*` secrets belong to that same tenant. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant) shows how to create one. `endpoint` is the address that the API uses, not Bruno:
+The provisioning request needs only an endpoint, in its body, and `PROVISION_EL_CAPITAN_API_KEY`. The key must belong to an El Capitan tenant that is not connected yet and must have the right `can_read_broker_credentials`, because the API reads the tenant ID and the broker credentials with it. The [quickstart](../../docs/quickstart.md#2-create-an-el-capitan-tenant) shows how to create one. `endpoint` is the address that the API uses, not Bruno:
 
 | API runs | `endpoint` |
 | --- | --- |
 | In containers, on `dark-platform` | `http://el-capitan:8080` |
 | On the host | `http://127.0.0.1:8080`, which the API must allow with `EL_CAPITAN_ALLOWED_ENDPOINTS` |
 
-**Provision tenant** returns 201 with the tenant key, once. A replay returns 200 without the key. If the first response was lost, replay it, send **Issue tenant key** and revoke the lost key. For another tenant, change the request-local ID and endpoint as needed, the two provisioning secrets and the `Idempotency-Key`.
+**Provision tenant** returns 201 with the tenant key, once. A replay returns 200 without the key. If the first response was lost, replay it, send **Issue tenant key** and revoke the lost key. For another tenant, change the key, the `Idempotency-Key` and, if needed, the endpoint.
 
-**Rotate mapping credentials** sends the separate `ROTATE_EL_CAPITAN_*` secrets. See [tenant administration](../../docs/tenant_administration.md) for errors and recovery.
+**Rotate mapping credentials** replaces the API key with `ROTATE_EL_CAPITAN_API_KEY`. **Refresh broker credentials** keeps the stored key. Send it after a broker rotation in El Capitan. Both read the current broker credentials from El Capitan and never rotate them there. See [tenant administration](../../docs/tenant_administration.md) for errors and recovery.
 
 A run of a tenant with a mapping calls the model in its configuration. This can incur charges.
 
@@ -73,7 +73,7 @@ Run a scenario as a whole, because its requests depend on each other. Each one c
 | MCP Lifecycle | The secrets above, `OPERATOR_API_KEY` and the [MCP fixture](#mcp-fixture) | Yes |
 | Global Agent Lifecycle | `PLATFORM_API_KEY` | Yes |
 | Tenant Isolation | Test fixture, `SECOND_TENANT_API_KEY`, `PLATFORM_API_KEY`, `OPERATOR_API_KEY` | Yes |
-| Tenant Lifecycle | `OPERATOR_API_KEY`, `TEST_EL_CAPITAN_*` of an El Capitan tenant that was never connected, and `TEST_NEW_EL_CAPITAN_*`. Without the [test fixture](#test-fixture), exclude the tag `execution`. | Yes |
+| Tenant Lifecycle | `OPERATOR_API_KEY`, `TEST_EL_CAPITAN_ENDPOINT`, `TEST_EL_CAPITAN_API_KEY` of an El Capitan tenant that was never connected, and `TEST_NEW_EL_CAPITAN_API_KEY`. Without the [test fixture](#test-fixture), exclude the tag `execution`. | Yes |
 | Execution, Session Lifecycle | The [test fixture](#test-fixture) | Yes |
 
 Scenarios that submit runs (including Validation) require `BRUNO_ADMISSION_FIXTURE=true`, set automatically by `npm run bruno:fixture`. Outside the fixture, folder/CLI runs skip those scenarios and individual requests refuse to run. Tenant Lifecycle's non-execution requests can still run against a disposable real deployment; its execution-tagged requests require the fixture. Do not enable this marker against a live deployment.

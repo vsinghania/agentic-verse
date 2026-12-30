@@ -8,13 +8,14 @@ import type { TenantIdentityLookup } from '../tenant/tenant_identity_interface.j
 import type { TenantMappingRecord, TenantMappingStatus } from '../tenant_mapping/tenant_mapping.types.js';
 import type { TenantMappingServiceInterface } from '../tenant_mapping/tenant_mapping_service_interface.js';
 import { ElCapitanMappingCodec } from './el_capitan.schemas.js';
+import type { StoredMappingConfiguration } from './el_capitan.schemas.js';
 import type {
   ElCapitanMappingEntry, ElCapitanMappingSettings, ElCapitanMappingView, MappingCredentialsInput, MappingFailure,
   MappingUpdateInput, SessionDefinition,
 } from './el_capitan.types.js';
 import type { ElCapitanMappingLookup } from './el_capitan_mapping_lookup_interface.js';
 import type { ElCapitanMappingServiceInterface } from './el_capitan_mapping_service_interface.js';
-import type { ElCapitanMappingStorage } from './el_capitan_provisioning_interface.js';
+import type { ElCapitanMappingStorage, ElCapitanTenantGateway } from './el_capitan_provisioning_interface.js';
 import { MappingBroker } from './mapping_broker.js';
 import { MappingSetPolicy } from './mapping_set_policy.js';
 import type { MappingSetMember } from './mapping_set_policy.js';
@@ -44,6 +45,7 @@ export class ElCapitanMappingService implements
     private readonly tenant_identity_lookup: TenantIdentityLookup,
     private readonly mapping_verifier: MappingVerifierInterface,
     private readonly mapping_transport: MappingTransport,
+    private readonly tenant_gateway: ElCapitanTenantGateway,
   ) {}
 
   async loadMappings(): Promise<ElCapitanMappingEntry[]> {
@@ -100,6 +102,23 @@ export class ElCapitanMappingService implements
     }
     // Disabling must work while the engine or the encryption key is unavailable, so it checks nothing else.
     return this.toView(await this.tenant_mapping_service.updateMapping(record, { status: 'disabled' }));
+  }
+
+  async refreshCredentials(
+    id: string,
+    replacement_api_key: string | undefined,
+    signal: AbortSignal,
+    expected_revision?: bigint,
+  ) {
+    const record = await this.requireRecord(id, expected_revision);
+    // With a replacement key the previous credentials may be unreadable, so only the configuration is needed.
+    const credentials = replacement_api_key === undefined
+      ? this.requireSettings(record).credentials
+      : { endpoint: this.requireConfiguration(record).endpoint, api_key: replacement_api_key };
+    this.mapping_transport.requireEndpointAllowed(credentials.endpoint);
+    const { broker_url } = await this.tenant_gateway.discoverTenant(credentials, signal, record.target_tenant_id);
+    const settings = this.combine(record, { api_key: credentials.api_key, broker_url });
+    return this.applyVerified({ record, settings, status: record.status }, signal);
   }
 
   async rotateCredentials(
@@ -252,12 +271,16 @@ export class ElCapitanMappingService implements
     }
   }
 
-  private combine(record: TenantMappingRecord, credentials: MappingCredentialsInput): ElCapitanMappingSettings {
+  private requireConfiguration(record: TenantMappingRecord): StoredMappingConfiguration {
     const configuration = ElCapitanMappingCodec.decodeConfiguration(record.configuration);
     if (!configuration) {
       throw new ServiceUnavailableError(`Tenant mapping ${record.id} cannot be read (configuration_invalid)`);
     }
-    const { endpoint, ...settings } = configuration;
+    return configuration;
+  }
+
+  private combine(record: TenantMappingRecord, credentials: MappingCredentialsInput): ElCapitanMappingSettings {
+    const { endpoint, ...settings } = this.requireConfiguration(record);
     return {
       ...settings,
       tenant_id: record.tenant_id,

@@ -51,11 +51,15 @@ export interface MappingCredentialsInput {
   broker_url: string;
 }
 
-/** Connects a local tenant to an existing El Capitan tenant. The definitions are registered, not supplied. */
+/** Connects a local tenant to the El Capitan tenant that owns the API key. The engine supplies everything else. */
 export interface ElCapitanConnection extends ElCapitanCredentials {
-  tenant_id: string;
-  broker_url: string;
   concurrency_per_subscription: number;
+}
+
+/** What the engine reports for an API key. The broker URL contains credentials, so it is secret. */
+export interface DiscoveredTenant {
+  el_capitan_tenant_id: string;
+  broker_url: string;
 }
 
 /** The exact definition versions that a mapping subscribes to. */

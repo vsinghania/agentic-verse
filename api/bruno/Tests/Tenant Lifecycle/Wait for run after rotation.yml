@@ -1,7 +1,7 @@
 info:
   name: Wait for run after rotation
   type: http
-  seq: 20
+  seq: 21
   tags:
     - execution
 

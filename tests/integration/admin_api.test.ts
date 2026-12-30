@@ -10,6 +10,7 @@ import { eq, sql } from 'drizzle-orm';
 import { operator_api_keys } from '../../src/operator/repositories/operator_api_key.schema.js';
 import { tenant_mappings } from '../../src/tenant_mapping/repositories/tenant_mapping.schema.js';
 import { setupControlPlane } from '../support/control_plane.js';
+import { createMappingService } from '../support/mappings.js';
 import { setupProvisioning } from '../support/provisioning.js';
 
 const execFileAsync = promisify(execFile);
@@ -155,16 +156,15 @@ test('operators change a mapping within its fixed identity', { timeout: 30_000 }
 
   // Rotation reaches the engine with the new key, at the stored endpoint only.
   engine.tenants.set('private-key-rotated', { id: 'engine-acme', status: 'active' });
-  const broker_url = 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/';
+  engine.brokerUrls.set('private-key-rotated', 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/');
   const rotate = (status: number, body: unknown) => administer(`${path}/rotate`, status, { body });
-  const [before] = await database.db.select().from(tenant_mappings).where(eq(tenant_mappings.id, mapping.id));
-  await rotate(400, { api_key: 'private-key-rotated', broker_url, endpoint: engine.endpoint });
-  await rotate(400, { api_key: 'private-key-rotated', broker_url: broker_url.replace('engine-acme', 'engine-other') });
-  await rotate(409, { api_key: 'private-key-Other', broker_url });
-  await rotate(409, { api_key: 'private-key-rotated', broker_url, expected_revision: '1' });
-  const [unchanged] = await database.db.select().from(tenant_mappings).where(eq(tenant_mappings.id, mapping.id));
-  assert.deepEqual(unchanged, before);
-  assert.equal((await rotate(200, { api_key: 'private-key-rotated', broker_url, expected_revision: '2' })).revision, '3');
+  for (const fixed of [
+    { endpoint: engine.endpoint }, { tenant_id: 'engine-acme' }, { el_capitan_tenant_id: 'engine-acme' },
+    { broker_url: 'amqps://worker:private-supplied@broker.example/' },
+  ]) {
+    await rotate(400, { api_key: 'private-key-rotated', ...fixed });
+  }
+  assert.equal((await rotate(200, { api_key: 'private-key-rotated', expected_revision: '2' })).revision, '3');
 
   const post = (action: string, status: number, body?: unknown) =>
     administer(`${path}/${action}`, status, { method: 'POST', ...(body === undefined ? {} : { body }) });
@@ -182,4 +182,67 @@ test('operators change a mapping within its fixed identity', { timeout: 30_000 }
 
   const views = JSON.stringify([await administer(path, 200), await administer('/tenants', 200)]);
   assert.doesNotMatch(views + output(), /private-|amqps:|wfe-tenant-|encrypted_credentials/);
+});
+
+test('a mapping refresh follows an upstream rotation and never leaves its tenant', { timeout: 60_000 }, async (context) => {
+  const { administer, createRequest, database, engine, env, output, provisionOverHttp } = await setupProvisioning(context);
+  const { tenant } = await provisionOverHttp(createRequest('Acme'), 'acme', 201);
+  await provisionOverHttp(createRequest('Other'), 'other', 201);
+  const path = `/tenants/${tenant.id}/el-capitan-mapping`;
+  const rotate = (status: number, body?: unknown) =>
+    administer(`${path}/rotate`, status, { method: 'POST', ...(body === undefined ? {} : { body }) });
+  const service = createMappingService(database, env);
+  async function readMapping() {
+    const mapping = (await service.loadMappings()).find((entry) => entry.tenant_id === tenant.id)?.mapping;
+    assert.ok(mapping);
+    return mapping;
+  }
+  const readRow = async () => (await database.db.select().from(tenant_mappings).where(eq(tenant_mappings.tenant_id, tenant.id)))[0];
+
+  // Nothing changed upstream, so no worker has to restart.
+  assert.equal((await rotate(200)).revision, '1');
+
+  const rotated = 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/';
+  engine.brokerUrls.set('private-key-Acme', rotated);
+  assert.equal((await rotate(200, { expected_revision: '1' })).revision, '2');
+  const refreshed = await readMapping();
+  assert.deepEqual([refreshed.broker_url, refreshed.credentials.api_key], [rotated, 'private-key-Acme']);
+  assert.deepEqual([refreshed.el_capitan_tenant_id, refreshed.credentials.endpoint], ['engine-acme', engine.endpoint]);
+
+  // Every refusal leaves the row as it was. A key of another tenant never gets as far as its broker credentials.
+  const before = await readRow();
+  const read_count = { value: 0 };
+  engine.onBrokerCredentials = () => {
+    read_count.value += 1;
+    return undefined;
+  };
+  assert.match((await rotate(409, { api_key: 'private-key-Other' })).error.message, /another El Capitan tenant/);
+  await rotate(409, { expected_revision: '1' });
+  assert.equal(read_count.value, 0);
+  engine.tenants.set('private-key-limited', { id: 'engine-acme', status: 'active' });
+  assert.match((await rotate(409, { api_key: 'private-key-limited' })).error.message, /can_read_broker_credentials/);
+  engine.onBrokerCredentials = () => ({ status: 404 });
+  assert.match((await rotate(503)).error.message, /Upgrade it to v0\.7\.0/);
+  engine.onBrokerCredentials = () => undefined;
+  assert.deepEqual(await readRow(), before);
+
+  // A change that commits during the engine requests wins.
+  engine.brokerUrls.set('private-key-Acme', rotated.replace('.b2:', '.c3:'));
+  engine.onBrokerCredentials = async () => {
+    await administer(path, 200, { method: 'PATCH', body: { concurrency_per_subscription: 2 } });
+    return undefined;
+  };
+  await rotate(409);
+  engine.onBrokerCredentials = () => undefined;
+  assert.equal((await readMapping()).broker_url, rotated);
+
+  // A disabled mapping stays disabled. Unreadable credentials need a replacement key, which repairs them.
+  await administer(`${path}/disable`, 200, { method: 'POST' });
+  await database.db.update(tenant_mappings).set({ encryption_key_id: 'lost' }).where(eq(tenant_mappings.tenant_id, tenant.id));
+  await rotate(503);
+  const repaired = await rotate(200, { api_key: 'private-key-Acme' });
+  assert.equal(repaired.status, 'disabled');
+  assert.equal((await readMapping()).broker_url, rotated.replace('.b2:', '.c3:'));
+
+  assert.doesNotMatch(JSON.stringify(repaired) + output(), /private-|amqps:|wfe-tenant-/);
 });

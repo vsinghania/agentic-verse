@@ -34,9 +34,14 @@ export class MappingTransport {
 
   requireAllowed(addresses: MappingAddresses): void {
     if (!this.isAllowed(addresses)) {
-      throw new ValidationError(
-        'Plain HTTP and AMQP to the local Compose network need ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true',
-      );
+      throw this.composeRefusal();
+    }
+  }
+
+  /** For a request that is sent before the broker address is known. */
+  requireEndpointAllowed(endpoint: string): void {
+    if (!this.isEndpointAllowed(endpoint)) {
+      throw this.composeRefusal();
     }
   }
 
@@ -49,6 +54,12 @@ export class MappingTransport {
     return this.allow_local_compose && this.isComposeEndpoint(credentials.endpoint)
       ? { ...credentials, insecure_http_origin: COMPOSE_ORIGIN }
       : credentials;
+  }
+
+  private composeRefusal(): ValidationError {
+    return new ValidationError(
+      'Plain HTTP and AMQP to the local Compose network need ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT=true',
+    );
   }
 
   private isComposeEndpoint(endpoint: string): boolean {

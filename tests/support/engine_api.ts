@@ -28,11 +28,13 @@ export class EngineApi {
   onRegister: () => Promise<Reply> | Reply = () => ({ status: 401 });
   /** Runs before each identity request. A returned reply replaces the usual one. */
   onIdentity: (request: IncomingMessage) => Promise<Reply | undefined> | Reply | undefined = () => undefined;
+  /** Runs before each broker credential request. A returned reply replaces the usual one. */
+  onBrokerCredentials: () => Promise<Reply | undefined> | Reply | undefined = () => undefined;
   /** Runs before each definition is stored. A returned reply replaces the usual one. */
   onDefinition: () => Promise<Reply | undefined> | Reply | undefined = () => undefined;
   /** The tenant that owns each API key. Every tenant has its own definition version IDs. */
   readonly tenants = new Map<string, EngineTenant>();
-  // Private transport expectations; never include broker credentials in the identity response.
+  /** The current broker URL of each API key that may read it. The worker transport accepts no other. */
   readonly brokerUrls = new Map<string, string>();
   private readonly definitions = new Map<string, unknown>();
 
@@ -103,6 +105,9 @@ export class EngineApi {
     if (url === '/v1/tenants/me') {
       return await this.onIdentity(request) ?? (tenant ? { status: 200, body: tenant } : { status: 401 });
     }
+    if (url === '/v1/tenants/me/broker-credentials') {
+      return await this.onBrokerCredentials() ?? this.readBrokerCredentials(request, tenant);
+    }
     if (url === '/v1/workers/register') {
       this.registrations.push(JSON.parse(await this.readBody(request)));
       return this.onRegister();
@@ -115,6 +120,16 @@ export class EngineApi {
     const version = /\/versions\/(\d+)/.exec(url)?.[1] ?? '';
     this.lookups.push(version);
     return await this.onLookup(version) ?? { status: 200, body: this.definitions.get(`${tenant?.id ?? ''}:${version}`) };
+  }
+
+  private readBrokerCredentials(request: IncomingMessage, tenant: EngineTenant | undefined): Reply {
+    if (!tenant) {
+      return { status: 401 };
+    }
+    const url = this.brokerUrls.get(request.headers.authorization?.replace('Bearer ', '') ?? '');
+    return url
+      ? { status: 200, body: { tenant_id: tenant.id, broker_credentials: { url } } }
+      : { status: 403, body: { error: { code: 'permission_denied', message: 'Fixture error' } } };
   }
 
   private saveDefinition(

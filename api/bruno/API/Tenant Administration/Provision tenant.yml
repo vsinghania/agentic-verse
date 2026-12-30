@@ -21,10 +21,8 @@ http:
           "label": "Bruno initial key"
         },
         "el_capitan": {
-          "tenant_id": "01900000-0000-7000-8000-000000000001",
           "endpoint": "http://el-capitan:8080",
           "api_key": "{{process.env.PROVISION_EL_CAPITAN_API_KEY}}",
-          "broker_url": "{{process.env.PROVISION_EL_CAPITAN_BROKER_URL}}",
           "concurrency_per_subscription": 1
         }
       }
@@ -57,5 +55,5 @@ docs: |-
   After a timeout or a 5xx, send the same request with the same `Idempotency-Key`.
   If the first response was lost, the replay captures the IDs. Then use **Issue tenant key** and revoke the lost key.
 
-  Replace the example `tenant_id` and edit `endpoint` in this body. The endpoint is the address that the API uses, not Bruno's `baseUrl`.
-  Set the two `PROVISION_EL_CAPITAN_*` secrets in .env. All four fields must belong to the same unconnected El Capitan tenant; change them and the `Idempotency-Key` for another tenant.
+  Edit `endpoint` in this body. It is the address that the API uses, not Bruno's `baseUrl`.
+  Set `PROVISION_EL_CAPITAN_API_KEY` in .env to a key of an unconnected El Capitan tenant that was issued with `can_read_broker_credentials`. The API reads the tenant ID and the broker credentials with it. Change the key and the `Idempotency-Key` for another tenant.

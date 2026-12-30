@@ -21,6 +21,7 @@ export class MappingDependencies {
     const encryption = app_config.credential_encryption;
     this.mapping_transport = new MappingTransport(app_config.el_capitan.allow_local_compose_transport);
     this.mapping_verifier = new ElCapitanMappingVerifier(this.mapping_transport);
+    const tenant_gateway = new HttpElCapitanTenantGateway(this.mapping_transport);
     this.mapping_service = new ElCapitanMappingService(
       database.transactions,
       new TenantMappingService(
@@ -30,9 +31,10 @@ export class MappingDependencies {
       tenant_identity_lookup,
       this.mapping_verifier,
       this.mapping_transport,
+      tenant_gateway,
     );
     this.el_capitan_provisioning_service = new ElCapitanProvisioningService(
-      new HttpElCapitanTenantGateway(this.mapping_transport),
+      tenant_gateway,
       this.mapping_service,
       this.mapping_transport,
       app_config.el_capitan.allowed_endpoints,

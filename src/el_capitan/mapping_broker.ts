@@ -8,9 +8,14 @@ const ENGINE_USER_PREFIX = 'wfe-tenant-';
  * name and proves nothing. Only a running worker shows that RabbitMQ accepts the credentials.
  */
 export class MappingBroker {
-  static requireTenant(broker_url: string, el_capitan_tenant_id: string): void {
+  static isForeign(broker_url: string, el_capitan_tenant_id: string): boolean {
     const username = decodeURIComponent(new URL(broker_url).username);
-    if (username.startsWith(ENGINE_USER_PREFIX) && !username.startsWith(`${ENGINE_USER_PREFIX}${el_capitan_tenant_id}.`)) {
+    return username.startsWith(ENGINE_USER_PREFIX) &&
+      !username.startsWith(`${ENGINE_USER_PREFIX}${el_capitan_tenant_id}.`);
+  }
+
+  static requireTenant(broker_url: string, el_capitan_tenant_id: string): void {
+    if (this.isForeign(broker_url, el_capitan_tenant_id)) {
       throw new ValidationError('The broker URL was issued for another El Capitan tenant');
     }
   }

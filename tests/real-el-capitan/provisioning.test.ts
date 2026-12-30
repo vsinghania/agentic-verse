@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
@@ -21,7 +22,9 @@ const agent = {
   config: { runtime: { kind: 'openai_agents', model: 'fixture' }, instructions: 'Fixture' },
 } as const;
 
-// The identity lookup needs an engine at v0.5.0 or later.
+const operator_schema = z.strictObject({ endpoint: z.string(), api_key: z.string() });
+
+// Credential discovery needs an engine at v0.7.0 or later and API keys that can read broker credentials.
 test('tenants provisioned over HTTP execute in running roles and settle while suspended', { timeout: 90_000 }, async (context) => {
   const raw = process.env.EL_CAPITAN_TEST_TENANTS;
   assert.ok(raw, 'Set EL_CAPITAN_TEST_TENANTS to two test tenant mappings');
@@ -49,19 +52,13 @@ test('tenants provisioned over HTTP execute in running roles and settle while su
   ]);
   void roles.catch(() => shutdown.abort());
 
-  function createRequest(name: string, { el_capitan_tenant_id, credentials, broker_url }: NonNullable<typeof alpha_fixture>) {
-    return { name, el_capitan: { ...credentials, tenant_id: el_capitan_tenant_id, broker_url } };
-  }
+  const createRequest = (name: string, { credentials }: NonNullable<typeof alpha_fixture>) => ({ name, el_capitan: credentials });
   const provisionOverHttp = (status: number, key: string, body: unknown) =>
     administer('/tenants', status, { headers: { 'Idempotency-Key': key }, body });
   const submitRun = (api_key: string, input: string, status = 202) =>
     request('/v1/runs', status, { api_key, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input } });
 
   try {
-    // The engine itself reports that this key belongs to the other tenant.
-    const mismatched = createRequest('Alpha', { ...alpha_fixture, credentials: beta_fixture.credentials });
-    assert.match((await provisionOverHttp(409, 'mismatched', mismatched)).error.message, /another El Capitan tenant/);
-
     const alpha_request = createRequest('Alpha', alpha_fixture);
     const [alpha, beta] = await Promise.all([
       provisionOverHttp(201, 'alpha', alpha_request),
@@ -73,6 +70,14 @@ test('tenants provisioned over HTTP execute in running roles and settle while su
     assert.deepEqual([pinned?.definition_version_id, pinned?.content_hash], [
       alpha_fixture.definition_version_id, alpha_fixture.content_hash,
     ]);
+    assert.deepEqual([pinned?.el_capitan_tenant_id, pinned?.broker_url], [
+      alpha_fixture.el_capitan_tenant_id, alpha_fixture.broker_url,
+    ]);
+    // The engine itself reports that this key belongs to the other tenant.
+    const foreign = await administer(`/tenants/${alpha.tenant.id}/el-capitan-mapping/rotate`, 409, {
+      body: { api_key: beta_fixture.credentials.api_key },
+    });
+    assert.match(foreign.error.message, /another El Capitan tenant/);
 
     // Neither role restarts. Both find the new tenants by themselves.
     const auth = { api_key: alpha.api_key.key };
@@ -126,4 +131,77 @@ test('tenants provisioned over HTTP execute in running roles and settle while su
     assert.ok(!output().includes(credentials.api_key) && !output().includes(broker_url));
   }
   assert.match(output(), /"reason":"tenant_suspended"/);
+});
+
+test('an explicit refresh restores execution after El Capitan rotated the broker user', {
+  timeout: 90_000,
+  skip: process.env.EL_CAPITAN_TEST_OPERATOR ? false : 'Set EL_CAPITAN_TEST_OPERATOR to the engine endpoint and an operator key',
+}, async (context) => {
+  const operator = operator_schema.parse(JSON.parse(process.env.EL_CAPITAN_TEST_OPERATOR ?? ''));
+  const { endpoint } = operator;
+  const suffix = randomUUID();
+  async function operateEngine(path: string, body?: unknown) {
+    const response = await fetch(`${endpoint}/v1/admin/tenants${path}`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${operator.api_key}`, 'Content-Type': 'application/json', 'Idempotency-Key': suffix,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    assert.ok(response.ok, `El Capitan returned ${response.status}`);
+    return response.json();
+  }
+  const engine_tenant = await operateEngine('', {
+    name: `agenticverse-refresh-${suffix}`, initial_api_key_can_read_broker_credentials: true,
+  });
+  const engine_path = `/${engine_tenant.tenant.id}`;
+
+  const plane = await setupControlPlane(context, { EL_CAPITAN_ALLOWED_ENDPOINTS: endpoint });
+  const { administer, database, env, output, request } = plane;
+  const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '4000', TENANT_MAPPING_REFRESH_MS: '100' });
+  const shutdown = new AbortController();
+  const roles = Promise.all([
+    new WorkerBootstrap(database, app_config).createSupervisor(new RuntimeFixture().registry).run(shutdown.signal),
+    new CoordinatorBootstrap(database, app_config).createCoordinator().run(shutdown.signal),
+  ]);
+  void roles.catch(() => shutdown.abort());
+
+  try {
+    const provision = (status: number, key: string, api_key: string) => administer('/tenants', status, {
+      headers: { 'Idempotency-Key': key }, body: { name: 'Refresh', el_capitan: { endpoint, api_key } },
+    });
+    const limited = await operateEngine(`${engine_path}/api-keys`, { name: 'limited' });
+    assert.match((await provision(409, 'limited', limited.api_key)).error.message, /can_read_broker_credentials/);
+
+    const created = await provision(201, 'refresh', engine_tenant.api_key.key);
+    const auth = { api_key: created.api_key.key };
+    async function execute(input: string): Promise<void> {
+      const { id } = await request('/v1/runs', 202, {
+        ...auth, headers: { 'Idempotency-Key': randomUUID() }, body: { agent, input },
+      });
+      const run = await until(
+        () => request(`/v1/runs/${id}`, 200, auth), ({ el_capitan_terminal_status }) => el_capitan_terminal_status !== null,
+      );
+      assert.equal(run.status, 'SUCCEEDED');
+    }
+    await execute('before-rotation');
+
+    const rotated = await operateEngine(`${engine_path}/broker-credentials/rotate`);
+    const rotate_path = `/tenants/${created.tenant.id}/el-capitan-mapping/rotate`;
+    const refreshed = await administer(rotate_path, 200, { method: 'POST' });
+    assert.equal(refreshed.revision, '2');
+    const [entry] = await createMappingService(database, env).loadMappings();
+    assert.equal(entry?.mapping?.broker_url, rotated.broker_credentials.url);
+    assert.notEqual(rotated.broker_credentials.url, engine_tenant.broker_credentials.url);
+    await execute('after-rotation');
+
+    // A second refresh finds nothing new and changes nothing in El Capitan.
+    assert.equal((await administer(rotate_path, 200, { method: 'POST' })).revision, '2');
+  } finally {
+    shutdown.abort();
+    await roles;
+  }
+  assert.ok(!output().includes(engine_tenant.api_key.key));
+  assert.doesNotMatch(output(), /amqps?:/);
 });

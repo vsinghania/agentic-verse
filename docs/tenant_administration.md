@@ -32,7 +32,7 @@ One request creates the AgenticVerse tenant, its first API key, both execute def
 
 ### Before the first request
 
-1. The El Capitan engine must be v0.5.0 or newer. Older engines cannot say which tenant an API key belongs to, and the request returns 503.
+1. The El Capitan engine must be v0.7.0 or newer. Older engines cannot report the broker credentials of a tenant, and the request returns 503. An existing engine needs its [upgrade to schema 17](https://github.com/vsinghania/el-capitan/blob/v0.7.0/docs/configuration.md#upgrade-to-schema-17).
 2. Give the API process these settings:
 
    | Setting | Value |
@@ -40,7 +40,9 @@ One request creates the AgenticVerse tenant, its first API key, both execute def
    | `CREDENTIAL_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY_ID` | The same values as the coordinator and worker |
    | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Up to 16 El Capitan base URLs, separated by commas. The API sends the supplied key only to one of these. Provisioning returns 503 while it is empty |
 
-3. Create the El Capitan tenant with its [administration API](https://github.com/vsinghania/el-capitan/blob/v0.5.0/api/administration-v1.md#provision-a-tenant). Its response contains the three values you need: `tenant.id`, `api_key.key` and `broker_credentials.url`. AgenticVerse never needs El Capitan operator or broker administrator credentials.
+3. Create the El Capitan tenant with its [administration API](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#provision-a-tenant) and set `initial_api_key_can_read_broker_credentials` to `true`. You need only `api_key.key` from the response. AgenticVerse never needs El Capitan operator or broker administrator credentials.
+
+   For a tenant that exists already, issue another key with `can_read_broker_credentials`. The right cannot be added to an existing key. If El Capitan never stored the tenant's broker password, an operator must also [rotate its broker credentials](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#rotate-broker-credentials) there once.
 
 ### Request
 
@@ -56,10 +58,8 @@ Content-Type: application/json
   "name": "Acme",
   "initial_api_key": {"label": "Backend"},
   "el_capitan": {
-    "tenant_id": "<El Capitan tenant.id>",
     "endpoint": "https://engine.example",
     "api_key": "<El Capitan api_key.key>",
-    "broker_url": "<El Capitan broker_credentials.url>",
     "concurrency_per_subscription": 1
   }
 }
@@ -71,8 +71,12 @@ Content-Type: application/json
 | `name` | 1 to 120 characters. Names can repeat |
 | `initial_api_key.label` | Optional. The default is `Initial key` |
 | `el_capitan.endpoint` | One of `EL_CAPITAN_ALLOWED_ENDPOINTS` |
-| `el_capitan.broker_url` | The broker user must belong to `tenant_id`. Use AMQPS except at loopback or in a [local Compose deployment](local_deployment.md#plain-http-and-amqp) |
+| `el_capitan.api_key` | A key of the El Capitan tenant with `can_read_broker_credentials` |
 | `el_capitan.concurrency_per_subscription` | Optional, 1 to 8. The default is 1. Both definitions are registered, so the tenant uses twice this number of [slots](tenant_mappings.md#capacity) |
+
+The API asks El Capitan which tenant owns the key, then reads that tenant's current broker URL with the same key. The mapping stores both. `tenant_id` and `broker_url` are not accepted, so **check `target_tenant_id` in the response**: a valid key of the wrong El Capitan tenant connects that tenant.
+
+The broker address comes from `WORKER_BROKER_URL` in El Capitan and must be reachable from the AgenticVerse workers. It must use AMQPS, except at loopback or in a [local Compose deployment](local_deployment.md#plain-http-and-amqp).
 
 ### Response
 
@@ -99,7 +103,7 @@ HTTP 201, with the tenant's key shown once:
 }
 ```
 
-Running coordinators and workers pick the tenant up within `TENANT_MAPPING_REFRESH_MS`. Wait for `Tenant worker started` with the mapping ID. The request checks the El Capitan key but **not the broker password**. If that is wrong, the worker logs connection warnings and receives no tasks.
+Running coordinators and workers pick the tenant up within `TENANT_MAPPING_REFRESH_MS`. Wait for `Tenant worker started` with the mapping ID. The request does **not connect to the broker**. If the address is not reachable, the worker logs connection warnings and receives no tasks.
 
 ### Errors and retries
 
@@ -108,13 +112,14 @@ After a timeout, a lost response or a 5xx, repeat the **same request with the sa
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | 200 | The tenant was already complete. `api_key.key` is absent | If you never received the key, [replace it](#recover-from-a-lost-response) |
-| 400 | Invalid field, endpoint not allowed, or a broker user of another El Capitan tenant. Nothing was created | Correct the request |
+| 400 | Invalid field or endpoint not allowed. Nothing was created | Correct the request |
 | 409 | The `Idempotency-Key` belongs to a different request, or the deployment's encryption key has changed since | Send the original request, or use a new key for a new tenant |
-| 409 | El Capitan rejected the API key, or the key belongs to another tenant | Send the correct values with a **new** `Idempotency-Key` |
+| 409 | El Capitan rejected the API key, or the key cannot read broker credentials | Issue a key with `can_read_broker_credentials` and send it with a **new** `Idempotency-Key` |
 | 409 | The El Capitan tenant, API key or broker user is already mapped, or there are not enough [slots](tenant_mappings.md#limits) | Free the resource and repeat, or correct the values and use a new key |
-| 503 | El Capitan is unreachable or too old, its tenant is suspended, or a required setting is missing | Fix the cause and repeat |
+| 503 | El Capitan is unreachable or older than v0.7.0, its tenant is suspended, or a required setting is missing | Fix the cause and repeat |
+| 503 | El Capitan has no usable broker credentials: it never stored them, a rotation is unfinished, it does not manage the broker, or it returned an address that this deployment refuses | Follow the error message in El Capitan, then repeat |
 
-Correcting a credential changes the request, so it needs a new `Idempotency-Key`. The first attempt then stays in the tenant list as `provisioning`. It has no key and no mapping, uses no slots and can be ignored. There is no route that deletes it.
+Every repeat reads the broker credentials again, so a rotation in El Capitan between two attempts does no harm. Correcting the API key changes the request, so it needs a new `Idempotency-Key`. The first attempt then stays in the tenant list as `provisioning`. It has no key and no mapping, uses no slots and can be ignored. There is no route that deletes it.
 
 Error messages never contain the supplied values. The request itself is not stored, only a keyed hash that recognizes a repeat.
 
@@ -193,7 +198,7 @@ All paths are below `/v1/admin`. Lists take `limit` (default 25, maximum 100) an
 | `POST /tenants/:id/api-keys/:key_id/revoke` | Revoke a key |
 | `GET /tenants/:id/el-capitan-mapping` | The mapping without credentials |
 | `PATCH /tenants/:id/el-capitan-mapping` | Change `concurrency_per_subscription` |
-| `POST /tenants/:id/el-capitan-mapping/rotate` | Replace `api_key` and `broker_url` |
+| `POST /tenants/:id/el-capitan-mapping/rotate` | [Read the current broker credentials](tenant_mappings.md#rotate-or-refresh-credentials) and optionally replace `api_key` |
 | `POST /tenants/:id/el-capitan-mapping/enable`, `.../disable` | Resume or stop new work |
 | `POST /mcp-egress-origins`, `GET /mcp-egress-origins`, `PATCH /mcp-egress-origins/:id` | [MCP origins](m1_control_plane.md#approved-mcp-origins) |
 
@@ -202,6 +207,17 @@ Every mapping change accepts an optional `expected_revision`, the `revision` str
 Tenants can also manage their own keys through `/v1/api-keys`. Those routes act only on the calling tenant and stop working while it is suspended.
 
 ## Upgrade
+
+### Credential discovery
+
+Provisioning and rotation no longer accept `el_capitan.tenant_id` or `broker_url`, and return 400 if a request contains them. There is no migration. Stored mappings, their workers and the [`tenant-mapping` command](tenant_mappings.md#commands) are unchanged.
+
+1. Upgrade El Capitan to v0.7.0. The previous AgenticVerse release works with it. With an older engine, the new release returns 503 for provisioning and `rotate` over HTTP, and running tenants are not affected.
+2. Finish incomplete provisioning requests with the previous release. A request in the old form cannot be resumed, because the two releases describe it differently. Otherwise provision the tenant again with a new `Idempotency-Key` and ignore the one that stays `provisioning`.
+3. Upgrade AgenticVerse and remove the two fields from callers. Completed tenants are safe: repeating their old request returns 400, and sending it in the new form with the old `Idempotency-Key` returns 409.
+4. Before you first use `rotate` for an existing tenant, issue an El Capitan key with `can_read_broker_credentials` and send it as `api_key`. The stored key does not have the right.
+
+### Tenant provisioning
 
 Migration `0014_tenant_provisioning` adds the `operator_api_keys` and `tenant_provisionings` tables and the new tenant statuses. IDs, keys, mappings, runs and sessions are unchanged.
 

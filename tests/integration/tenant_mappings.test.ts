@@ -73,6 +73,10 @@ async function setup(context: TestContext) {
         },
       },
       new MappingTransport(allow_local_compose),
+      {
+        async discoverTenant() { assert.fail('An operator-supplied change read credentials from the engine'); },
+        async registerDefinitions() { assert.fail('Unexpected registration'); },
+      },
     );
   }
 

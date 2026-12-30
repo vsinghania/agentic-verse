@@ -3,7 +3,6 @@ import type { ElCapitanConnection, ElCapitanMappingSettings } from './el_capitan
 import type {
   ElCapitanMappingStorage, ElCapitanProvisioningInterface, ElCapitanTenantGateway,
 } from './el_capitan_provisioning_interface.js';
-import { MappingBroker } from './mapping_broker.js';
 import type { MappingTransport } from './mapping_transport.js';
 
 export class ElCapitanProvisioningService implements ElCapitanProvisioningInterface {
@@ -26,8 +25,7 @@ export class ElCapitanProvisioningService implements ElCapitanProvisioningInterf
     if (!this.allowed_endpoints.has(this.normalize(connection.endpoint))) {
       throw new ValidationError('The El Capitan endpoint is not in EL_CAPITAN_ALLOWED_ENDPOINTS');
     }
-    this.mapping_transport.requireAllowed(connection);
-    MappingBroker.requireTenant(connection.broker_url, connection.tenant_id);
+    this.mapping_transport.requireEndpointAllowed(connection.endpoint);
   }
 
   async prepareMapping(
@@ -36,15 +34,15 @@ export class ElCapitanProvisioningService implements ElCapitanProvisioningInterf
     signal: AbortSignal,
   ): Promise<ElCapitanMappingSettings> {
     const credentials = { endpoint: connection.endpoint, api_key: connection.api_key };
-    // The tenant is confirmed first, so a wrong key never registers definitions in another tenant.
-    await this.tenant_gateway.verifyTenant(credentials, connection.tenant_id, signal);
+    // Discovery comes first, so a key that cannot complete a mapping registers no definitions.
+    const { el_capitan_tenant_id, broker_url } = await this.tenant_gateway.discoverTenant(credentials, signal);
     const definitions = await this.tenant_gateway.registerDefinitions(credentials, signal);
     return {
       ...definitions,
       tenant_id,
-      el_capitan_tenant_id: connection.tenant_id,
+      el_capitan_tenant_id,
       credentials,
-      broker_url: connection.broker_url,
+      broker_url,
       concurrency_per_subscription: connection.concurrency_per_subscription,
     };
   }

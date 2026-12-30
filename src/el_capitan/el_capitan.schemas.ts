@@ -18,7 +18,7 @@ const endpoint = z.string().max(2048).refine((value) => {
 });
 const api_key = z.string().min(1).max(512);
 const credentials = z.strictObject({ endpoint, api_key });
-const broker_url = z.string().max(2048).regex(/^[^\s\\#]+$/).refine((value) => {
+export const broker_url = z.string().max(2048).regex(/^[^\s\\#]+$/).refine((value) => {
   const url = URL.parse(value);
   return url !== null && url.username.length > 0 && url.password.length > 0 && isDecodable(url) &&
     MappingTransport.isKnownBroker(url);
@@ -36,12 +36,12 @@ export const concurrency_per_subscription = z.int().min(1).max(8);
 const RETIRED_CONCURRENCY_FIELD = 'concurrency';
 const el_capitan_tenant_id = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/);
 
+// The SDK's own rule. Checking it at ingress refuses a request before anything is reserved or read.
+export const supplied_api_key = z.string().regex(/^[!-~]{1,256}$/);
+
 export const el_capitan_connection = z.strictObject({
-  tenant_id: el_capitan_tenant_id,
   endpoint,
-  // The SDK's own rule. Checking it here refuses the request before a tenant is reserved.
-  api_key: z.string().regex(/^[!-~]{1,256}$/),
-  broker_url,
+  api_key: supplied_api_key,
   concurrency_per_subscription: concurrency_per_subscription.default(1),
 }) satisfies z.ZodType<ElCapitanConnection>;
 

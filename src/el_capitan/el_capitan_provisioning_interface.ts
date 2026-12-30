@@ -1,5 +1,6 @@
 import type {
-  DefinitionPins, ElCapitanConnection, ElCapitanCredentials, ElCapitanMappingSettings, ElCapitanMappingView,
+  DefinitionPins, DiscoveredTenant, ElCapitanConnection, ElCapitanCredentials, ElCapitanMappingSettings,
+  ElCapitanMappingView,
 } from './el_capitan.types.js';
 
 /** Connects a new local tenant to an existing El Capitan tenant. */
@@ -7,8 +8,9 @@ export interface ElCapitanProvisioningInterface extends ElCapitanMappingStorage 
   /** Checks what is known without a request, before anything is reserved. Throws ValidationError. */
   requireAcceptable(connection: ElCapitanConnection): void;
   /**
-   * Confirms the El Capitan tenant and registers the execute definitions. It calls the engine, so it must run outside a
-   * transaction. Repeating it finds the same definitions. Throws MappingUnavailableError.
+   * Discovers the El Capitan tenant and its broker credentials, and registers the execute definitions. It calls the
+   * engine, so it must run outside a transaction. Repeating it reads the current credentials and finds the same
+   * definitions. Throws MappingUnavailableError.
    */
   prepareMapping(tenant_id: string, connection: ElCapitanConnection, signal: AbortSignal): Promise<ElCapitanMappingSettings>;
 }
@@ -18,9 +20,17 @@ export interface ElCapitanMappingStorage {
   storeVerified(settings: ElCapitanMappingSettings): Promise<ElCapitanMappingView>;
 }
 
-/** The engine requests that provisioning needs. All of them use the tenant's own API key. */
+/** The engine requests that provisioning and credential refresh need. All of them use the tenant's own API key. */
 export interface ElCapitanTenantGateway {
-  /** Requires the key to belong to exactly this tenant, and the tenant to be active. */
-  verifyTenant(credentials: ElCapitanCredentials, el_capitan_tenant_id: string, signal: AbortSignal): Promise<void>;
+  /**
+   * Reads which active tenant owns the key, then its current broker URL. It changes nothing in the engine. With an
+   * expected tenant, a key of any other tenant is refused before broker credentials are read. Throws
+   * MappingUnavailableError.
+   */
+  discoverTenant(
+    credentials: ElCapitanCredentials,
+    signal: AbortSignal,
+    expected_tenant_id?: string,
+  ): Promise<DiscoveredTenant>;
   registerDefinitions(credentials: ElCapitanCredentials, signal: AbortSignal): Promise<DefinitionPins>;
 }

@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:3000/readyz
 
 This starts PostgreSQL, the API, the coordinator and the worker in containers, without a tenant or a model key. The [local deployment guide](docs/local_deployment.md) covers settings, data, operator commands and connecting El Capitan to the containers. To run the processes on the host, see [local development](docs/local_development.md).
 
-For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant over HTTP, starts the coordinator and worker with El Capitan v0.5.0 (schema 15) and the TypeScript SDK 0.7.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
+For a complete local execution, follow the [standalone run and session quickstart](docs/quickstart.md). It provisions one customer tenant over HTTP, starts the coordinator and worker with El Capitan v0.7.0 (schema 17) and the TypeScript SDK 0.7.0, and submits real runs. A real model call requires your own OpenAI API key and may incur provider charges.
 
 ## Documentation
 

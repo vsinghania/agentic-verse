@@ -73,7 +73,7 @@ The first two print a key once. Pipe JSON input to standard input, for example `
 
 ## Connect El Capitan
 
-This needs an El Capitan stack that joins `dark-platform` under the names `el-capitan` and `el-capitan-rabbitmq`. In a checkout of [El Capitan v0.6.0](https://github.com/vsinghania/el-capitan/tree/v0.6.0) or newer, `make env up` starts one.
+This needs an El Capitan stack that joins `dark-platform` under the names `el-capitan` and `el-capitan-rabbitmq`. In a checkout of [El Capitan v0.7.0](https://github.com/vsinghania/el-capitan/tree/v0.7.0) or newer, `make env up` starts one.
 
 Containers and host tools use different addresses for the same service:
 
@@ -82,8 +82,8 @@ Containers and host tools use different addresses for the same service:
 | The host, for operator requests | `http://127.0.0.1:8080` | Not published |
 | AgenticVerse containers, **and so every stored mapping** | `http://el-capitan:8080` | `amqp://<user>:<password>@el-capitan-rabbitmq:5672/<vhost>` |
 
-1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant). On current El Capitan main, create the operator key with `docker compose exec -T el-capitan el-capitan operator-key create --name local`. The v0.6.0 tag still names the Compose service `workflow-engine`; use that service name instead if running that release.
-2. [Provision the AgenticVerse tenant](tenant_administration.md#provision-a-tenant) at `http://127.0.0.1:3000` with `endpoint` set to `http://el-capitan:8080` and the `broker_url` that El Capitan returned. Percent-encode special characters in its password and virtual host.
+1. Create the El Capitan tenant with an operator request from the host, as in the [quickstart](quickstart.md#2-create-an-el-capitan-tenant). Create the operator key with `docker compose exec -T el-capitan el-capitan operator-key create --name local`, and let the tenant's first key read broker credentials.
+2. [Provision the AgenticVerse tenant](tenant_administration.md#provision-a-tenant) at `http://127.0.0.1:3000` with `endpoint` set to `http://el-capitan:8080` and the API key. AgenticVerse reads the broker URL from El Capitan, whose `WORKER_BROKER_URL` must therefore name `el-capitan-rabbitmq:5672`.
 
 Running roles pick the tenant up without a restart. They also reconnect by themselves after El Capitan or RabbitMQ restarts.
 

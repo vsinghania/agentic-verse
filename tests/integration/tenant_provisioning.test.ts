@@ -56,9 +56,13 @@ test('one request provisions a usable tenant, and a replay returns it without it
   assert.equal(entry?.mapping?.definition_version_id, 'engine-acme-v1');
   assert.equal(entry?.mapping?.session_definition?.definition_version_id, 'engine-acme-v2');
   assert.deepEqual(entry?.mapping?.credentials, { endpoint: engine.endpoint, api_key: 'private-key-Acme' });
+  // The identity and the broker URL came from the engine.
+  assert.equal(entry?.mapping?.el_capitan_tenant_id, 'engine-acme');
+  assert.equal(entry?.mapping?.broker_url, engine.brokerUrls.get('private-key-Acme'));
 
   // A replay needs no engine.
   engine.onIdentity = () => assert.fail('A completed request called the engine');
+  engine.onBrokerCredentials = () => assert.fail('A completed request read broker credentials');
   const replay = await provisionOverHttp(body, 'acme', 200);
   assert.deepEqual(replay, { ...created, api_key: { id: created.api_key.id } });
   assert.deepEqual(await administer(`/tenants/${created.tenant.id}`, 200), {
@@ -88,7 +92,6 @@ test('an idempotency key belongs to one request, whichever operator sends it', {
     { ...body, name: 'Other' },
     { ...body, initial_api_key: { label: 'Other' } },
     { ...body, el_capitan: { ...el_capitan, api_key: 'private-key-other' } },
-    { ...body, el_capitan: { ...el_capitan, broker_url: el_capitan.broker_url.replace('private-broker', 'private-changed') } },
     { ...body, el_capitan: { ...el_capitan, concurrency_per_subscription: 2 } },
   ];
   for (const change of changes) {
@@ -117,9 +120,9 @@ test('invalid input creates nothing and no error repeats a value', { timeout: 30
     { ...body, status: 'active' },
     { ...body, tenant_id: 'private-tenant' },
     { ...body, el_capitan: { ...el_capitan, api_key: 'private key' } },
-    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqp://worker:private-broker@broker.example/' } },
-    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqps://broker.example/private-path' } },
-    { ...body, el_capitan: { ...el_capitan, broker_url: 'amqps://wfe-tenant-engine-other.a1:private-broker@broker.example/' } },
+    // Both are discovered. Accepting them would suggest that they have an effect.
+    { ...body, el_capitan: { ...el_capitan, tenant_id: 'engine-acme' } },
+    { ...body, el_capitan: { ...el_capitan, broker_url: engine.brokerUrls.get('private-key-Acme') } },
     { ...body, el_capitan: { ...el_capitan, endpoint: 'https://private-engine.example' } },
     { ...body, el_capitan: { ...el_capitan, endpoint: `${el_capitan.endpoint}/private-path` } },
     { ...body, el_capitan: { ...el_capitan, endpoint: 'http://private-remote.example' } },
@@ -159,11 +162,7 @@ test('a local Compose address is refused before anything is reserved unless the 
   const body = createRequest('Acme');
   const { error } = await provisionOverHttp({
     ...body,
-    el_capitan: {
-      ...body.el_capitan,
-      endpoint: 'http://el-capitan:8080',
-      broker_url: 'amqp://wfe-tenant-engine-acme.a1:private-broker@el-capitan-rabbitmq:5672/',
-    },
+    el_capitan: { ...body.el_capitan, endpoint: 'http://el-capitan:8080' },
   }, 'acme', 400);
   assert.match(error.message, /ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT/);
   assert.doesNotMatch(JSON.stringify(error), PRIVATE_VALUES);
@@ -179,13 +178,15 @@ test('a tenant is provisioned at the local Compose address when the deployment o
   const requested = engine.routeOrigin(context, endpoint);
   const body = createRequest('Acme');
   const broker_url = 'amqp://wfe-tenant-engine-acme.a1:private-broker@el-capitan-rabbitmq:5672/';
-  const created = await provisionOverHttp({ ...body, el_capitan: { ...body.el_capitan, endpoint, broker_url } }, 'acme', 201);
+  engine.brokerUrls.set('private-key-Acme', broker_url);
+  const created = await provisionOverHttp({ ...body, el_capitan: { ...body.el_capitan, endpoint } }, 'acme', 201);
   assert.equal(created.tenant_mapping.status, 'active');
   assert.ok(requested.length > 0);
 
   // The exception belongs to the deployment, so it is not stored with the mapping.
   const [entry] = await createMappingService(database, env).loadMappings();
   assert.deepEqual(entry?.mapping?.credentials, { endpoint, api_key: 'private-key-Acme' });
+  assert.equal(entry?.mapping?.broker_url, broker_url);
   assert.doesNotMatch(output(), PRIVATE_VALUES);
 });
 
@@ -204,7 +205,6 @@ test('an engine failure leaves the tenant incomplete and the same request resume
     ['unknown status', 503, () => { engine.onIdentity = () => ({ status: 200, body: { id: 'engine-acme', status: 'other' } }); }],
     ['too old for the identity API', 503, () => { engine.onIdentity = () => ({ status: 404 }); }],
     ['suspended', 503, () => { engine_tenant.status = 'suspended'; }],
-    ['key of another tenant', 409, () => { engine_tenant.id = 'engine-other'; }],
     ['rejected key', 409, () => { engine.onIdentity = () => ({ status: 401 }); }],
     ['definitions unavailable', 503, () => { engine.onDefinition = () => ({ status: 503 }); }],
     ['different definition', 409, () => {
@@ -218,7 +218,7 @@ test('an engine failure leaves the tenant incomplete and the same request resume
     await requireIncomplete(fixture);
     engine.onIdentity = () => undefined;
     engine.onDefinition = () => undefined;
-    Object.assign(engine_tenant, { id: 'engine-acme', status: 'active' });
+    engine_tenant.status = 'active';
   }
 
   // Only the original request completes the tenant.
@@ -235,12 +235,48 @@ test('an engine failure leaves the tenant incomplete and the same request resume
   assert.doesNotMatch(output(), PRIVATE_VALUES);
 });
 
-test('a key for another engine tenant never registers definitions there', { timeout: 30_000 }, async (context) => {
-  const { createRequest, engine, provisionOverHttp } = await setupProvisioning(context);
+test('undiscoverable broker credentials activate nothing, and a retry reads them again', { timeout: 60_000 }, async (context) => {
+  const fixture = await setupProvisioning(context);
+  const { createRequest, database, engine, env, output, provisionOverHttp } = fixture;
   const body = createRequest('Acme');
-  createRequest('Other');
+  const reply = (status: number, code: string) => ({ status, body: { error: { code, message: 'private-engine-message' } } });
+  const issue = (url: string, tenant_id = 'engine-acme') => ({ status: 200, body: { tenant_id, broker_credentials: { url } } });
+  const usable = 'amqps://worker:private-broker@broker.example/';
+
+  const failures: [ReturnType<typeof reply> | ReturnType<typeof issue> | { status: number }, number, RegExp][] = [
+    [reply(403, 'permission_denied'), 409, /can_read_broker_credentials/],
+    [reply(401, 'unauthorized'), 409, /rejected the tenant API key/],
+    [reply(404, 'not_found'), 503, /Upgrade it to v0\.7\.0/],
+    [reply(409, 'broker_credentials_not_stored'), 503, /Rotate them there once/],
+    [reply(503, 'broker_credentials_pending'), 503, /is changing the broker credentials/],
+    [reply(503, 'broker_not_configured'), 503, /does not manage broker credentials/],
+    [reply(403, 'tenant_suspended'), 503, /tenant is suspended/],
+    [{ status: 500 }, 503, /did not confirm/],
+    [issue(usable, 'engine-other'), 503, /for another tenant/],
+    [issue('amqps://wfe-tenant-engine-other.a1:private-broker@broker.example/'), 503, /for another tenant/],
+    [issue('amqp://worker:private-broker@broker.example/'), 503, /WORKER_BROKER_URL/],
+    [issue('amqp://worker:private-broker@el-capitan-rabbitmq:5672/'), 503, /WORKER_BROKER_URL/],
+    [issue('amqps://broker.example/private-path'), 503, /WORKER_BROKER_URL/],
+    [issue('private-malformed'), 503, /WORKER_BROKER_URL/],
+  ];
   engine.onDefinition = () => assert.fail('Definitions were registered');
-  await provisionOverHttp({ ...body, el_capitan: { ...body.el_capitan, api_key: 'private-key-Other' } }, 'acme', 409);
+  for (const [failure, status, message] of failures) {
+    engine.onBrokerCredentials = () => failure;
+    const { error } = await provisionOverHttp(body, 'acme', status);
+    assert.match(error.message, message);
+    assert.doesNotMatch(error.message, PRIVATE_VALUES);
+    await requireIncomplete(fixture);
+  }
+
+  // The operator rotated upstream meanwhile, which does not change the request.
+  engine.onBrokerCredentials = () => undefined;
+  engine.onDefinition = () => undefined;
+  const rotated = 'amqps://wfe-tenant-engine-acme.b2:private-rotated@broker.example/';
+  engine.brokerUrls.set('private-key-Acme', rotated);
+  await provisionOverHttp(body, 'acme', 201);
+  const [entry] = await createMappingService(database, env).loadMappings();
+  assert.equal(entry?.mapping?.broker_url, rotated);
+  assert.doesNotMatch(output(), PRIVATE_VALUES);
 });
 
 test('concurrent requests create one tenant and one key, without locks during engine calls', { timeout: 30_000 }, async (context) => {

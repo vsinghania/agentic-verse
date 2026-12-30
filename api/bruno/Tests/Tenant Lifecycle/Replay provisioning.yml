@@ -20,10 +20,8 @@ http:
           "label": "Initial key"
         },
         "el_capitan": {
-          "tenant_id": "{{process.env.TEST_EL_CAPITAN_TENANT_ID}}",
           "endpoint": "{{process.env.TEST_EL_CAPITAN_ENDPOINT}}",
           "api_key": "{{process.env.TEST_EL_CAPITAN_API_KEY}}",
-          "broker_url": "{{process.env.TEST_EL_CAPITAN_BROKER_URL}}",
           "concurrency_per_subscription": 1
         }
       }
