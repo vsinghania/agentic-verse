@@ -1,5 +1,5 @@
-import { WorkflowWorker } from 'el-capitan-sdk';
-import type { WorkerHandlerRegistration, WorkerLogger, WorkerTask, WorkflowClient } from 'el-capitan-sdk';
+import { ElCapitanWorker } from 'el-capitan-sdk';
+import type { ElCapitanClient, TaskHandler, WorkerLogger } from 'el-capitan-sdk';
 
 import { Id } from '../../lib/id.js';
 import { logger } from '../../platform/logging/logger.js';
@@ -11,7 +11,7 @@ import type { ElCapitanMappingLookup } from '../el_capitan_mapping_lookup_interf
 import { MappingSubscriptions } from '../mapping_subscriptions.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
 import { AgentRunTaskHandler } from './agent_run_task_handler.js';
-import { ElCapitanClient } from './el_capitan_client.js';
+import { ElCapitanClientFactory } from './el_capitan_client_factory.js';
 import { ElCapitanMappingVerifier } from './el_capitan_mapping_verifier.js';
 
 // The longest drain the SDK accepts. An attempt that outlasts it is aborted and retried by the engine.
@@ -43,7 +43,7 @@ export class ElCapitanTenantWorker implements WorkerRunner {
     };
     shutdown_signal.addEventListener('abort', limitDrain, { once: true });
     try {
-      const client = ElCapitanClient.create(this.engine_access);
+      const client = ElCapitanClientFactory.create(this.engine_access);
       await AgentRunTaskDefinition.verifyMapping(client.task_definitions, this.mapping, intake_signal);
       intake_signal.throwIfAborted();
       await this.createWorker(client).run(intake_signal);
@@ -59,9 +59,9 @@ export class ElCapitanTenantWorker implements WorkerRunner {
     }
   }
 
-  private createWorker(client: WorkflowClient): WorkflowWorker {
+  private createWorker(client: ElCapitanClient): ElCapitanWorker {
     const worker_id = `av-${Id.generate()}`;
-    return WorkflowWorker.create({
+    return ElCapitanWorker.create({
       ...this.engine_access,
       broker_url: this.mapping.broker_url,
       worker_id,
@@ -72,25 +72,18 @@ export class ElCapitanTenantWorker implements WorkerRunner {
     });
   }
 
-  private createHandlers(client: WorkflowClient, worker_id: string): WorkerHandlerRegistration[] {
-    const execute_handler = new AgentRunTaskHandler(
+  private createHandlers(client: ElCapitanClient, worker_id: string): TaskHandler[] {
+    return MappingSubscriptions.list(this.mapping).map((subscription) => new AgentRunTaskHandler(
       this.mapping,
+      subscription,
       worker_id,
       this.mapping_lookup,
       client.tasks,
       this.external_run_admission,
       this.run_executor,
+      this.drain_limit.signal,
       () => this.retirement.abort(),
-    );
-    // The SDK has one fixed drain limit. Process shutdown needs a shorter one, so it aborts assigned work here.
-    const handler = (task: WorkerTask, execution_signal: AbortSignal) =>
-      execute_handler.handle(task, AbortSignal.any([execution_signal, this.drain_limit.signal]));
-
-    return MappingSubscriptions.list(this.mapping).map(({ version, content_hash }) => ({
-      definition: { ...AgentRunTaskDefinition.reference, version },
-      expected_content_hash: content_hash,
-      handler,
-    }));
+    ));
   }
 
   // Warnings keep only safe identifiers. The SDK also reports free-form error and correlation fields.

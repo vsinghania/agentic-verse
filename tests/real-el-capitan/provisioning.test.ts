@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { Config } from '../../src/platform/config/config.js';
 import { runs } from '../../src/run/repositories/run.schema.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -89,7 +89,7 @@ test('tenants provisioned over HTTP execute in running roles and settle while su
     await administer(path, 200, { method: 'PATCH', body: { status: 'suspended' } });
     await submitRun(auth.api_key, 'refused', 403);
 
-    const alpha_client = ElCapitanClient.create(alpha_fixture.credentials);
+    const alpha_client = ElCapitanClientFactory.create(alpha_fixture.credentials);
     const submitTask = async (input: string) => (await alpha_client.tasks.submit({
       definition: AgentRunTaskDefinition.session_reference,
       input: { kind: 'agent', agent, input },

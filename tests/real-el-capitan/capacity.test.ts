@@ -7,7 +7,7 @@ import { connect } from 'amqplib';
 
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { fixture_schema, TENANT_MAPPING_REFRESH_MS, until } from '../support/el_capitan.js';
@@ -55,7 +55,7 @@ async function setup(context: TestContext) {
 
   async function submit(tenant: TestTenant, input: string, session_id?: string): Promise<string> {
     gates.set(input, createGate());
-    const { task } = await ElCapitanClient.create(tenant.credentials).tasks.submit({
+    const { task } = await ElCapitanClientFactory.create(tenant.credentials).tasks.submit({
       definition: session_id ? AgentRunTaskDefinition.session_reference : AgentRunTaskDefinition.reference,
       input: session_id ? { kind: 'session', session_id, input } : { kind: 'agent', agent, input },
       idempotency_key: randomUUID(),
@@ -98,7 +98,7 @@ test('a full replica leaves queued work in the broker for the replica that has r
   await createMappingService(database, env).importMappings(
     [{ ...standalone, tenant_id: tenant.tenant_id, concurrency_per_subscription: 4 }], new AbortController().signal,
   );
-  const client = ElCapitanClient.create(alpha.credentials);
+  const client = ElCapitanClientFactory.create(alpha.credentials);
   const queues = await openQueues(context, alpha);
 
   try {
@@ -161,8 +161,8 @@ test('each definition and each tenant runs up to its own limit without borrowing
     { ...alpha, tenant_id: alpha_tenant.tenant_id, concurrency_per_subscription: 4 },
     { ...beta_standalone, tenant_id: beta_tenant.tenant_id, concurrency_per_subscription: 2 },
   ], new AbortController().signal);
-  const alpha_client = ElCapitanClient.create(alpha.credentials);
-  const beta_client = ElCapitanClient.create(beta.credentials);
+  const alpha_client = ElCapitanClientFactory.create(alpha.credentials);
+  const beta_client = ElCapitanClientFactory.create(beta.credentials);
   const alpha_queues = await openQueues(context, alpha);
   const beta_queues = await openQueues(context, beta);
 

@@ -42,7 +42,7 @@
     "ajv": "8.20.0",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
-    "el-capitan-sdk": "https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.6.0/el-capitan-sdk-0.6.0.tgz",
+    "el-capitan-sdk": "https://github.com/vsinghania/el-capitan/releases/download/typescript-sdk-v0.7.0/el-capitan-sdk-0.7.0.tgz",
     "express": "^5.2.1",
     "ipaddr.js": "2.5.0",
     "openai": "7.82.1",

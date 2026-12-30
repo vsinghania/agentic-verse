@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { APIError, WorkerOutcome, WorkflowWorker } from 'el-capitan-sdk';
+import { APIError, ElCapitanWorker, WorkerOutcome } from 'el-capitan-sdk';
 import { z } from 'zod';
 
 import { ControlPlaneDependencies } from '../../src/bootstrap/control_plane_dependencies.js';
@@ -16,8 +16,9 @@ import { RunExecutor } from '../../src/run/run_executor.js';
 import { createGate } from '../support/gate.js';
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
+import { MappingSubscriptions } from '../../src/el_capitan/mapping_subscriptions.js';
 import { setupControlPlane } from '../support/control_plane.js';
 import { createMappingService } from '../support/mappings.js';
 import { Config } from '../../src/platform/config/config.js';
@@ -52,8 +53,8 @@ test('real El Capitan transports both run origins across isolated tenants, retri
     { ...beta_config, tenant_id: beta.tenant_id, concurrency_per_subscription: 1 },
   ], new AbortController().signal);
   assert.equal(alpha_config.content_hash, beta_config.content_hash);
-  const alpha_client = ElCapitanClient.create(alpha_config.credentials);
-  const beta_client = ElCapitanClient.create(beta_config.credentials);
+  const alpha_client = ElCapitanClientFactory.create(alpha_config.credentials);
+  const beta_client = ElCapitanClientFactory.create(beta_config.credentials);
   await assert.rejects(
     AgentRunTaskDefinition.verify(alpha_client.task_definitions, beta_config.definition_version_id, beta_config.content_hash),
     /configured tenant and contract/,
@@ -391,38 +392,40 @@ test('real lease expiry replaces an interrupted attempt and recovers a committed
     repositories.run_attempt_service,
     runtime.registry,
   );
-  const alpha_client = ElCapitanClient.create(alpha_config.credentials);
-  const beta_client = ElCapitanClient.create(beta_config.credentials);
+  const alpha_client = ElCapitanClientFactory.create(alpha_config.credentials);
+  const beta_client = ElCapitanClientFactory.create(beta_config.credentials);
   const alpha_worker_id = `test-${randomUUID()}`;
   const beta_worker_id = `test-${randomUUID()}`;
   const retireWorker = () => assert.fail('Unexpected retirement');
+  const no_drain_limit = new AbortController().signal;
+  const [alpha_subscription] = MappingSubscriptions.list(alpha_mapping);
+  const [beta_subscription] = MappingSubscriptions.list(beta_mapping);
+  assert.ok(alpha_subscription && beta_subscription);
   const first_handler = new AgentRunTaskHandler(
-    alpha_mapping, alpha_worker_id, mapping_service, alpha_client.tasks, repositories.run_service, execution, retireWorker,
+    alpha_mapping, alpha_subscription, alpha_worker_id, mapping_service, alpha_client.tasks, repositories.run_service, execution,
+    no_drain_limit, retireWorker,
   );
   const commit_handler = new AgentRunTaskHandler(
-    beta_mapping, beta_worker_id, mapping_service, beta_client.tasks, repositories.run_service, execution, retireWorker,
+    beta_mapping, beta_subscription, beta_worker_id, mapping_service, beta_client.tasks, repositories.run_service, execution,
+    no_drain_limit, retireWorker,
   );
-  const first_worker = WorkflowWorker.create({
+  const first_worker = ElCapitanWorker.create({
     ...alpha_config.credentials,
     worker_id: alpha_worker_id,
     broker_url: alpha_mapping.broker_url,
     shutdown_drain_ms: 30,
-    handlers: [{
-      definition: AgentRunTaskDefinition.reference,
-      expected_content_hash: alpha_config.content_hash,
-      handler: first_handler.handle.bind(first_handler),
-    }],
+    handlers: [first_handler],
   });
-  const commit_worker = WorkflowWorker.create({
+  const commit_worker = ElCapitanWorker.create({
     ...beta_config.credentials,
     worker_id: beta_worker_id,
     broker_url: beta_mapping.broker_url,
     shutdown_drain_ms: 30,
     handlers: [{
-      definition: AgentRunTaskDefinition.reference,
-      expected_content_hash: beta_config.content_hash,
-      handler: async (task, signal) => {
-        const outcome = await commit_handler.handle(task, signal);
+      definition: commit_handler.definition,
+      expected_content_hash: commit_handler.expected_content_hash,
+      async execute(task, signal) {
+        const outcome = await commit_handler.execute(task, signal);
         committed.resolve();
         await release_ack.promise;
         return outcome;
@@ -509,10 +512,10 @@ test('engine success without a committed result fails the standalone run once', 
   );
   const app_config = Config.parse(env);
   const local = new RunDependencies(database, new ControlPlaneDependencies(database));
-  const client = ElCapitanClient.create(config.credentials);
+  const client = ElCapitanClientFactory.create(config.credentials);
   const worker_id = `test-${randomUUID()}`;
   const shutdown = new AbortController();
-  const worker = WorkflowWorker.create({
+  const worker = ElCapitanWorker.create({
     ...config.credentials,
     worker_id,
     broker_url: config.broker_url,
@@ -520,7 +523,7 @@ test('engine success without a committed result fails the standalone run once', 
     handlers: [{
       definition: AgentRunTaskDefinition.reference,
       expected_content_hash: config.content_hash,
-      handler: async (task, signal) => {
+      async execute(task, signal) {
         const input = run_task_input.parse(task.input);
         assert.equal(input.kind, 'agent');
         const { kind: _kind, ...create } = input;

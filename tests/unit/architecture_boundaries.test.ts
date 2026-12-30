@@ -130,15 +130,15 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
     ['src/lib/decorators/transaction_decorators.ts', "import type { NodePgDatabase } from 'drizzle-orm/node-postgres';"],
     ['src/runtime/runtime.schemas.ts', "import { run_task_input } from '../run/run.schemas.js';"],
     ['src/runtime/runtime_error.ts', "import type { RunError } from '../run/run.types.js';"],
-    ['src/run/run_executor.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/run/run_executor.ts', "import { ElCapitanWorker } from 'el-capitan-sdk';"],
     ['src/run/run_executor.ts', "import type { RuntimeRegistry } from '../runtime/runtime_registry.js';"],
     ['src/run/run_service.ts', "import { Database } from '../platform/database/database.js';"],
     ['src/agent/agent_graph.ts', "import type { agents } from './repositories/agent.schema.js';"],
     ['src/web-server/agent/agent.controller.ts', "import { AgentService } from '../../agent/agent_service.js';"],
     ['src/platform/lifecycle/process_lifecycle.ts', "import { ElCapitanConfig } from '../../el_capitan/el_capitan.schemas.js';"],
     ['src/worker/worker_supervisor.ts', "import { ElCapitanTenantWorker } from '../el_capitan/adapters/el_capitan_tenant_worker.js';"],
-    ['src/worker/worker_supervisor.ts', "import type { WorkflowWorker } from 'el-capitan-sdk';"],
-    ['src/bootstrap/worker_bootstrap.ts', "import { WorkflowWorker } from 'el-capitan-sdk';"],
+    ['src/worker/worker_supervisor.ts', "import type { ElCapitanWorker } from 'el-capitan-sdk';"],
+    ['src/bootstrap/worker_bootstrap.ts', "import { ElCapitanWorker } from 'el-capitan-sdk';"],
     ['src/runtime/runtime_execution_control.ts', "import type { Runner } from '@openai/agents';"],
     ['src/run/run_attempt_invocation_recorder.ts', "import type { OpenAiExecution } from '../runtime/adapters/openai_execution.js';"],
     [
@@ -161,7 +161,7 @@ test('architecture import checks distinguish contracts, schemas and concrete dep
       'src/tenant_provisioning/tenant_provisioning_service.ts',
       "import type { ElCapitanProvisioningService } from '../el_capitan/el_capitan_provisioning_service.js';",
     ],
-    ['src/coordinator/coordinator.ts', "import { ElCapitanClient } from '../el_capitan/adapters/el_capitan_client.js';"],
+    ['src/coordinator/coordinator.ts', "import { ElCapitanClientFactory } from '../el_capitan/adapters/el_capitan_client_factory.js';"],
     ['src/mcp_server/mcp_server_service.ts', "import type { McpDiscovery } from './adapters/mcp_discovery.js';"],
   ];
   for (const [source, contents] of cases) {

@@ -4,11 +4,12 @@ import { test } from 'node:test';
 
 import { SpanStatusCode, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter } from '@opentelemetry/sdk-trace';
-import { APIError, WorkflowClient } from 'el-capitan-sdk';
+import { APIError, ElCapitanClient } from 'el-capitan-sdk';
 import type { WorkerTask } from 'el-capitan-sdk';
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
+import { MappingSubscriptions } from '../../src/el_capitan/mapping_subscriptions.js';
 import { logger, Logging } from '../../src/platform/logging/logger.js';
 import { Tracing } from '../../src/platform/tracing/tracing.js';
 import { createMapping, MappingSource } from '../support/mappings.js';
@@ -26,7 +27,7 @@ test('worker execution finishes correlated spans on success, failure, and cancel
   const result = { run_id, output: 'private-output-marker' };
   const failure = new APIError(503, 'upstream_unavailable', { attempts: 1, outcome_unknown: false });
   failure.message = 'private-error-message-marker';
-  const client = WorkflowClient.create({ endpoint: 'http://127.0.0.1:1', api_key: 'private-key-marker' });
+  const client = ElCapitanClient.create({ endpoint: 'http://127.0.0.1:1', api_key: 'private-key-marker' });
   let fail = false;
   const task: WorkerTask = {
     task_id: 'test-task',
@@ -48,8 +49,11 @@ test('worker execution finishes correlated spans on success, failure, and cancel
   const mapping = createMapping(tenant_id, { definition_version_id: task.definition_version_id });
   const mapping_source = new MappingSource();
   mapping_source.set(mapping);
+  const [subscription] = MappingSubscriptions.list(mapping);
+  assert.ok(subscription);
   const handler = new AgentRunTaskHandler(
     mapping,
+    subscription,
     'test-worker',
     mapping_source,
     client.tasks,
@@ -64,15 +68,16 @@ test('worker execution finishes correlated spans on success, failure, and cancel
         return result;
       },
     },
+    new AbortController().signal,
     () => assert.fail('Unexpected retirement'),
   );
 
-  assert.deepEqual(await handler.handle(task, signal.signal), { kind: 'success', output: result });
+  assert.deepEqual(await handler.execute(task, signal.signal), { kind: 'success', output: result });
   fail = true;
-  await assert.rejects(handler.handle(task, signal.signal), (error) => error === failure);
+  await assert.rejects(handler.execute(task, signal.signal), (error) => error === failure);
   const stopped = new Error('private-cancellation-marker');
   signal.abort(stopped);
-  await assert.rejects(handler.handle(task, signal.signal), (error) => error === stopped);
+  await assert.rejects(handler.execute(task, signal.signal), (error) => error === stopped);
 
   const spans = exporter.getFinishedSpans();
   assert.deepEqual(spans.map((span) => [span.name, span.status.code]), [

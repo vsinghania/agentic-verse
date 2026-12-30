@@ -16,6 +16,7 @@ import type { TaskObservation } from '../../src/coordinator/task_gateway_interfa
 import { TaskGatewayDirectory } from '../../src/coordinator/task_gateway_directory.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
 import { AgentRunTaskHandler } from '../../src/el_capitan/adapters/agent_run_task_handler.js';
+import { MappingSubscriptions } from '../../src/el_capitan/mapping_subscriptions.js';
 import { runs } from '../../src/run/repositories/run.schema.js';
 import { RunExecutor } from '../../src/run/run_executor.js';
 import { sessions } from '../../src/session/repositories/session.schema.js';
@@ -56,19 +57,23 @@ async function setup(context: TestContext, beforeResult?: ConstructorParameters<
       };
     },
   } as unknown as TaskClientInterface;
+  const [subscription] = MappingSubscriptions.list(mapping);
+  assert.ok(subscription);
   const handler = new AgentRunTaskHandler(
     mapping,
+    subscription,
     'suspension-worker',
     mapping_service,
     tasks,
     services.run_service,
     new RunExecutor(services.run_attempt_service, runtime.registry),
+    new AbortController().signal,
     () => assert.fail('Suspension retired the worker'),
   );
 
   /** Delivers one engine task to the worker, as a new attempt of the task. */
   function deliver(task_id: string, input: WorkerTask['input'], fencing_token = 1n) {
-    return handler.handle({
+    return handler.execute({
       definition: AgentRunTaskDefinition.reference,
       definition_version_id: mapping.definition_version_id,
       task_id,

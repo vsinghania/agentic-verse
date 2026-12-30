@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { WorkerAuthenticationError, WorkflowSdkError, WorkflowWorker } from 'el-capitan-sdk';
+import { ElCapitanSdkError, ElCapitanWorker, WorkerAuthenticationError } from 'el-capitan-sdk';
 import type { WorkerTask } from 'el-capitan-sdk';
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
@@ -92,7 +92,7 @@ test('only v1 is verified and registered without a session definition', async (c
 test('the SDK worker gets the setting unchanged and one handler for each pinned definition', async (context) => {
   const { shutdown, retirement, createWorker } = await setup(context);
   const created: unknown[] = [];
-  context.mock.method(WorkflowWorker, 'create', (options: Parameters<typeof WorkflowWorker.create>[0]) => {
+  context.mock.method(ElCapitanWorker, 'create', (options: Parameters<typeof ElCapitanWorker.create>[0]) => {
     assert.equal(Object.hasOwn(options, 'concurrency'), false);
     created.push({
       slots: options.concurrency_per_subscription,
@@ -153,13 +153,13 @@ test('shutdown during registration completes normally through the SDK worker', a
 
 test('an unexpected SDK failure stays a defect, even during shutdown', async (context) => {
   const failures = [
-    new WorkflowSdkError('The worker assignment lifecycle failed'),
+    new ElCapitanSdkError('The worker assignment lifecycle failed'),
     // Cancellation of some other operation is not this shutdown.
     new DOMException('Unrelated operation was aborted', 'AbortError'),
   ];
   for (const failure of failures) {
     const { shutdown, retirement, createWorker } = await setup(context);
-    const run = context.mock.method(WorkflowWorker.prototype, 'run', async () => {
+    const run = context.mock.method(ElCapitanWorker.prototype, 'run', async () => {
       shutdown.abort();
       throw failure;
     });
@@ -170,7 +170,7 @@ test('an unexpected SDK failure stays a defect, even during shutdown', async (co
 
 test('a rejected key, definition or setting affects only its own tenant', async (context) => {
   const { engine, shutdown, retirement, createWorker } = await setup(context);
-  const run = context.mock.method(WorkflowWorker.prototype, 'run', async () => { throw new WorkerAuthenticationError(); });
+  const run = context.mock.method(ElCapitanWorker.prototype, 'run', async () => { throw new WorkerAuthenticationError(); });
   await assert.rejects(createWorker().run(shutdown.signal, retirement.signal), isUnavailable('authentication_rejected'));
   run.mock.restore();
 
@@ -195,7 +195,7 @@ test('retirement lets assigned work finish and only process shutdown limits it',
   const intake: AbortSignal[] = [];
   const outcomes: Promise<unknown>[] = [];
   // Stands in for the SDK's intake loop. The real transport suite covers delivery, leases and settlement.
-  context.mock.method(WorkflowWorker, 'create', (options: Parameters<typeof WorkflowWorker.create>[0]) => ({
+  context.mock.method(ElCapitanWorker, 'create', (options: Parameters<typeof ElCapitanWorker.create>[0]) => ({
     async run(intake_signal: AbortSignal) {
       intake.push(intake_signal);
       const task = {
@@ -206,7 +206,7 @@ test('retirement lets assigned work finish and only process shutdown limits it',
         fencing_token: 1n,
         input: { kind: 'existing_run', run_id: randomUUID() },
       } as unknown as WorkerTask;
-      const outcome = options.handlers[0]?.handler(task, new AbortController().signal);
+      const outcome = options.handlers[0]?.execute(task, new AbortController().signal);
       outcomes.push(Promise.resolve(outcome));
       await Promise.allSettled(outcomes);
     },

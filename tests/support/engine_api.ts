@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { TestContext } from 'node:test';
 
-import { WorkflowClient } from 'el-capitan-sdk';
+import { ElCapitanClient } from 'el-capitan-sdk';
 import type { RegisterTaskDefinitionRequest } from 'el-capitan-sdk';
 
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
@@ -71,8 +71,8 @@ export class EngineApi {
     return urls;
   }
 
-  get client(): WorkflowClient {
-    return WorkflowClient.create({ endpoint: this.endpoint, api_key: 'fixture-key' });
+  get client(): ElCapitanClient {
+    return ElCapitanClient.create({ endpoint: this.endpoint, api_key: 'fixture-key' });
   }
 
   createMapping(tenant_id: string, overrides: Partial<ElCapitanMapping> = {}): ElCapitanMapping {

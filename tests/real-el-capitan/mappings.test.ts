@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { CoordinatorBootstrap } from '../../src/bootstrap/coordinator_bootstrap.js';
 import { WorkerBootstrap } from '../../src/bootstrap/worker_bootstrap.js';
 import { AgentRunTaskDefinition } from '../../src/el_capitan/adapters/agent_run_task_definition.js';
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { ElCapitanInput } from '../../src/el_capitan/el_capitan.schemas.js';
 import { Config } from '../../src/platform/config/config.js';
 import { setupControlPlane } from '../support/control_plane.js';
@@ -31,7 +31,7 @@ test('running roles follow mappings that are added, disabled, enabled and rotate
   const mapping_service = createMappingService(database, env);
   const alpha = await provision('customer', 'Alpha');
   const beta = await provision('customer', 'Beta');
-  const alpha_client = ElCapitanClient.create(alpha_settings.credentials);
+  const alpha_client = ElCapitanClientFactory.create(alpha_settings.credentials);
   const signal = new AbortController().signal;
 
   const owner_started = createGate();
@@ -152,7 +152,7 @@ test('a task claimed after its mapping is disabled keeps its only attempt', { ti
   const app_config = Config.parse({ ...env, SHUTDOWN_TIMEOUT_MS: '1500', TENANT_MAPPING_REFRESH_MS: '60000' });
   const mapping_service = createMappingService(database, env);
   const tenant = await provision('customer', 'Alpha');
-  const client = ElCapitanClient.create(settings.credentials);
+  const client = ElCapitanClientFactory.create(settings.credentials);
   const signal = new AbortController().signal;
   const [mapping] = await mapping_service.importMappings([{ ...settings, tenant_id: tenant.tenant_id, concurrency_per_subscription: 1 }], signal);
   assert.ok(mapping);

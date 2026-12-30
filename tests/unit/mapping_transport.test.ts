@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { ConfigurationError } from 'el-capitan-sdk';
 
-import { ElCapitanClient } from '../../src/el_capitan/adapters/el_capitan_client.js';
+import { ElCapitanClientFactory } from '../../src/el_capitan/adapters/el_capitan_client_factory.js';
 import { ElCapitanInput } from '../../src/el_capitan/el_capitan.schemas.js';
 import { MappingTransport } from '../../src/el_capitan/mapping_transport.js';
 import { InvalidConfigurationError } from '../../src/platform/config/config.js';
@@ -104,17 +104,17 @@ test('the SDK gets its plaintext exception only for the Compose endpoint and onl
   for (const endpoint of [COMPOSE_ENDPOINT, `${COMPOSE_ENDPOINT}/`]) {
     const credentials = { endpoint, api_key };
     assert.deepEqual(open.resolveAccess(credentials), { ...credentials, insecure_http_origin: COMPOSE_ENDPOINT });
-    ElCapitanClient.create(open.resolveAccess(credentials));
+    ElCapitanClientFactory.create(open.resolveAccess(credentials));
     assert.deepEqual(closed.resolveAccess(credentials), credentials);
-    assert.throws(() => ElCapitanClient.create(closed.resolveAccess(credentials)), ConfigurationError);
+    assert.throws(() => ElCapitanClientFactory.create(closed.resolveAccess(credentials)), ConfigurationError);
   }
   for (const endpoint of [REMOTE_ENDPOINT, 'http://127.0.0.1:8080', 'https://el-capitan:8080']) {
     const credentials = { endpoint, api_key };
     assert.deepEqual(open.resolveAccess(credentials), credentials);
-    ElCapitanClient.create(open.resolveAccess(credentials));
+    ElCapitanClientFactory.create(open.resolveAccess(credentials));
   }
   const other = { endpoint: 'http://engine.example:8080', api_key };
-  assert.throws(() => ElCapitanClient.create(open.resolveAccess(other)), ConfigurationError);
+  assert.throws(() => ElCapitanClientFactory.create(open.resolveAccess(other)), ConfigurationError);
 });
 
 test('definition setup applies the same opt-in', () => {

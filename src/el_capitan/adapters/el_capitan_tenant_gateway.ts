@@ -1,12 +1,12 @@
 import { APIError } from 'el-capitan-sdk';
-import type { CurrentTenant, WorkflowClient } from 'el-capitan-sdk';
+import type { CurrentTenant, ElCapitanClient } from 'el-capitan-sdk';
 
 import type { DefinitionPins, ElCapitanCredentials } from '../el_capitan.types.js';
 import type { ElCapitanTenantGateway } from '../el_capitan_provisioning_interface.js';
 import type { MappingTransport } from '../mapping_transport.js';
 import { MappingUnavailableError } from '../mapping_unavailable_error.js';
 import { AgentRunTaskDefinition } from './agent_run_task_definition.js';
-import { ElCapitanClient } from './el_capitan_client.js';
+import { ElCapitanClientFactory } from './el_capitan_client_factory.js';
 import { ElCapitanMappingVerifier } from './el_capitan_mapping_verifier.js';
 
 /** Reaches the engine through the SDK, which bounds each request and follows no redirect with the tenant's key. */
@@ -39,8 +39,8 @@ export class HttpElCapitanTenantGateway implements ElCapitanTenantGateway {
     }
   }
 
-  private createClient(credentials: ElCapitanCredentials): WorkflowClient {
-    return ElCapitanClient.create(this.mapping_transport.resolveAccess(credentials));
+  private createClient(credentials: ElCapitanCredentials): ElCapitanClient {
+    return ElCapitanClientFactory.create(this.mapping_transport.resolveAccess(credentials));
   }
 
   private async readCurrentTenant(credentials: ElCapitanCredentials, signal: AbortSignal): Promise<CurrentTenant> {

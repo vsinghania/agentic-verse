@@ -11,7 +11,7 @@ import type { ElCapitanMappingSettings } from '../el_capitan.types.js';
 import { MappingUnavailableError } from '../mapping_unavailable_error.js';
 import { SessionAdmissionSuspension } from './session_admission_suspension.js';
 
-type AssignedDefinition = Pick<WorkerTask, 'definition' | 'definition_version_id'>;
+export type AssignedDefinition = Pick<WorkerTask, 'definition' | 'definition_version_id'>;
 
 export class AgentRunTaskDefinition {
   static readonly reference = { scope: 'tenant', name: 'agenticverse.execute', version: 1n } as const satisfies DefinitionReference;

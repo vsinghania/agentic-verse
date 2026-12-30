@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { WorkflowWorker } from 'el-capitan-sdk';
+import { ElCapitanWorker } from 'el-capitan-sdk';
 
 import { ElCapitanGatewayFactory } from '../../src/el_capitan/adapters/el_capitan_gateway_factory.js';
 import { ElCapitanMappingVerifier } from '../../src/el_capitan/adapters/el_capitan_mapping_verifier.js';
@@ -52,9 +52,9 @@ async function setup(context: TestContext, allow_local_compose: boolean) {
 
 test('every SDK client and worker reaches the Compose engine when the deployment opts in', async (context) => {
   const { operations, requested } = await setup(context, true);
-  const createWorker = WorkflowWorker.create.bind(WorkflowWorker);
+  const createWorker = ElCapitanWorker.create.bind(ElCapitanWorker);
   const origins: unknown[] = [];
-  context.mock.method(WorkflowWorker, 'create', (options: Parameters<typeof WorkflowWorker.create>[0]) => {
+  context.mock.method(ElCapitanWorker, 'create', (options: Parameters<typeof ElCapitanWorker.create>[0]) => {
     // The SDK validates the options. Only the broker connection is left out.
     createWorker(options);
     origins.push(options.insecure_http_origin);
