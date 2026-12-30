@@ -61,5 +61,10 @@
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",
     "yaml": "2.9.1"
+  },
+  "overrides": {
+    "@openai/agents-core": {
+      "tar": "8.2.3"
+    }
   }
 }
