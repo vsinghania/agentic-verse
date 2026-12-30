@@ -37,7 +37,7 @@
     "@opentelemetry/context-async-hooks": "2.12.2",
     "@opentelemetry/core": "2.12.2",
     "@opentelemetry/exporter-trace-otlp-http": "0.223.3",
-    "@opentelemetry/resources": "2.12.2",
+    "@opentelemetry/resources": "3.2.0",
     "@opentelemetry/sdk-trace": "2.12.2",
     "ajv": "8.20.0",
     "dotenv": "^18.0.10",
