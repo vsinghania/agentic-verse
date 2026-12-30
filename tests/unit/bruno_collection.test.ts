@@ -30,7 +30,7 @@ const SERVICE_STATUSES = new Set([403, 404, 409]);
 const SERVICE_REFUSALS = new Set([
   'Tests/MCP Lifecycle/Reject invalid origin', 'Tests/MCP Lifecycle/Reject server at disabled origin',
   'Tests/MCP Lifecycle/Reject unsupported key opt-in', 'Tests/API Key Lifecycle/Reject past expiry',
-  'Tests/API Key Lifecycle/Reject revoked key',
+  'Tests/API Key Lifecycle/Reject revoked key', 'Tests/Tenant Lifecycle/Reject endpoint outside allowlist',
 ]);
 
 // The compiler reports a field that is added to a contract, and the test then reports the missing example.
@@ -282,7 +282,7 @@ function render(request: BrunoRequest, template: string): string {
 }
 
 function sampleValue(name: string): string {
-  if (name.endsWith('_ENDPOINT')) {
+  if (name.endsWith('Endpoint')) {
     return 'http://el-capitan:8080';
   }
   if (name.endsWith('_ORIGIN')) {

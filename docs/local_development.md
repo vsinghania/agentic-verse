@@ -38,6 +38,7 @@ Run `npm run build` followed by `npm start` for the compiled entrypoint. The API
 | `DB_QUERY_TIMEOUT_MS` | `1000` | Readiness client wait and PostgreSQL statement limit from 1 to 10000 ms. |
 | `TENANT_MAPPING_REFRESH_MS` | `5000` | How often the coordinator and worker reread the [tenant mappings](tenant_mappings.md), from 100 to 60000 ms. |
 | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Empty | API only. Up to 16 El Capitan base URLs, separated by commas, that [provisioning](tenant_administration.md#provision-a-tenant) and [credential refresh](tenant_mappings.md#rotate-or-refresh-credentials) may use. Both are off over HTTP while empty. |
+| `EL_CAPITAN_ENDPOINT` | Unset | El Capitan base URL that [provisioning](tenant_administration.md#default-endpoint) uses if the request names none. It must also be in `EL_CAPITAN_ALLOWED_ENDPOINTS`. `npm run el-capitan:provision` reads it too. |
 | `ALLOW_INSECURE_LOCAL_COMPOSE_TRANSPORT` | `false` | Permits plain HTTP and AMQP to El Capitan's two names on the [local Compose network](local_deployment.md#plain-http-and-amqp). Refused in production. Host processes do not need it. |
 | `MCP_ALLOW_LOOPBACK` | `false` | Permits approved literal loopback MCP origins. Always off in production. |
 | `MCP_DISCOVERY_TIMEOUT_MS` | `5000` | MCP discovery deadline from 100 to 10000 ms. |

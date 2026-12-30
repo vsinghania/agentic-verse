@@ -23,7 +23,7 @@ request:
 
 docs:
   content: |-
-    Needs `OPERATOR_API_KEY` and an El Capitan tenant that was never connected. `TEST_EL_CAPITAN_API_KEY` is its first API key and `TEST_NEW_EL_CAPITAN_API_KEY` its replacement. Issue both with `can_read_broker_credentials`.
+    Needs `OPERATOR_API_KEY`, an API with `EL_CAPITAN_ENDPOINT` and a tenant of that engine that was never connected. `TEST_EL_CAPITAN_API_KEY` is its first API key and `TEST_NEW_EL_CAPITAN_API_KEY` its replacement. Issue both with `can_read_broker_credentials`.
     An El Capitan tenant can be connected once, so another run of this scenario needs a new one.
     Requests tagged `execution` also need a coordinator, a worker and the scripted model.
   type: text/markdown

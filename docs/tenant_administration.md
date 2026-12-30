@@ -39,6 +39,7 @@ One request creates the AgenticVerse tenant, its first API key, both execute def
    | --- | --- |
    | `CREDENTIAL_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY_ID` | The same values as the coordinator and worker |
    | `EL_CAPITAN_ALLOWED_ENDPOINTS` | Up to 16 El Capitan base URLs, separated by commas. Provisioning and [`rotate`](tenant_mappings.md#rotate-or-refresh-credentials) over HTTP send an El Capitan key only to one of these, and return 503 while it is empty |
+   | `EL_CAPITAN_ENDPOINT` | Optional. The [default endpoint](#default-endpoint) for provisioning, which must also be in the list |
 
 3. Create the El Capitan tenant with its [administration API](https://github.com/vsinghania/el-capitan/blob/v0.7.0/api/administration-v1.md#provision-a-tenant) and set `initial_api_key_can_read_broker_credentials` to `true`. You need only `api_key.key` from the response. AgenticVerse never needs El Capitan operator or broker administrator credentials.
 
@@ -56,11 +57,8 @@ Content-Type: application/json
 ```json
 {
   "name": "Acme",
-  "initial_api_key": {"label": "Backend"},
   "el_capitan": {
-    "endpoint": "https://engine.example",
-    "api_key": "<El Capitan api_key.key>",
-    "concurrency_per_subscription": 1
+    "api_key": "<El Capitan api_key.key>"
   }
 }
 ```
@@ -70,13 +68,22 @@ Content-Type: application/json
 | `Idempotency-Key` | Required, 1 to 128 visible ASCII characters. Choose it once per tenant and store it before you send the request |
 | `name` | 1 to 120 characters. Names can repeat |
 | `initial_api_key.label` | Optional. The default is `Initial key` |
-| `el_capitan.endpoint` | One of `EL_CAPITAN_ALLOWED_ENDPOINTS` |
+| `el_capitan.endpoint` | Optional. The default is `EL_CAPITAN_ENDPOINT`. Without either, the request returns 400 |
 | `el_capitan.api_key` | A key of the El Capitan tenant with `can_read_broker_credentials` |
 | `el_capitan.concurrency_per_subscription` | Optional, 1 to 8. The default is 1. Both definitions are registered, so the tenant uses twice this number of [slots](tenant_mappings.md#capacity) |
 
 The API asks El Capitan which tenant owns the key, then reads that tenant's current broker URL with the same key. The mapping stores both. `tenant_id` and `broker_url` are not accepted, so **check `target_tenant_id` in the response**: a valid key of the wrong El Capitan tenant connects that tenant.
 
 The broker address comes from `WORKER_BROKER_URL` in El Capitan and must be reachable from the AgenticVerse workers. It must use AMQPS, except at loopback or in a [local Compose deployment](local_deployment.md#plain-http-and-amqp).
+
+### Default endpoint
+
+`EL_CAPITAN_ENDPOINT` serves requests that name no endpoint. A deployment with several engines sends `el_capitan.endpoint` for the others. Wherever the endpoint comes from, it must be in `EL_CAPITAN_ALLOWED_ENDPOINTS` and use HTTPS, except at loopback or in a [local Compose deployment](local_deployment.md#plain-http-and-amqp).
+
+The mapping stores the endpoint that was used, so a new default applies to new tenants only. The `Idempotency-Key` covers that endpoint too:
+
+- Naming the default, written as in `EL_CAPITAN_ENDPOINT`, and leaving it out are the same request.
+- If the default changes before you repeat a request without an endpoint, the repeat returns 409, or 400 if the default was removed. Name the original endpoint to continue.
 
 ### Response
 
@@ -112,8 +119,8 @@ After a timeout, a lost response or a 5xx, repeat the **same request with the sa
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | 200 | The tenant was already complete. `api_key.key` is absent | If you never received the key, [replace it](#recover-from-a-lost-response) |
-| 400 | Invalid field or endpoint not allowed. Nothing was created | Correct the request |
-| 409 | The `Idempotency-Key` belongs to a different request, or the deployment's encryption key has changed since | Send the original request, or use a new key for a new tenant |
+| 400 | Invalid field, no endpoint, or endpoint not allowed. Nothing was created | Correct the request, or `EL_CAPITAN_ENDPOINT` if the request names no endpoint |
+| 409 | The `Idempotency-Key` belongs to a different request, or the deployment's encryption key or [default endpoint](#default-endpoint) has changed since | Send the original request, or use a new key for a new tenant |
 | 409 | El Capitan rejected the API key, or the key cannot read broker credentials | Issue a key with `can_read_broker_credentials` and send it with a **new** `Idempotency-Key` |
 | 409 | The El Capitan tenant, API key or broker user is already mapped, or there are not enough [slots](tenant_mappings.md#limits) | Free the resource and repeat, or correct the values and use a new key |
 | 503 | El Capitan is unreachable or older than v0.7.0, its tenant is suspended, or a required setting is missing | Fix the cause and repeat |

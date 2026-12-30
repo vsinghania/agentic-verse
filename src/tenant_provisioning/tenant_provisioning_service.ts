@@ -1,5 +1,5 @@
 import type { CredentialCipher } from '../credential/credential_cipher.js';
-import type { ElCapitanMappingSettings, ElCapitanMappingView } from '../el_capitan/el_capitan.types.js';
+import type { ElCapitanConnection, ElCapitanMappingSettings, ElCapitanMappingView } from '../el_capitan/el_capitan.types.js';
 import type { ElCapitanMappingServiceInterface } from '../el_capitan/el_capitan_mapping_service_interface.js';
 import type { ElCapitanProvisioningInterface } from '../el_capitan/el_capitan_provisioning_interface.js';
 import { ConflictError, ServiceUnavailableError } from '../lib/app_error.js';
@@ -33,14 +33,15 @@ export class TenantProvisioningService implements TenantProvisioningServiceInter
   ) {}
 
   async provisionTenant(input: TenantProvisioningInput, idempotency_key: string, signal: AbortSignal) {
-    const fingerprint = this.fingerprintRequest(input);
+    const connection = this.el_capitan_provisioning.resolveConnection(input.el_capitan);
+    const fingerprint = this.fingerprintRequest(input, connection);
     const known = await this.provisioning_repository.findReservation(idempotency_key);
     if (known) {
       this.requireSameRequest(known, fingerprint);
     }
     if (!known?.initial_key_id) {
       // A resumed request is checked again, because the deployment may have stopped allowing its endpoint.
-      this.el_capitan_provisioning.requireAcceptable(input.el_capitan);
+      this.el_capitan_provisioning.requireAcceptable(connection);
     }
 
     const reservation = known ?? await this.reserveTenant(input.name, idempotency_key, fingerprint);
@@ -48,7 +49,7 @@ export class TenantProvisioningService implements TenantProvisioningServiceInter
       return { result: await this.describeCompleted(reservation.tenant_id, reservation.initial_key_id), created: false };
     }
 
-    const settings = await this.el_capitan_provisioning.prepareMapping(reservation.tenant_id, input.el_capitan, signal);
+    const settings = await this.el_capitan_provisioning.prepareMapping(reservation.tenant_id, connection, signal);
     // The key is shown once, so nothing is committed for a caller that is already gone.
     signal.throwIfAborted();
     return this.commitTenant(input, idempotency_key, settings);
@@ -126,14 +127,15 @@ export class TenantProvisioningService implements TenantProvisioningServiceInter
     return { tenant, api_key: { id: initial_key_id }, tenant_mapping };
   }
 
-  // The input includes credentials, so a plain hash of it could be tested against guesses.
-  private fingerprintRequest(input: TenantProvisioningInput): RequestFingerprint {
+  // The input includes credentials, so a plain hash of it could be tested against guesses. It covers the resolved
+  // connection, so naming the default endpoint and omitting it are the same request.
+  private fingerprintRequest(input: TenantProvisioningInput, connection: ElCapitanConnection): RequestFingerprint {
     if (!this.cipher) {
       throw new ServiceUnavailableError('Credential encryption is not configured');
     }
-    const { name, initial_api_key, el_capitan } = input;
+    const { name, initial_api_key } = input;
     return this.cipher.fingerprint(
-      JsonData.canonical({ name, initial_api_key: { ...initial_api_key }, el_capitan: { ...el_capitan } }),
+      JsonData.canonical({ name, initial_api_key: { ...initial_api_key }, el_capitan: { ...connection } }),
       FINGERPRINT_PURPOSE,
     );
   }

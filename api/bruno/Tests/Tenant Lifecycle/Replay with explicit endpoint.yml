@@ -1,0 +1,51 @@
+info:
+  name: Replay with explicit endpoint
+  type: http
+  seq: 29
+
+http:
+  method: POST
+  url: "{{baseUrl}}/v1/admin/tenants"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Idempotency-Key
+      value: "{{tenantLifecycleFixture}}"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Tenant lifecycle",
+        "initial_api_key": {
+          "label": "Initial key"
+        },
+        "el_capitan": {
+          "endpoint": "{{tenantLifecycleEndpoint}}",
+          "api_key": "{{process.env.TEST_EL_CAPITAN_API_KEY}}",
+          "concurrency_per_subscription": 1
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const body = res.getBody();
+
+        test("Naming the default endpoint is the same request", function () {
+          expect(body.tenant.id).to.equal(bru.getVar("tenantLifecycleId"));
+          expect(body.api_key.id).to.equal(bru.getVar("tenantLifecycleKeyId"));
+          expect(body.api_key).to.not.have.property("key");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+
+settings:
+  encodeUrl: true
+  timeout: 30000
+  followRedirects: false
+  maxRedirects: 0
+  forwardAuthorizationHeader: false

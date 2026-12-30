@@ -77,6 +77,8 @@ test('no other plaintext address is accepted, with or without the opt-in', () =>
   for (const endpoint of endpoints) {
     assert.throws(() => parse(endpoint, REMOTE_BROKER), { message: 'Invalid mapping input: credentials.endpoint' }, endpoint);
   }
+  // The default endpoint comes from configuration, which does not know these rules.
+  assert.throws(() => new MappingTransport(true).requireEndpointAllowed('http://engine.example:8080'), { message: /must use HTTPS/ });
 
   const broker_hosts = [
     'el-capitan-rabbitmq',

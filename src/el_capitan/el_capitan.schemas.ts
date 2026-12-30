@@ -4,7 +4,7 @@ import { ValidationError } from '../lib/app_error.js';
 import type { JsonValue } from '../lib/json.types.js';
 import { Config, InvalidConfigurationError } from '../platform/config/config.js';
 import type {
-  ElCapitanConnection, ElCapitanMappingSettings, EngineAccess, MappingCredentialsInput, MappingUpdateInput,
+  ElCapitanConnectionInput, ElCapitanMappingSettings, EngineAccess, MappingCredentialsInput, MappingUpdateInput,
 } from './el_capitan.types.js';
 import { MappingTransport } from './mapping_transport.js';
 
@@ -40,10 +40,10 @@ const el_capitan_tenant_id = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127
 export const supplied_api_key = z.string().regex(/^[!-~]{1,256}$/);
 
 export const el_capitan_connection = z.strictObject({
-  endpoint,
+  endpoint: endpoint.optional(),
   api_key: supplied_api_key,
   concurrency_per_subscription: concurrency_per_subscription.default(1),
-}) satisfies z.ZodType<ElCapitanConnection>;
+}) satisfies z.ZodType<ElCapitanConnectionInput>;
 
 const mapping_settings = z.strictObject({
   session_definition,

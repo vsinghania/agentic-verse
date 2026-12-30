@@ -40,6 +40,10 @@ export class MappingTransport {
 
   /** For a request that is sent before the broker address is known. */
   requireEndpointAllowed(endpoint: string): void {
+    // The request schema refuses these too, but the deployment's default endpoint does not pass it.
+    if (!MappingTransport.isKnownEndpoint(new URL(endpoint))) {
+      throw new ValidationError('A remote El Capitan endpoint must use HTTPS');
+    }
     if (!this.isEndpointAllowed(endpoint)) {
       throw this.composeRefusal();
     }

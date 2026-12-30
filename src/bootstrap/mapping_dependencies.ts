@@ -40,6 +40,7 @@ export class MappingDependencies {
       tenant_gateway,
       this.mapping_service,
       endpoint_policy,
+      app_config.el_capitan.default_endpoint,
     );
   }
 }

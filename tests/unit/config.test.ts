@@ -59,6 +59,7 @@ test('reports invalid field names without exposing their values', () => {
     SHUTDOWN_TIMEOUT_MS: '60001',
     TENANT_MAPPING_REFRESH_MS: '99',
     EL_CAPITAN_ALLOWED_ENDPOINTS: 'https://engine.example,https://operator:secret@engine.example,ftp://engine.example',
+    EL_CAPITAN_ENDPOINT: 'https://operator:secret@engine.example',
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://test-secret@localhost/v1/traces',
   })) {
     assert.throws(
@@ -103,6 +104,10 @@ test('lists the engines that tenants may be connected to', () => {
   const endpoints = Array.from({ length: 17 }, (_value, index) => `https://engine-${index}.example`);
   assert.equal(parse(endpoints.slice(1).join(',')).length, 16);
   assert.throws(() => parse(endpoints.join(',')), { fields: ['EL_CAPITAN_ALLOWED_ENDPOINTS'] });
+
+  const parseDefault = (env: NodeJS.ProcessEnv) => Config.parse({ DATABASE_URL, ...env }).el_capitan.default_endpoint;
+  assert.equal(parseDefault({}), undefined);
+  assert.equal(parseDefault({ EL_CAPITAN_ENDPOINT: 'https://one.example' }), 'https://one.example');
 });
 
 test('the local Compose transport is off by default and refused in production', () => {

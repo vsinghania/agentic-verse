@@ -20,7 +20,6 @@ http:
           "label": "Initial key"
         },
         "el_capitan": {
-          "endpoint": "{{process.env.TEST_EL_CAPITAN_ENDPOINT}}",
           "api_key": "{{process.env.TEST_EL_CAPITAN_API_KEY}}",
           "concurrency_per_subscription": 1
         }
@@ -40,6 +39,7 @@ runtime:
           "tenantLifecycleKeyCursor",
           "tenantLifecycleRevision",
           "tenantLifecycleOldRevision",
+          "tenantLifecycleEndpoint",
           "tenantLifecycleFirstRunId",
           "tenantLifecycleSecondRunId",
           "tenantLifecycleThirdRunId",
