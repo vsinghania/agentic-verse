@@ -13,7 +13,7 @@ npm run dev
 
 `make env` creates `.env` with a new encryption key and keeps an existing file. `make infra-up` waits for the PostgreSQL health check. Change `POSTGRES_PORT` and the port in `DATABASE_URL` together if the default port is in use. The example values are for local development.
 
-Both guides use the same database volume. `make up` replaces the PostgreSQL container with one that has no host port, and `make infra-up` publishes the port again.
+Both guides use the same PostgreSQL container, port and volume.
 
 ```sh
 curl -fsS http://127.0.0.1:3000/healthz

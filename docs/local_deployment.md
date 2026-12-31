@@ -18,7 +18,7 @@ curl -fsS http://127.0.0.1:3000/readyz
 | `make ps`, `make logs` | Shows the containers, follows the logs |
 | `make down` | Removes the containers and keeps the data |
 | `make reset` | Deletes this project's containers **and its data** after you type the project name. Without a terminal it needs `CONFIRM=agentic-verse` |
-| `make infra-up` | Starts only PostgreSQL, on a loopback port, for [development on the host](local_development.md) |
+| `make infra-up` | Starts only PostgreSQL, for [development on the host](local_development.md) |
 
 No command removes `dark-platform` or touches another project.
 
@@ -31,6 +31,7 @@ Compose reads these from `.env` or the shell. The other settings in `.env` apply
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | From `.env.example` | Stored when the volume is first created. Use only letters, digits, `-`, `.`, `_` and `~`, because they become part of a URL |
 | `CREDENTIAL_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY_ID` | Generated, `local-v1` | [Encrypts stored credentials](#the-encryption-key) |
 | `AGENTICVERSE_PORT` | `3000` | Loopback port of the API |
+| `POSTGRES_PORT` | `55439` | Loopback port of PostgreSQL |
 | `OPENAI_API_KEY` | Unset | Passed to the worker only. Real model calls can incur charges |
 | `LOG_LEVEL`, `TENANT_MAPPING_REFRESH_MS` | `info`, `5000` | As in [local development](local_development.md#configuration) |
 
@@ -55,7 +56,7 @@ printf 'CREDENTIAL_ENCRYPTION_KEY=%s\n' "$(head -c 32 /dev/urandom | base64 | tr
 
 The containers use the private database name, because `postgres` could also be another product's container on `dark-platform`.
 
-Only the API is published, on `127.0.0.1`. Other products reach it at `http://agentic-verse:3000`.
+Only the API and PostgreSQL are published, on `127.0.0.1`. Other products reach the API at `http://agentic-verse:3000`. PostgreSQL is not on `dark-platform`, but Docker Desktop lets any container reach its published port through `host.docker.internal`.
 
 The three roles run one image as a non-root user. A second image, `tools`, adds the development dependencies for migrations and operator commands.
 
@@ -104,6 +105,7 @@ A database that `npm run db:migrate` created on the host works unchanged. Both u
 | Symptom | Fix |
 | --- | --- |
 | Port 3000 is already allocated | Set `AGENTICVERSE_PORT` in `.env` |
+| Port 55439 is already allocated | Set `POSTGRES_PORT` in `.env`, and the same port in `DATABASE_URL` |
 | `all predefined address pools have been fully subnetted` | Docker has no address range left for a new network. Remove networks you no longer need |
 | `did not keep running` | The lines below it are the end of that role's log. Fix the setting they name and run `make up` again |
 | `migrate` exited with 1 | `drizzle-kit` hides the reason. See `docker compose logs postgres`. A changed `POSTGRES_PASSWORD` does not reach an existing volume |
