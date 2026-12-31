@@ -1,5 +1,5 @@
 # The complete local stack, started with `make up`. For local machines only. See docs/local_deployment.md.
-# Only the API is published, on loopback. compose.dev.yaml adds the database port for development on the host.
+# Only the API and PostgreSQL are published, on loopback.
 name: agentic-verse
 
 # Every role, the migrations and the operator commands share these.
@@ -42,6 +42,8 @@ services:
     networks:
       default:
         aliases: [agentic-verse-private-postgres]
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-55439}:5432'
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 2s

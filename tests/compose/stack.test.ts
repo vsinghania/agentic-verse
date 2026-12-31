@@ -57,8 +57,9 @@ async function setupStack(context: TestContext) {
     COMPOSE_FILE: [resolve('compose.yaml'), override_file].join(delimiter),
     CREDENTIAL_ENCRYPTION_KEY: undefined,
     OPENAI_API_KEY: undefined,
-    // Docker selects a free port.
+    // Docker selects free ports.
     AGENTICVERSE_PORT: '0',
+    POSTGRES_PORT: '0',
   };
 
   async function run(command: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
@@ -109,7 +110,7 @@ test('the full stack starts, keeps its data and is deleted only on confirmation'
     assert.equal((await inspect()).size, 0);
   });
 
-  await context.test('migrations finish first, and only the API is published, on loopback', async () => {
+  await context.test('migrations finish first, and only the API and PostgreSQL are published, on loopback', async () => {
     await make(['up']);
     const containers = await inspect();
     assert.deepEqual(Array.from(containers.keys()).sort(), [...ROLES, 'migrate', 'postgres'].sort());
@@ -125,7 +126,7 @@ test('the full stack starts, keeps its data and is deleted only on confirmation'
       assert.ok(service === 'postgres' || container.Config.User === 'node', service);
       assert.ok(!container.Config.Env.some((entry) => entry.startsWith('OPENAI_API_KEY=')), service);
       const hosts = Object.values(container.HostConfig.PortBindings ?? {}).flat().map((binding) => binding.HostIp);
-      assert.deepEqual(hosts, service === 'agentic-verse' ? ['127.0.0.1'] : [], service);
+      assert.deepEqual(hosts, ['agentic-verse', 'postgres'].includes(service) ? ['127.0.0.1'] : [], service);
     }
     const address = await compose(['port', 'agentic-verse', '3000']);
     assert.deepEqual(await (await fetch(`http://${address}/readyz`)).json(), { status: 'ready' });

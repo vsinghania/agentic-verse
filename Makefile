@@ -36,6 +36,6 @@ ps:
 reset:
 	@sh scripts/reset_stack.sh '$(CONFIRM)'
 
-# Only PostgreSQL, on a loopback port, for `npm run dev` and the integration tests.
+# Only PostgreSQL, for `npm run dev` and the integration tests.
 infra-up:
-	docker compose --file compose.yaml --file compose.dev.yaml up --detach --wait postgres
+	docker compose up --detach --wait postgres
